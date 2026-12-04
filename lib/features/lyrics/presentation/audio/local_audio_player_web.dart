@@ -1,12 +1,21 @@
+import 'dart:async';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
 import 'local_audio_player.dart';
+import 'ogg_opus_sanitizer.dart';
 
 class _WebLocalAudioPlayer implements LocalAudioPlayer {
   _WebLocalAudioPlayer() {
-    _audio = web.HTMLAudioElement()..preload = 'auto';
+    _audio = web.HTMLAudioElement()
+      ..preload = 'auto'
+      ..muted = false
+      ..style.display = 'none';
+    _audio.setAttribute('playsinline', '');
+    _audio.setAttribute('webkit-playsinline', '');
+    web.document.body?.appendChild(_audio);
 
     _onLoadedMetadataJs = ((web.Event _) {
       final rawDur = _audio.duration;
@@ -14,6 +23,11 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
         _durationMs = (rawDur * 1000).round();
         onMetadataLoaded?.call(_durationMs);
       }
+      _completePendingLoad();
+    }).toJS;
+
+    _onCanPlayJs = ((web.Event _) {
+      _completePendingLoad();
     }).toJS;
 
     _onPlayJs = ((web.Event _) {
@@ -29,10 +43,14 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     }).toJS;
 
     _onErrorJs = ((web.Event _) {
-      onError?.call('音声ファイルの読み込みまたは再生に失敗しました');
+      final msg = _formatMediaError(_audio.error);
+      _lastErrorMessage = msg;
+      _completePendingLoad();
+      onError?.call(msg);
     }).toJS;
 
     _audio.addEventListener('loadedmetadata', _onLoadedMetadataJs);
+    _audio.addEventListener('canplay', _onCanPlayJs);
     _audio.addEventListener('play', _onPlayJs);
     _audio.addEventListener('pause', _onPauseJs);
     _audio.addEventListener('ended', _onEndedJs);
@@ -41,6 +59,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
   late final web.HTMLAudioElement _audio;
   late final JSFunction _onLoadedMetadataJs;
+  late final JSFunction _onCanPlayJs;
   late final JSFunction _onPlayJs;
   late final JSFunction _onPauseJs;
   late final JSFunction _onEndedJs;
@@ -49,7 +68,12 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   bool _isLoaded = false;
   bool _disposed = false;
   int _durationMs = 0;
-  double _volume = 1.0;
+  double _volume = 0.85;
+  int _loadGeneration = 0;
+  String? _ownedBlobUrl;
+  String? _lastErrorMessage;
+  Completer<void>? _pendingLoadCompleter;
+  Timer? _pendingLoadTimer;
 
   @override
   bool get isSupported => true;
@@ -77,7 +101,13 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   double get volume => _volume;
 
   @override
+  String? get lastErrorMessage => _lastErrorMessage;
+
+  @override
   void Function(int durationMs)? onMetadataLoaded;
+
+  @override
+  void Function(ExtractedAudioMetadata metadata)? onAudioMetadataExtracted;
 
   @override
   void Function(bool isPlaying)? onPlaybackStateChanged;
@@ -88,16 +118,145 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   @override
   void Function(String message)? onError;
 
+  void _completePendingLoad() {
+    _pendingLoadTimer?.cancel();
+    _pendingLoadTimer = null;
+    final c = _pendingLoadCompleter;
+    _pendingLoadCompleter = null;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+  }
+
+  void _revokeOwnedBlobUrl() {
+    final prev = _ownedBlobUrl;
+    if (prev != null) {
+      _ownedBlobUrl = null;
+      web.URL.revokeObjectURL(prev);
+    }
+  }
+
   @override
-  Future<void> loadUrl(String url) async {
+  Future<void> loadUrl(String url, {String? fallbackUrl}) async {
     if (_disposed) return;
+
+    final generation = ++_loadGeneration;
+    _completePendingLoad();
     _audio.pause();
+    _audio.src = '';
+    _revokeOwnedBlobUrl();
+
     _durationMs = 0;
-    _isLoaded = url.trim().isNotEmpty;
-    _audio.src = url;
-    _audio.volume = _volume;
-    if (_isLoaded) {
+    _isLoaded = false;
+    _lastErrorMessage = null;
+
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+
+    final trimmedFallback = fallbackUrl?.trim();
+    final lowerUrl = trimmed.toLowerCase();
+    final isOggOpusUrl =
+        lowerUrl.endsWith('.opus') || lowerUrl.endsWith('.ogg');
+    final canPlayOggOpus = _audio
+        .canPlayType('audio/ogg; codecs=opus')
+        .isNotEmpty;
+
+    // iOS Safari 等 Ogg/Opus 非対応環境では AAC/M4A フォールバック URL を
+    // 直接 HTTP Range ストリーム再生させる（Safari の blob: URL バグ回避）
+    if (isOggOpusUrl &&
+        !canPlayOggOpus &&
+        trimmedFallback != null &&
+        trimmedFallback.isNotEmpty) {
+      final loadCompleter = Completer<void>();
+      _pendingLoadCompleter = loadCompleter;
+      _pendingLoadTimer = Timer(const Duration(seconds: 6), () {
+        if (generation == _loadGeneration) {
+          _completePendingLoad();
+        }
+      });
+
+      _isLoaded = true;
+      _audio.volume = _volume;
+      _audio.muted = false;
+      _audio.src = trimmedFallback;
       _audio.load();
+
+      await loadCompleter.future;
+      return;
+    }
+
+    try {
+      final resp = await web.window.fetch(trimmed.toJS).toDart;
+      if (_disposed || generation != _loadGeneration) return;
+
+      if (!resp.ok) {
+        final msg = '音声取得に失敗しました (HTTP ${resp.status})';
+        _lastErrorMessage = msg;
+        onError?.call(msg);
+        return;
+      }
+
+      final buffer = await resp.arrayBuffer().toDart;
+      if (_disposed || generation != _loadGeneration) return;
+
+      final rawBytes = buffer.toDart.asUint8List();
+      final sanitized = OggOpusSanitizer.sanitize(rawBytes);
+
+      if (sanitized.coverArtBytes != null ||
+          sanitized.title != null ||
+          sanitized.artist != null ||
+          sanitized.album != null) {
+        onAudioMetadataExtracted?.call(
+          ExtractedAudioMetadata(
+            coverArtBytes: sanitized.coverArtBytes,
+            coverArtMimeType: sanitized.coverArtMimeType,
+            title: sanitized.title,
+            artist: sanitized.artist,
+            album: sanitized.album,
+          ),
+        );
+      }
+
+      final mimeType = _resolveMimeType(
+        sanitizedBytes: sanitized.audioBytes,
+        wasSanitized: sanitized.wasSanitized,
+        headerContentType: resp.headers.get('content-type'),
+        sourceUrl: trimmed,
+      );
+
+      final blobParts = <JSAny>[sanitized.audioBytes.toJS].toJS;
+      final blob = web.Blob(blobParts, web.BlobPropertyBag(type: mimeType));
+      final blobUrl = web.URL.createObjectURL(blob);
+
+      if (_disposed || generation != _loadGeneration) {
+        web.URL.revokeObjectURL(blobUrl);
+        return;
+      }
+
+      _ownedBlobUrl = blobUrl;
+      final loadCompleter = Completer<void>();
+      _pendingLoadCompleter = loadCompleter;
+      _pendingLoadTimer = Timer(const Duration(seconds: 6), () {
+        if (generation == _loadGeneration) {
+          _completePendingLoad();
+        }
+      });
+
+      _isLoaded = true;
+      _audio.volume = _volume;
+      _audio.muted = false;
+      _audio.src = blobUrl;
+      _audio.load();
+
+      await loadCompleter.future;
+    } catch (e) {
+      if (_disposed || generation != _loadGeneration) return;
+      final msg = '音声のデコード準備に失敗しました: $e';
+      _lastErrorMessage = msg;
+      _isLoaded = false;
+      onError?.call(msg);
     }
   }
 
@@ -107,10 +266,26 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       return false;
     }
     try {
+      _audio.muted = false;
+      _audio.volume = _volume;
       await _audio.play().toDart;
+      _lastErrorMessage = null;
       return true;
-    } catch (_) {
-      // Chrome の自動再生ポリシーでブロックされた場合など
+    } catch (e) {
+      final errText = e.toString();
+      final errLower = errText.toLowerCase();
+      final isAutoplayBlocked =
+          errText.contains('NotAllowedError') ||
+          errLower.contains("user didn't") ||
+          errLower.contains('not allowed');
+      if (isAutoplayBlocked) {
+        _lastErrorMessage = 'ブラウザの自動再生制限により待機中です。▶ を押して再生してください。';
+      } else {
+        final mediaErr = _audio.error;
+        _lastErrorMessage = mediaErr != null
+            ? _formatMediaError(mediaErr)
+            : '再生に失敗しました: $e';
+      }
       return false;
     }
   }
@@ -139,20 +314,88 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _volume = volume.clamp(0.0, 1.0);
     if (_disposed) return;
     _audio.volume = _volume;
+    if (_volume > 0) {
+      _audio.muted = false;
+    }
   }
 
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _loadGeneration++;
+    _completePendingLoad();
     _isLoaded = false;
     _audio.pause();
     _audio.removeEventListener('loadedmetadata', _onLoadedMetadataJs);
+    _audio.removeEventListener('canplay', _onCanPlayJs);
     _audio.removeEventListener('play', _onPlayJs);
     _audio.removeEventListener('pause', _onPauseJs);
     _audio.removeEventListener('ended', _onEndedJs);
     _audio.removeEventListener('error', _onErrorJs);
     _audio.src = '';
+    _audio.remove();
+    _revokeOwnedBlobUrl();
+  }
+
+  String _resolveMimeType({
+    required Uint8List sanitizedBytes,
+    required bool wasSanitized,
+    required String? headerContentType,
+    required String sourceUrl,
+  }) {
+    if (wasSanitized || _startsWithOggMagic(sanitizedBytes)) {
+      return 'audio/ogg; codecs=opus';
+    }
+    final cleanedHeader = headerContentType?.split(';').first.trim();
+    if (cleanedHeader != null &&
+        cleanedHeader.isNotEmpty &&
+        cleanedHeader != 'application/octet-stream') {
+      return cleanedHeader;
+    }
+    final lower = sourceUrl.toLowerCase();
+    if (lower.endsWith('.opus') || lower.endsWith('.ogg')) {
+      return 'audio/ogg; codecs=opus';
+    }
+    if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) {
+      return 'audio/mp4';
+    }
+    if (lower.endsWith('.mp3')) {
+      return 'audio/mpeg';
+    }
+    if (lower.endsWith('.wav')) {
+      return 'audio/wav';
+    }
+    if (lower.endsWith('.flac')) {
+      return 'audio/flac';
+    }
+    return 'audio/ogg; codecs=opus';
+  }
+
+  bool _startsWithOggMagic(Uint8List bytes) {
+    return bytes.length >= 4 &&
+        bytes[0] == 0x4F &&
+        bytes[1] == 0x67 &&
+        bytes[2] == 0x67 &&
+        bytes[3] == 0x53;
+  }
+
+  String _formatMediaError(web.MediaError? error) {
+    if (error == null) {
+      return '音声ファイルの読み込みまたは再生に失敗しました';
+    }
+    final codeLabel = switch (error.code) {
+      1 => 'MEDIA_ERR_ABORTED',
+      2 => 'MEDIA_ERR_NETWORK',
+      3 => 'MEDIA_ERR_DECODE',
+      4 => 'MEDIA_ERR_SRC_NOT_SUPPORTED',
+      _ => 'CODE_${error.code}',
+    };
+    final detail = error.message.trim();
+    if (detail.isNotEmpty) {
+      return '音声エラー ($codeLabel): $detail';
+    }
+    return '音声エラー ($codeLabel)';
   }
 }
 

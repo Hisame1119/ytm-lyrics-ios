@@ -1,6 +1,25 @@
+import 'dart:typed_data';
+
 import 'local_audio_player_stub.dart'
     if (dart.library.js_interop) 'local_audio_player_web.dart'
     as impl;
+
+/// 音声ファイル内のコンテナ／タグから抽出されたメタデータ。
+class ExtractedAudioMetadata {
+  const ExtractedAudioMetadata({
+    this.coverArtBytes,
+    this.coverArtMimeType,
+    this.title,
+    this.artist,
+    this.album,
+  });
+
+  final Uint8List? coverArtBytes;
+  final String? coverArtMimeType;
+  final String? title;
+  final String? artist;
+  final String? album;
+}
 
 /// ローカル検証用の音声プレイヤー抽象インターフェース。
 ///
@@ -13,13 +32,15 @@ abstract interface class LocalAudioPlayer {
   int get currentPositionMs;
   int get durationMs;
   double get volume;
+  String? get lastErrorMessage;
 
   void Function(int durationMs)? onMetadataLoaded;
+  void Function(ExtractedAudioMetadata metadata)? onAudioMetadataExtracted;
   void Function(bool isPlaying)? onPlaybackStateChanged;
   void Function()? onEnded;
   void Function(String message)? onError;
 
-  Future<void> loadUrl(String url);
+  Future<void> loadUrl(String url, {String? fallbackUrl});
   Future<bool> play();
   void pause();
   void seekToMs(int ms);

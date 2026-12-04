@@ -20,7 +20,13 @@ class _StubLocalAudioPlayer implements LocalAudioPlayer {
   double get volume => 1.0;
 
   @override
+  String? get lastErrorMessage => null;
+
+  @override
   void Function(int durationMs)? onMetadataLoaded;
+
+  @override
+  void Function(ExtractedAudioMetadata metadata)? onAudioMetadataExtracted;
 
   @override
   void Function(bool isPlaying)? onPlaybackStateChanged;
@@ -32,7 +38,7 @@ class _StubLocalAudioPlayer implements LocalAudioPlayer {
   void Function(String message)? onError;
 
   @override
-  Future<void> loadUrl(String url) async {}
+  Future<void> loadUrl(String url, {String? fallbackUrl}) async {}
 
   @override
   Future<bool> play() async => false;

@@ -12,8 +12,8 @@ import '../controllers/lyrics_sync_controller.dart';
 import '../painters/lyrics_line_painter.dart';
 import 'unison_attribution_footer.dart';
 
-/// ビューポートカリング・RepaintBoundary・事前レイアウトキャッシュを活用した
-/// 軽量・省電力同期歌詞ビューア。
+/// ビューポートカリング・事前レイアウトキャッシュ・フェザーワイプを備えた
+/// Better Lyrics 3.0.2 / Dynamic Background 準拠の同期歌詞ビューア。
 class LyricsView extends StatefulWidget {
   const LyricsView({
     super.key,
@@ -41,6 +41,9 @@ class LyricsView extends StatefulWidget {
 }
 
 class _LyricsViewState extends State<LyricsView> {
+  static const int _scrollLookaheadMs = 340;
+  static const Curve _scrollCurve = Cubic(0.86, 0.0, 0.2, 1.0);
+
   final ScrollController _scrollController = ScrollController();
   final LyricsScrollSyncTracker _syncTracker = LyricsScrollSyncTracker();
 
@@ -48,6 +51,7 @@ class _LyricsViewState extends State<LyricsView> {
   final ValueNotifier<LyricsGapInfo?> _activeGapNotifier =
       ValueNotifier<LyricsGapInfo?>(null);
   final ValueNotifier<bool> _userScrollingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int?> _hoveredIndexNotifier = ValueNotifier<int?>(null);
 
   final Map<int, GlobalKey> _itemKeys = {};
   final Map<int, LyricsLineLayoutCache> _layoutCaches = {};
@@ -55,6 +59,8 @@ class _LyricsViewState extends State<LyricsView> {
 
   Timer? _autoResumeTimer;
   double _lastLayoutWidth = -1;
+  double _lastFontSize = -1;
+  int _lastScrollTargetIndex = -1;
 
   @override
   void initState() {
@@ -76,7 +82,9 @@ class _LyricsViewState extends State<LyricsView> {
       _measuredHeights.clear();
       _itemKeys.clear();
       _syncTracker.reset();
+      _lastScrollTargetIndex = -1;
       _userScrollingNotifier.value = false;
+      _hoveredIndexNotifier.value = null;
       _autoResumeTimer?.cancel();
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
@@ -100,6 +108,7 @@ class _LyricsViewState extends State<LyricsView> {
     _activeIndexNotifier.dispose();
     _activeGapNotifier.dispose();
     _userScrollingNotifier.dispose();
+    _hoveredIndexNotifier.dispose();
     _clearLayoutCaches();
     super.dispose();
   }
@@ -124,6 +133,7 @@ class _LyricsViewState extends State<LyricsView> {
       if (_activeGapNotifier.value != null) {
         _activeGapNotifier.value = null;
       }
+      _lastScrollTargetIndex = -1;
       return;
     }
 
@@ -138,9 +148,24 @@ class _LyricsViewState extends State<LyricsView> {
     );
     if (activeChanged) {
       _activeIndexNotifier.value = _syncTracker.activeLineIndex;
+    }
+
+    // スクロールは 340ms 先読みして発火し、歌唱開始に滑らかに合わせる
+    final scrollTarget = findActiveLineIndex(
+      doc.lines,
+      effectiveMs + _scrollLookaheadMs,
+    );
+    if (scrollTarget != _lastScrollTargetIndex) {
+      _lastScrollTargetIndex = scrollTarget;
       if (scrollIfNeeded && !_syncTracker.isUserScrolling) {
-        _scrollToLine(_syncTracker.activeLineIndex);
+        _scrollToLine(
+          scrollTarget >= 0 ? scrollTarget : _syncTracker.activeLineIndex,
+        );
       }
+    } else if (activeChanged &&
+        scrollIfNeeded &&
+        !_syncTracker.isUserScrolling) {
+      _scrollToLine(_syncTracker.activeLineIndex);
     }
 
     final gap = findActiveGap(doc.lines, effectiveMs);
@@ -164,7 +189,10 @@ class _LyricsViewState extends State<LyricsView> {
       if (!mounted) return;
       _syncTracker.resumeAutoScroll();
       _userScrollingNotifier.value = false;
-      _scrollToLine(_activeIndexNotifier.value);
+      final target = _lastScrollTargetIndex >= 0
+          ? _lastScrollTargetIndex
+          : _activeIndexNotifier.value;
+      _scrollToLine(target);
     });
   }
 
@@ -172,7 +200,10 @@ class _LyricsViewState extends State<LyricsView> {
     _autoResumeTimer?.cancel();
     _syncTracker.resumeAutoScroll();
     _userScrollingNotifier.value = false;
-    _scrollToLine(_activeIndexNotifier.value);
+    final target = _lastScrollTargetIndex >= 0
+        ? _lastScrollTargetIndex
+        : _activeIndexNotifier.value;
+    _scrollToLine(target);
   }
 
   void _scrollToLine(int targetIndex) {
@@ -183,8 +214,8 @@ class _LyricsViewState extends State<LyricsView> {
     if (targetIndex < 0) {
       _scrollController.animateTo(
         0,
-        duration: const Duration(milliseconds: 380),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 460),
+        curve: _scrollCurve,
       );
       return;
     }
@@ -194,20 +225,20 @@ class _LyricsViewState extends State<LyricsView> {
     if (itemContext != null) {
       Scrollable.ensureVisible(
         itemContext,
-        alignment: 0.30,
-        duration: const Duration(milliseconds: 420),
-        curve: Curves.easeOutCubic,
+        alignment: 0.35,
+        duration: const Duration(milliseconds: 520),
+        curve: _scrollCurve,
       );
       return;
     }
 
-    // 対象行がビューポート外にいて未マウントの場合は概算オフセットへ移動後に精緻化
-    var estimatedOffset = 18.0;
+    // 対象行がビューポート外で未マウントの場合は概算オフセットへ移動後に精緻化
+    var estimatedOffset = 32.0;
     for (var i = 0; i < targetIndex; i++) {
-      estimatedOffset += _measuredHeights[i] ?? 76.0;
+      estimatedOffset += _measuredHeights[i] ?? 96.0;
     }
     final viewportHeight = _scrollController.position.viewportDimension;
-    final desired = (estimatedOffset - viewportHeight * 0.30).clamp(
+    final desired = (estimatedOffset - viewportHeight * 0.35).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
@@ -215,8 +246,8 @@ class _LyricsViewState extends State<LyricsView> {
     _scrollController
         .animateTo(
           desired,
-          duration: const Duration(milliseconds: 380),
-          curve: Curves.easeOutCubic,
+          duration: const Duration(milliseconds: 440),
+          curve: _scrollCurve,
         )
         .then((_) {
           if (!mounted || _syncTracker.isUserScrolling) return;
@@ -224,8 +255,8 @@ class _LyricsViewState extends State<LyricsView> {
           if (mountedCtx != null && mountedCtx.mounted) {
             Scrollable.ensureVisible(
               mountedCtx,
-              alignment: 0.30,
-              duration: const Duration(milliseconds: 220),
+              alignment: 0.35,
+              duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
             );
           }
@@ -261,109 +292,185 @@ class _LyricsViewState extends State<LyricsView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final contentWidth = (constraints.maxWidth - 40).clamp(160.0, 720.0);
-        if ((contentWidth - _lastLayoutWidth).abs() >= 1.0) {
+        final isWide = constraints.maxWidth >= 500;
+        final horizontalPad = isWide ? 28.0 : 18.0;
+        final fontSize = isWide ? 35.0 : 27.0;
+        final verticalTilePad = isWide ? 15.0 : 12.0;
+        final contentWidth = (constraints.maxWidth - horizontalPad * 2).clamp(
+          160.0,
+          760.0,
+        );
+
+        if ((contentWidth - _lastLayoutWidth).abs() >= 1.0 ||
+            (fontSize - _lastFontSize).abs() >= 0.2) {
           _lastLayoutWidth = contentWidth;
+          _lastFontSize = fontSize;
           _clearLayoutCaches();
         }
 
+        final viewportHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : 600.0;
+        final topPad = (viewportHeight * 0.20).clamp(28.0, 140.0);
+        final bottomPad = (viewportHeight * 0.34).clamp(84.0, 220.0);
+
         return Stack(
           children: [
-            NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification is UserScrollNotification &&
-                    notification.direction != ScrollDirection.idle) {
-                  _handleUserScroll();
-                } else if (notification is ScrollStartNotification &&
-                    notification.dragDetails != null) {
-                  _handleUserScroll();
-                }
-                return false;
+            ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (Rect rect) {
+                // Better Lyrics (--blyrics-gradient-stops) 準拠の上下アルファフェード
+                return const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x00FFFFFF),
+                    Color(0x1EFFFFFF),
+                    Color(0x6BFFFFFF),
+                    Color(0xC2FFFFFF),
+                    Color(0xFFFFFFFF),
+                    Color(0xFFFFFFFF),
+                    Color(0xC2FFFFFF),
+                    Color(0x6BFFFFFF),
+                    Color(0x1EFFFFFF),
+                    Color(0x00FFFFFF),
+                  ],
+                  stops: [
+                    0.0,
+                    0.025,
+                    0.06,
+                    0.10,
+                    0.14,
+                    0.85,
+                    0.90,
+                    0.94,
+                    0.975,
+                    1.0,
+                  ],
+                ).createShader(rect);
               },
-              child: ListView.builder(
-                controller: _scrollController,
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                padding: const EdgeInsets.fromLTRB(20, 28, 20, 96),
-                // 先頭イントロ間奏インジケータ + 歌詞行 + 末尾フッター
-                itemCount: doc.lines.length + 2,
-                itemBuilder: (context, rawIndex) {
-                  if (rawIndex == 0) {
-                    return _InterludeRowSlot(
-                      afterLineIndex: -1,
-                      activeGapListenable: _activeGapNotifier,
-                      positionMsListenable: widget.positionMsListenable,
-                      offsetMs: widget.offsetMs,
-                    );
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification is UserScrollNotification &&
+                      notification.direction != ScrollDirection.idle) {
+                    _handleUserScroll();
+                  } else if (notification is ScrollStartNotification &&
+                      notification.dragDetails != null) {
+                    _handleUserScroll();
                   }
-
-                  if (rawIndex == doc.lines.length + 1) {
-                    return UnisonAttributionFooter(
-                      source: doc.source,
-                      attribution: doc.attribution,
-                      confidence: doc.confidence,
-                    );
-                  }
-
-                  final lineIndex = rawIndex - 1;
-                  final line = doc.lines[lineIndex];
-                  final key = _itemKeys.putIfAbsent(
-                    lineIndex,
-                    () => GlobalKey(),
-                  );
-
-                  final isRightAlignedDuet =
-                      doc.isDuet &&
-                      line.agentId != null &&
-                      doc.agents.indexOf(line.agentId!) % 2 == 1;
-
-                  return Column(
-                    key: key,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _SyncedLyricsLineTile(
-                        line: line,
-                        lineIndex: lineIndex,
-                        maxWidth: contentWidth,
-                        isRightAlignedDuet: isRightAlignedDuet,
-                        activeIndexListenable: _activeIndexNotifier,
-                        userScrollingListenable: _userScrollingNotifier,
-                        positionMsListenable: widget.positionMsListenable,
-                        offsetMs: widget.offsetMs,
-                        showTranslation: widget.showTranslation,
-                        showTransliteration: widget.showTransliteration,
-                        lowPowerMode: widget.lowPowerMode,
-                        cacheLookup: _getOrCreateCache,
-                        onHeightMeasured: (h) {
-                          _measuredHeights[lineIndex] = h;
-                        },
-                        onTap: widget.onSeekToMs == null
-                            ? null
-                            : () {
-                                final targetMs = math.max(
-                                  0,
-                                  line.startMs - widget.offsetMs,
-                                );
-                                _returnToSync();
-                                widget.onSeekToMs!(targetMs);
-                              },
-                      ),
-                      _InterludeRowSlot(
-                        afterLineIndex: lineIndex,
+                  return false;
+                },
+                child: ListView.builder(
+                  controller: _scrollController,
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPad,
+                    topPad,
+                    horizontalPad,
+                    bottomPad,
+                  ),
+                  // 先頭イントロ間奏インジケータ + 歌詞行 + 末尾フッター
+                  itemCount: doc.lines.length + 2,
+                  itemBuilder: (context, rawIndex) {
+                    if (rawIndex == 0) {
+                      return _InterludeRowSlot(
+                        afterLineIndex: -1,
                         activeGapListenable: _activeGapNotifier,
                         positionMsListenable: widget.positionMsListenable,
                         offsetMs: widget.offsetMs,
-                      ),
-                    ],
-                  );
-                },
+                        lowPowerMode: widget.lowPowerMode,
+                      );
+                    }
+
+                    if (rawIndex == doc.lines.length + 1) {
+                      return UnisonAttributionFooter(
+                        source: doc.source,
+                        attribution: doc.attribution,
+                        confidence: doc.confidence,
+                      );
+                    }
+
+                    final lineIndex = rawIndex - 1;
+                    final line = doc.lines[lineIndex];
+                    final key = _itemKeys.putIfAbsent(
+                      lineIndex,
+                      () => GlobalKey(),
+                    );
+
+                    final TextAlign lineAlign;
+                    if (line.agentId == 'v1000') {
+                      lineAlign = TextAlign.center;
+                    } else if (doc.isDuet &&
+                        line.agentId != null &&
+                        (line.agentId == 'v2' ||
+                            line.agentId == 'v3' ||
+                            doc.agents.indexOf(line.agentId!) % 2 == 1)) {
+                      lineAlign = TextAlign.right;
+                    } else {
+                      lineAlign = TextAlign.left;
+                    }
+
+                    return Column(
+                      key: key,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _SyncedLyricsLineTile(
+                          line: line,
+                          lineIndex: lineIndex,
+                          maxWidth: contentWidth,
+                          fontSize: fontSize,
+                          verticalPadding: verticalTilePad,
+                          lineAlign: lineAlign,
+                          activeIndexListenable: _activeIndexNotifier,
+                          userScrollingListenable: _userScrollingNotifier,
+                          hoveredIndexListenable: _hoveredIndexNotifier,
+                          positionMsListenable: widget.positionMsListenable,
+                          offsetMs: widget.offsetMs,
+                          showTranslation: widget.showTranslation,
+                          showTransliteration: widget.showTransliteration,
+                          lowPowerMode: widget.lowPowerMode,
+                          cacheLookup: _getOrCreateCache,
+                          onHeightMeasured: (h) {
+                            _measuredHeights[lineIndex] = h;
+                          },
+                          onHoverChanged: (hovering) {
+                            if (hovering) {
+                              _hoveredIndexNotifier.value = lineIndex;
+                            } else if (_hoveredIndexNotifier.value ==
+                                lineIndex) {
+                              _hoveredIndexNotifier.value = null;
+                            }
+                          },
+                          onTap: widget.onSeekToMs == null
+                              ? null
+                              : () {
+                                  final targetMs = math.max(
+                                    0,
+                                    line.startMs - widget.offsetMs,
+                                  );
+                                  _returnToSync();
+                                  widget.onSeekToMs!(targetMs);
+                                },
+                        ),
+                        _InterludeRowSlot(
+                          afterLineIndex: lineIndex,
+                          activeGapListenable: _activeGapNotifier,
+                          positionMsListenable: widget.positionMsListenable,
+                          offsetMs: widget.offsetMs,
+                          lowPowerMode: widget.lowPowerMode,
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
             Positioned(
               left: 0,
               right: 0,
-              bottom: 16,
+              bottom: 18,
               child: ValueListenableBuilder<bool>(
                 valueListenable: _userScrollingNotifier,
                 builder: (context, isUserScrolling, _) {
@@ -376,6 +483,9 @@ class _LyricsViewState extends State<LyricsView> {
                       style: FilledButton.styleFrom(
                         backgroundColor: Colors.black.withValues(alpha: 0.72),
                         foregroundColor: Colors.white,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.16),
+                        ),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 18,
                           vertical: 10,
@@ -446,7 +556,7 @@ class _LyricsViewState extends State<LyricsView> {
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 48),
+      padding: const EdgeInsets.fromLTRB(28, 36, 28, 64),
       itemCount: doc.lines.length + 1,
       itemBuilder: (context, index) {
         if (index == doc.lines.length) {
@@ -458,12 +568,12 @@ class _LyricsViewState extends State<LyricsView> {
         }
         final line = doc.lines[index];
         return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 10),
           child: Text(
             line.text,
             style: TextStyle(
-              fontSize: 19,
-              height: 1.45,
+              fontSize: 22,
+              height: 1.42,
               fontWeight: FontWeight.w600,
               color: Colors.white.withValues(alpha: 0.88),
             ),
@@ -492,11 +602,12 @@ class _LyricsViewState extends State<LyricsView> {
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.10),
                 shape: BoxShape.circle,
+                border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
               ),
               child: Icon(
                 icon,
                 size: 34,
-                color: Colors.white.withValues(alpha: 0.85),
+                color: Colors.white.withValues(alpha: 0.88),
               ),
             ),
             const SizedBox(height: 18),
@@ -504,7 +615,7 @@ class _LyricsViewState extends State<LyricsView> {
               title,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 20,
+                fontSize: 22,
                 fontWeight: FontWeight.w700,
                 color: Colors.white,
               ),
@@ -514,7 +625,7 @@ class _LyricsViewState extends State<LyricsView> {
               subtitle,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 height: 1.45,
                 color: Colors.white.withValues(alpha: 0.68),
               ),
@@ -551,9 +662,12 @@ class _SyncedLyricsLineTile extends StatelessWidget {
     required this.line,
     required this.lineIndex,
     required this.maxWidth,
-    required this.isRightAlignedDuet,
+    required this.fontSize,
+    required this.verticalPadding,
+    required this.lineAlign,
     required this.activeIndexListenable,
     required this.userScrollingListenable,
+    required this.hoveredIndexListenable,
     required this.positionMsListenable,
     required this.offsetMs,
     required this.showTranslation,
@@ -561,15 +675,19 @@ class _SyncedLyricsLineTile extends StatelessWidget {
     required this.lowPowerMode,
     required this.cacheLookup,
     required this.onHeightMeasured,
+    required this.onHoverChanged,
     required this.onTap,
   });
 
   final LyricsLine line;
   final int lineIndex;
   final double maxWidth;
-  final bool isRightAlignedDuet;
+  final double fontSize;
+  final double verticalPadding;
+  final TextAlign lineAlign;
   final ValueListenable<int> activeIndexListenable;
   final ValueListenable<bool> userScrollingListenable;
+  final ValueListenable<int?> hoveredIndexListenable;
   final ValueListenable<int> positionMsListenable;
   final int offsetMs;
   final bool showTranslation;
@@ -588,6 +706,7 @@ class _SyncedLyricsLineTile extends StatelessWidget {
   })
   cacheLookup;
   final ValueChanged<double> onHeightMeasured;
+  final ValueChanged<bool> onHoverChanged;
   final VoidCallback? onTap;
 
   @override
@@ -598,107 +717,141 @@ class _SyncedLyricsLineTile extends StatelessWidget {
         return ValueListenableBuilder<bool>(
           valueListenable: userScrollingListenable,
           builder: (context, isUserScrolling, _) {
-            final isPrimaryActive = activeIndex == lineIndex;
-            final currentEffectiveMs = positionMsListenable.value + offsetMs;
-            final isOverlapDuetActive =
-                activeIndex >= 0 &&
-                !isPrimaryActive &&
-                isLineInActiveWindow(line, currentEffectiveMs);
-            final isActive = isPrimaryActive || isOverlapDuetActive;
+            return ValueListenableBuilder<int?>(
+              valueListenable: hoveredIndexListenable,
+              builder: (context, hoveredIndex, _) {
+                final isHovered = hoveredIndex == lineIndex;
+                final isPrimaryActive = activeIndex == lineIndex;
+                final currentEffectiveMs =
+                    positionMsListenable.value + offsetMs;
+                final isOverlapDuetActive =
+                    activeIndex >= 0 &&
+                    !isPrimaryActive &&
+                    isLineInActiveWindow(line, currentEffectiveMs);
+                final isActive = isPrimaryActive || isOverlapDuetActive;
 
-            final distance = activeIndex < 0
-                ? 1
-                : (lineIndex - activeIndex).abs();
+                final signedDelta = activeIndex < 0
+                    ? (lineIndex + 1)
+                    : (lineIndex - activeIndex);
+                final absDist = signedDelta.abs();
 
-            final double baseAlpha;
-            if (isUserScrolling) {
-              baseAlpha = isActive ? 0.50 : 0.84;
-            } else if (isActive) {
-              baseAlpha = line.hasWordTiming ? 0.38 : 1.0;
-            } else if (distance == 1) {
-              baseAlpha = 0.56;
-            } else if (distance == 2) {
-              baseAlpha = 0.34;
-            } else {
-              baseAlpha = 0.20;
-            }
+                final double targetSigma;
+                final double targetOpacity;
+                if (isActive || isHovered || isUserScrolling) {
+                  targetSigma = 0.0;
+                  targetOpacity = 1.0;
+                } else if (signedDelta == 1) {
+                  targetSigma = 1.0;
+                  targetOpacity = 0.92;
+                } else if (signedDelta == -1) {
+                  targetSigma = 2.4;
+                  targetOpacity = 0.48;
+                } else if (absDist == 2) {
+                  targetSigma = 3.2;
+                  targetOpacity = signedDelta < 0 ? 0.38 : 0.80;
+                } else {
+                  targetSigma = 4.6;
+                  targetOpacity = signedDelta < 0 ? 0.32 : 0.68;
+                }
 
-            final textAlign = isRightAlignedDuet
-                ? TextAlign.right
-                : TextAlign.left;
-            final cache = cacheLookup(
-              lineIndex: lineIndex,
-              line: line,
-              maxWidth: maxWidth,
-              fontSize: 25,
-              textAlign: textAlign,
-              showTranslation: showTranslation,
-              showTransliteration: showTransliteration,
-              baseAlpha: baseAlpha,
-              enableGlow: !lowPowerMode,
-            );
+                final effectiveSigma = lowPowerMode ? 0.0 : targetSigma;
+                final double baseAlpha = (isUserScrolling || isHovered)
+                    ? 0.78
+                    : 0.32;
 
-            onHeightMeasured(cache.totalHeight + 22);
+                final cache = cacheLookup(
+                  lineIndex: lineIndex,
+                  line: line,
+                  maxWidth: maxWidth,
+                  fontSize: fontSize,
+                  textAlign: lineAlign,
+                  showTranslation: showTranslation,
+                  showTransliteration: showTransliteration,
+                  baseAlpha: baseAlpha,
+                  enableGlow: !lowPowerMode,
+                );
 
-            final painter = LyricsLinePainter(
-              layoutCache: cache,
-              isActiveLine: isActive,
-              effectivePositionMs: currentEffectiveMs,
-              // アクティブ行のみ毎フレーム（60/120fps）再描画し、非アクティブ行を省電力化する
-              positionMsListenable: isActive ? positionMsListenable : null,
-              offsetMs: offsetMs,
-            );
+                onHeightMeasured(cache.totalHeight + verticalPadding * 2);
 
-            Widget content = SizedBox(
-              width: maxWidth,
-              height: cache.totalHeight,
-              child: CustomPaint(painter: painter),
-            );
+                final painter = LyricsLinePainter(
+                  layoutCache: cache,
+                  isActiveLine: isActive,
+                  effectivePositionMs: currentEffectiveMs,
+                  // アクティブ行のみ毎フレーム（60/120fps）再描画し、非アクティブ行を省電力化する
+                  positionMsListenable: isActive ? positionMsListenable : null,
+                  offsetMs: offsetMs,
+                );
 
-            // 可視範囲の非アクティブ行（距離 1〜3）のみ限定的にブラーを適用する
-            if (!lowPowerMode &&
-                !isUserScrolling &&
-                !isActive &&
-                activeIndex >= 0 &&
-                distance >= 1 &&
-                distance <= 3) {
-              final sigma = switch (distance) {
-                1 => 0.7,
-                2 => 1.4,
-                _ => 2.1,
-              };
-              content = ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: content,
-              );
-            }
+                Widget content = SizedBox(
+                  width: maxWidth,
+                  height: cache.totalHeight,
+                  child: CustomPaint(painter: painter),
+                );
 
-            if (!lowPowerMode) {
-              content = AnimatedScale(
-                scale: isActive ? 1.025 : 1.0,
-                alignment: isRightAlignedDuet
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: content,
-              );
-            }
+                if (!lowPowerMode) {
+                  content = TweenAnimationBuilder<double>(
+                    tween: Tween<double>(end: effectiveSigma),
+                    duration: const Duration(milliseconds: 340),
+                    curve: Curves.easeInOut,
+                    builder: (context, sigma, child) {
+                      if (sigma < 0.08) {
+                        return child!;
+                      }
+                      return ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: sigma,
+                          sigmaY: sigma,
+                        ),
+                        child: child,
+                      );
+                    },
+                    child: content,
+                  );
 
-            return RepaintBoundary(
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(12),
-                splashColor: Colors.white.withValues(alpha: 0.12),
-                highlightColor: Colors.white.withValues(alpha: 0.05),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 11,
-                    horizontal: 2,
+                  final scaleAlignment = switch (lineAlign) {
+                    TextAlign.center => Alignment.center,
+                    TextAlign.right => Alignment.centerRight,
+                    _ => Alignment.centerLeft,
+                  };
+
+                  content = AnimatedOpacity(
+                    opacity: targetOpacity,
+                    duration: const Duration(milliseconds: 340),
+                    curve: Curves.easeInOut,
+                    child: AnimatedScale(
+                      scale: isActive ? 1.0 : 0.95,
+                      alignment: scaleAlignment,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      child: content,
+                    ),
+                  );
+                }
+
+                return RepaintBoundary(
+                  child: MouseRegion(
+                    cursor: onTap != null
+                        ? SystemMouseCursors.click
+                        : MouseCursor.defer,
+                    onEnter: (_) => onHoverChanged(true),
+                    onExit: (_) => onHoverChanged(false),
+                    child: InkWell(
+                      onTap: onTap,
+                      borderRadius: BorderRadius.circular(14),
+                      hoverColor: Colors.white.withValues(alpha: 0.06),
+                      splashColor: Colors.white.withValues(alpha: 0.12),
+                      highlightColor: Colors.white.withValues(alpha: 0.05),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          vertical: verticalPadding,
+                          horizontal: 6,
+                        ),
+                        child: content,
+                      ),
+                    ),
                   ),
-                  child: content,
-                ),
-              ),
+                );
+              },
             );
           },
         );
@@ -713,12 +866,14 @@ class _InterludeRowSlot extends StatelessWidget {
     required this.activeGapListenable,
     required this.positionMsListenable,
     required this.offsetMs,
+    required this.lowPowerMode,
   });
 
   final int afterLineIndex;
   final ValueListenable<LyricsGapInfo?> activeGapListenable;
   final ValueListenable<int> positionMsListenable;
   final int offsetMs;
+  final bool lowPowerMode;
 
   @override
   Widget build(BuildContext context) {
@@ -735,38 +890,103 @@ class _InterludeRowSlot extends StatelessWidget {
             final progress = gap.durationMs > 0
                 ? ((effective - gap.startMs) / gap.durationMs).clamp(0.0, 1.0)
                 : 0.0;
+            final wavePhase = lowPowerMode ? 0.0 : (effective / 280.0);
+
             return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Row(
-                children: List.generate(3, (dotIdx) {
-                  final threshold = (dotIdx + 1) / 3.0;
-                  final local = ((progress - dotIdx / 3.0) * 3.0).clamp(
-                    0.0,
-                    1.0,
-                  );
-                  final active = progress >= threshold - 0.33;
-                  final scale = active ? (0.85 + 0.35 * local) : 0.8;
-                  final alpha = active ? (0.35 + 0.65 * local) : 0.24;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 10),
-                    child: Transform.scale(
-                      scale: scale,
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: alpha),
-                          shape: BoxShape.circle,
-                        ),
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: RepaintBoundary(
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: CustomPaint(
+                      painter: _LiquidNotePainter(
+                        progress: progress,
+                        wavePhase: wavePhase,
                       ),
                     ),
-                  );
-                }),
+                  ),
+                ),
               ),
             );
           },
         );
       },
     );
+  }
+}
+
+class _LiquidNotePainter extends CustomPainter {
+  const _LiquidNotePainter({required this.progress, required this.wavePhase});
+
+  final double progress;
+  final double wavePhase;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // 洗練された八分音符 (♪) ベクターシルエット
+    final notePath = Path()
+      // 符頭 (楕円・わずかに傾き)
+      ..addOval(
+        Rect.fromCenter(
+          center: Offset(w * 0.36, h * 0.74),
+          width: w * 0.42,
+          height: h * 0.28,
+        ),
+      )
+      // 符幹
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.49, h * 0.14, w * 0.09, h * 0.58),
+          Radius.circular(w * 0.045),
+        ),
+      );
+
+    // 符尾（旗）
+    final flagPath = Path()
+      ..moveTo(w * 0.54, h * 0.14)
+      ..cubicTo(w * 0.78, h * 0.19, w * 0.88, h * 0.34, w * 0.74, h * 0.50)
+      ..cubicTo(w * 0.76, h * 0.37, w * 0.67, h * 0.28, w * 0.54, h * 0.25)
+      ..close();
+
+    final fullPath = Path.combine(PathOperation.union, notePath, flagPath);
+
+    // ベースの半透明シルエット
+    canvas.drawPath(
+      fullPath,
+      Paint()..color = Colors.white.withValues(alpha: 0.24),
+    );
+
+    if (progress <= 0.005) {
+      return;
+    }
+
+    // 下から上へ満たされる液体波面（Better Lyrics instrumental.css 準拠）
+    final fillTopY = h * (0.86 - 0.74 * progress);
+    final waveAmp = progress >= 0.99 ? 0.0 : (h * 0.045);
+    final wavePath = Path()..moveTo(0, h);
+    for (double x = 0; x <= w; x += 2.0) {
+      final y =
+          fillTopY + math.sin((x / w) * math.pi * 2.2 + wavePhase) * waveAmp;
+      wavePath.lineTo(x, y);
+    }
+    wavePath
+      ..lineTo(w, h)
+      ..close();
+
+    canvas.save();
+    canvas.clipPath(fullPath);
+    canvas.drawPath(wavePath, Paint()..color = Colors.white);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiquidNotePainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.wavePhase != wavePhase;
   }
 }

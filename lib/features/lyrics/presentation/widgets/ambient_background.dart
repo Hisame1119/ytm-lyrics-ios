@@ -104,7 +104,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       return;
     }
 
-    final resized = ResizeImage.resizeIfNeeded(64, 64, provider);
+    final resized = ResizeImage.resizeIfNeeded(128, 128, provider);
     final stream = resized.resolve(const ImageConfiguration());
     final listener = ImageStreamListener(
       (ImageInfo info, bool synchronousCall) {

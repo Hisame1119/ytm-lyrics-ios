@@ -11,6 +11,8 @@ class LocalDemoManifest {
     required this.audioPath,
     required this.lyricsPath,
     this.format = 'ttml',
+    this.fallbackAudioPath,
+    this.coverPath,
   });
 
   final String videoId;
@@ -19,6 +21,8 @@ class LocalDemoManifest {
   final String audioPath;
   final String lyricsPath;
   final String format;
+  final String? fallbackAudioPath;
+  final String? coverPath;
 
   factory LocalDemoManifest.fromJson(Map<String, dynamic> json) {
     final title = _requireString(json, 'title');
@@ -28,6 +32,8 @@ class LocalDemoManifest {
 
     final rawVideoId = (json['videoId'] as String?)?.trim();
     final rawFormat = (json['format'] as String?)?.trim();
+    final rawFallback = (json['fallbackAudioPath'] as String?)?.trim();
+    final rawCover = (json['coverPath'] as String?)?.trim();
 
     return LocalDemoManifest(
       videoId: (rawVideoId != null && rawVideoId.isNotEmpty)
@@ -38,6 +44,10 @@ class LocalDemoManifest {
       audioPath: audioPath,
       lyricsPath: lyricsPath,
       format: (rawFormat != null && rawFormat.isNotEmpty) ? rawFormat : 'ttml',
+      fallbackAudioPath: (rawFallback != null && rawFallback.isNotEmpty)
+          ? rawFallback
+          : null,
+      coverPath: (rawCover != null && rawCover.isNotEmpty) ? rawCover : null,
     );
   }
 

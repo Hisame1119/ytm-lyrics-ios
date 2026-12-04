@@ -10,6 +10,8 @@ void main() {
         'title': 'Sample Title',
         'artist': 'Sample Artist',
         'audioPath': 'local_demo/demo_audio.opus',
+        'fallbackAudioPath': 'local_demo/demo_audio.m4a',
+        'coverPath': 'local_demo/demo_cover.jpg',
         'lyricsPath': 'local_demo/demo_lyrics.ttml',
         'format': 'ttml',
       });
@@ -18,6 +20,8 @@ void main() {
       expect(full.title, 'Sample Title');
       expect(full.artist, 'Sample Artist');
       expect(full.audioPath, 'local_demo/demo_audio.opus');
+      expect(full.fallbackAudioPath, 'local_demo/demo_audio.m4a');
+      expect(full.coverPath, 'local_demo/demo_cover.jpg');
       expect(full.lyricsPath, 'local_demo/demo_lyrics.ttml');
       expect(full.format, 'ttml');
 
@@ -29,6 +33,8 @@ void main() {
       });
       expect(minimal.videoId, 'local_demo');
       expect(minimal.format, 'ttml');
+      expect(minimal.fallbackAudioPath, isNull);
+      expect(minimal.coverPath, isNull);
     });
 
     test(

@@ -49,9 +49,11 @@ void main() {
     );
     await tester.scrollUntilVisible(
       find.text('Instrumental (歌唱なし)'),
-      200,
+      120,
       scrollable: chipsScrollable,
     );
+    await tester.ensureVisible(find.text('Instrumental (歌唱なし)'));
+    await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('Instrumental (歌唱なし)'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('インストゥルメンタル楽曲'), findsOneWidget);
@@ -60,5 +62,25 @@ void main() {
     await tester.tap(find.byTooltip('省電力モード'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byIcon(Icons.battery_saver_rounded), findsOneWidget);
+  });
+
+  testWidgets('renders mobile vertical layout at 390x844 without overflow', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const ProviderScope(child: YtmLyricsApp()));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Midnight Neon Horizon'), findsOneWidget);
+    expect(find.text('Unison · 単語・音節同期'), findsOneWidget);
+    expect(find.byTooltip('翻訳表示'), findsOneWidget);
+    expect(find.byTooltip('前のデモ'), findsOneWidget);
   });
 }

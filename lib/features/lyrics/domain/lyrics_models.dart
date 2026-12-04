@@ -142,6 +142,7 @@ class LyricsLine {
     this.backgroundVocals = const [],
     this.translation,
     this.transliteration,
+    this.transliterationSpans = const [],
   });
 
   final int index;
@@ -154,8 +155,11 @@ class LyricsLine {
   final List<LyricsSpan> backgroundVocals;
   final String? translation;
   final String? transliteration;
+  final List<LyricsSpan> transliterationSpans;
 
   bool get hasWordTiming => spans.isNotEmpty;
+
+  bool get hasTransliterationTiming => transliterationSpans.isNotEmpty;
 
   String get backgroundText {
     if (backgroundVocals.isEmpty) {
@@ -175,6 +179,7 @@ class LyricsLine {
     List<LyricsSpan>? backgroundVocals,
     String? translation,
     String? transliteration,
+    List<LyricsSpan>? transliterationSpans,
   }) {
     return LyricsLine(
       index: index ?? this.index,
@@ -187,6 +192,7 @@ class LyricsLine {
       backgroundVocals: backgroundVocals ?? this.backgroundVocals,
       translation: translation ?? this.translation,
       transliteration: transliteration ?? this.transliteration,
+      transliterationSpans: transliterationSpans ?? this.transliterationSpans,
     );
   }
 
@@ -204,7 +210,8 @@ class LyricsLine {
           isBackgroundVocal == other.isBackgroundVocal &&
           _listEquals(backgroundVocals, other.backgroundVocals) &&
           translation == other.translation &&
-          transliteration == other.transliteration;
+          transliteration == other.transliteration &&
+          _listEquals(transliterationSpans, other.transliterationSpans);
 
   @override
   int get hashCode => Object.hash(
@@ -218,6 +225,7 @@ class LyricsLine {
     Object.hashAll(backgroundVocals),
     translation,
     transliteration,
+    Object.hashAll(transliterationSpans),
   );
 }
 

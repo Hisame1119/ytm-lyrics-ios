@@ -25,12 +25,14 @@ class TtmlParser {
     final agents = <String>[];
     final translationsByKey = <String, String>{};
     final transliterationsByKey = <String, String>{};
+    final transliterationSpansByKey = <String, List<_RawTtmlSpan>>{};
 
     _extractHeadMetadata(
       root,
       agents: agents,
       translationsByKey: translationsByKey,
       transliterationsByKey: transliterationsByKey,
+      transliterationSpansByKey: transliterationSpansByKey,
     );
 
     final rawLines = <_PendingTtmlLine>[];
@@ -45,6 +47,7 @@ class TtmlParser {
         agents: agents,
         translationsByKey: translationsByKey,
         transliterationsByKey: transliterationsByKey,
+        transliterationSpansByKey: transliterationSpansByKey,
         inheritedAgentId: null,
         inheritedBg: false,
       );
@@ -58,6 +61,7 @@ class TtmlParser {
         agents: agents,
         translationsByKey: translationsByKey,
         transliterationsByKey: transliterationsByKey,
+        transliterationSpansByKey: transliterationSpansByKey,
         inheritedAgentId: null,
         inheritedBg: false,
       );
@@ -116,6 +120,11 @@ class TtmlParser {
         lineStartMs: current.startMs,
         lineEndMs: lineEndMs,
       );
+      final finalizedTranslitSpans = _finalizeSpanTimings(
+        current.transliterationSpans,
+        lineStartMs: current.startMs,
+        lineEndMs: lineEndMs,
+      );
 
       if (finalizedSpans.isNotEmpty) {
         hasAnyTimedSpans = true;
@@ -136,6 +145,7 @@ class TtmlParser {
           backgroundVocals: finalizedBgSpans,
           translation: current.translation,
           transliteration: current.transliteration,
+          transliterationSpans: finalizedTranslitSpans,
         ),
       );
     }
@@ -170,6 +180,7 @@ class TtmlParser {
     required List<String> agents,
     required Map<String, String> translationsByKey,
     required Map<String, String> transliterationsByKey,
+    required Map<String, List<_RawTtmlSpan>> transliterationSpansByKey,
   }) {
     final heads = root.children.whereType<XmlElement>().where(
       (e) => e.name.local == 'head',
@@ -186,7 +197,11 @@ class TtmlParser {
           case 'translation':
             _collectKeyedTextEntries(element, translationsByKey);
           case 'transliteration':
-            _collectKeyedTextEntries(element, transliterationsByKey);
+            _collectKeyedTransliterations(
+              element,
+              textTarget: transliterationsByKey,
+              spansTarget: transliterationSpansByKey,
+            );
         }
       }
     }
@@ -211,12 +226,102 @@ class TtmlParser {
     }
   }
 
+  void _collectKeyedTransliterations(
+    XmlElement container, {
+    required Map<String, String> textTarget,
+    required Map<String, List<_RawTtmlSpan>> spansTarget,
+  }) {
+    for (final child in container.descendants.whereType<XmlElement>()) {
+      if (child.name.local != 'text') {
+        continue;
+      }
+      final key = _attr(child, 'for');
+      if (key == null || key.isEmpty) {
+        continue;
+      }
+
+      final extractedSpans = <_RawTtmlSpan>[];
+      _collectSimpleSpans(child, extractedSpans);
+      if (extractedSpans.isNotEmpty) {
+        extractedSpans.last.hasTrailingSpace = false;
+        spansTarget.putIfAbsent(key, () => extractedSpans);
+        final joined = extractedSpans
+            .map((s) => s.displayText)
+            .join()
+            .replaceAll(RegExp(r' +'), ' ')
+            .trim();
+        if (joined.isNotEmpty) {
+          textTarget.putIfAbsent(key, () => joined);
+          continue;
+        }
+      }
+
+      final extracted = _extractPlainElementText(child);
+      if (extracted.isNotEmpty) {
+        textTarget.putIfAbsent(key, () => extracted);
+      }
+    }
+  }
+
+  void _collectSimpleSpans(XmlNode parent, List<_RawTtmlSpan> out) {
+    final nodes = parent.children.toList();
+    for (var i = 0; i < nodes.length; i++) {
+      final node = nodes[i];
+      if (node is XmlText) {
+        if (node.value.isNotEmpty &&
+            node.value.trim().isEmpty &&
+            out.isNotEmpty &&
+            nodes
+                .skip(i + 1)
+                .any((n) => n is XmlElement && n.name.local == 'span')) {
+          out.last.hasTrailingSpace = true;
+        }
+        continue;
+      }
+
+      if (node is! XmlElement || node.name.local != 'span') {
+        continue;
+      }
+
+      final hasChildSpans = node.children.whereType<XmlElement>().any(
+        (e) => e.name.local == 'span',
+      );
+      if (hasChildSpans) {
+        _collectSimpleSpans(node, out);
+        continue;
+      }
+
+      final rawText = node.innerText;
+      if (rawText.trim().isEmpty) {
+        continue;
+      }
+
+      final trimmedLeft = rawText.trimLeft();
+      final hadTrailingSpace =
+          trimmedLeft.isNotEmpty && trimmedLeft != trimmedLeft.trimRight();
+      final cleanText = trimmedLeft.trimRight();
+      final sBegin = _parseBeginMs(node);
+      final sEnd = _parseEndMs(node, beginMs: sBegin);
+
+      out.add(
+        _RawTtmlSpan(
+          text: cleanText,
+          startMs: sBegin,
+          endMs: sEnd,
+          hasTrailingSpace: hadTrailingSpace,
+          isBackgroundVocal: false,
+        ),
+      );
+    }
+  }
+
   void _collectParagraphs(
     XmlElement element, {
     required List<_PendingTtmlLine> rawLines,
     required List<String> agents,
     required Map<String, String> translationsByKey,
     required Map<String, String> transliterationsByKey,
+    required Map<String, List<_RawTtmlSpan>> transliterationSpansByKey,
     required String? inheritedAgentId,
     required bool inheritedBg,
   }) {
@@ -388,6 +493,10 @@ class TtmlParser {
           inlineTransliteration ??
           (key != null ? transliterationsByKey[key] : null);
 
+      final transliterationSpans = key != null
+          ? (transliterationSpansByKey[key] ?? const <_RawTtmlSpan>[])
+          : const <_RawTtmlSpan>[];
+
       rawLines.add(
         _PendingTtmlLine(
           startMs: derivedStart ?? 0,
@@ -400,6 +509,7 @@ class TtmlParser {
           isBackgroundVocal: isBg && mainSpans.isEmpty && bgSpans.isNotEmpty,
           translation: translation,
           transliteration: transliteration,
+          transliterationSpans: transliterationSpans,
         ),
       );
       return;
@@ -412,6 +522,7 @@ class TtmlParser {
         agents: agents,
         translationsByKey: translationsByKey,
         transliterationsByKey: transliterationsByKey,
+        transliterationSpansByKey: transliterationSpansByKey,
         inheritedAgentId: currentAgent,
         inheritedBg: isBg,
       );
@@ -557,6 +668,7 @@ class _PendingTtmlLine {
     required this.isBackgroundVocal,
     required this.translation,
     required this.transliteration,
+    required this.transliterationSpans,
   });
 
   final int startMs;
@@ -569,4 +681,5 @@ class _PendingTtmlLine {
   final bool isBackgroundVocal;
   String? translation;
   String? transliteration;
+  final List<_RawTtmlSpan> transliterationSpans;
 }

@@ -203,6 +203,16 @@ void main() {
       expect(first.spans[3].startMs, 2350);
       expect(first.translation, 'Morning light shines on');
       expect(first.transliteration, 'asa hikari');
+      expect(first.hasTransliterationTiming, isTrue);
+      expect(first.transliterationSpans.length, 5);
+      expect(first.transliterationSpans[0].text, 'a');
+      expect(first.transliterationSpans[1].text, 'sa');
+      expect(first.transliterationSpans[1].hasTrailingSpace, isTrue);
+      expect(first.transliterationSpans[2].text, 'hi');
+      expect(first.transliterationSpans[2].startMs, 1800);
+      expect(first.transliterationSpans[2].endMs, 2400);
+      expect(first.transliterationSpans[3].startMs, 2350);
+      expect(first.transliterationSpans[4].endMs, 4000);
 
       final second = doc.lines[1];
       expect(second.startMs, 19000);

@@ -50,6 +50,16 @@ const NO_CACHE_BASENAMES = new Set([
   'version.json',
 ]);
 
+const NO_CACHE_EXTENSIONS = new Set([
+  '.html',
+  '.json',
+  '.js',
+  '.mjs',
+  '.wasm',
+  '.frag',
+  '.css',
+]);
+
 function getMimeType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   return MIME_TYPES[ext] || 'application/octet-stream';
@@ -58,8 +68,8 @@ function getMimeType(filePath) {
 function getCacheControl(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   const base = path.basename(filePath).toLowerCase();
-  if (ext === '.html' || ext === '.json' || NO_CACHE_BASENAMES.has(base)) {
-    return 'no-cache';
+  if (NO_CACHE_EXTENSIONS.has(ext) || NO_CACHE_BASENAMES.has(base)) {
+    return 'no-store, no-cache, must-revalidate';
   }
   return 'public, max-age=3600';
 }

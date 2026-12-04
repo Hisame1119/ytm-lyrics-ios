@@ -47,6 +47,10 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     }).toJS;
 
     _onErrorJs = ((web.Event _) {
+      final currentSrc = _audio.getAttribute('src');
+      if (currentSrc == null || currentSrc.trim().isEmpty) {
+        return;
+      }
       final msg = _formatMediaError(_audio.error);
       _lastErrorMessage = msg;
       _completePendingLoad();
@@ -196,7 +200,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     final generation = ++_loadGeneration;
     _completePendingLoad();
     _audio.pause();
-    _audio.src = '';
+    _audio.removeAttribute('src');
     _revokeOwnedBlobUrl();
 
     _lastRawAudioMs = -1;
@@ -392,7 +396,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _audio.removeEventListener('pause', _onPauseJs);
     _audio.removeEventListener('ended', _onEndedJs);
     _audio.removeEventListener('error', _onErrorJs);
-    _audio.src = '';
+    _audio.removeAttribute('src');
     _audio.remove();
     _revokeOwnedBlobUrl();
   }

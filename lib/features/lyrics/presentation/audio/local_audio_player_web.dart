@@ -193,6 +193,24 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     }
   }
 
+  Future<void> _loadDirectSource(String src, int generation) async {
+    final loadCompleter = Completer<void>();
+    _pendingLoadCompleter = loadCompleter;
+    _pendingLoadTimer = Timer(const Duration(seconds: 6), () {
+      if (generation == _loadGeneration) {
+        _completePendingLoad();
+      }
+    });
+
+    _isLoaded = true;
+    _audio.volume = _volume;
+    _audio.muted = false;
+    _audio.src = src;
+    _audio.load();
+
+    await loadCompleter.future;
+  }
+
   @override
   Future<void> loadUrl(String url, {String? fallbackUrl}) async {
     if (_disposed) return;
@@ -215,8 +233,10 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
     final trimmedFallback = fallbackUrl?.trim();
     final lowerUrl = trimmed.toLowerCase();
+    final basePath = lowerUrl.split('?').first;
     final isOggOpusUrl =
-        lowerUrl.endsWith('.opus') || lowerUrl.endsWith('.ogg');
+        basePath.endsWith('.opus') || basePath.endsWith('.ogg');
+    final isBlobUrl = lowerUrl.startsWith('blob:');
     final canPlayOggOpusReliably =
         !_isAppleWebKit() &&
         _audio.canPlayType('audio/ogg; codecs=opus') == 'probably';
@@ -227,21 +247,13 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
         !canPlayOggOpusReliably &&
         trimmedFallback != null &&
         trimmedFallback.isNotEmpty) {
-      final loadCompleter = Completer<void>();
-      _pendingLoadCompleter = loadCompleter;
-      _pendingLoadTimer = Timer(const Duration(seconds: 6), () {
-        if (generation == _loadGeneration) {
-          _completePendingLoad();
-        }
-      });
+      await _loadDirectSource(trimmedFallback, generation);
+      return;
+    }
 
-      _isLoaded = true;
-      _audio.volume = _volume;
-      _audio.muted = false;
-      _audio.src = trimmedFallback;
-      _audio.load();
-
-      await loadCompleter.future;
+    // M4A やプロキシ経由の HTTP ストリームは Range リクエストのまま直接再生する
+    if (!isOggOpusUrl && !isBlobUrl) {
+      await _loadDirectSource(trimmed, generation);
       return;
     }
 

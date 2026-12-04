@@ -1,0 +1,876 @@
+import '../domain/ytm_models.dart';
+
+/// YouTube Music InnerTube API レスポンスを純粋関数で構造化するパーサー。
+class YtmInnerTubeParser {
+  const YtmInnerTubeParser._();
+
+  static const Set<String> _mediaTypeTokens = {
+    '曲',
+    '動画',
+    'ビデオ',
+    'アルバム',
+    'プレイリスト',
+    'シングル',
+    'ポッドキャスト',
+    'エピソード',
+    'ep',
+    'song',
+    'video',
+    'album',
+    'playlist',
+    'single',
+    'podcast',
+    'episode',
+  };
+
+  /// Home / Explore / Related 画面向けシェルフ一覧を抽出する。
+  static List<YtmShelf> parseBrowseShelves(Map<String, dynamic> json) {
+    final sections = _extractSectionContents(json);
+    final shelves = <YtmShelf>[];
+
+    for (final section in sections) {
+      if (section is! Map<String, dynamic>) continue;
+
+      final carousel = _asMap(section['musicCarouselShelfRenderer']);
+      if (carousel != null) {
+        final header = _asMap(
+          _asMap(carousel['header'])?['musicCarouselShelfBasicHeaderRenderer'],
+        );
+        final title = _extractText(header?['title']) ?? '';
+        final moreEndpoint = _asMap(
+          _asMap(
+            _asMap(header?['moreContentButton'])?['buttonRenderer'],
+          )?['navigationEndpoint'],
+        );
+        final browseEndpoint = _asMap(moreEndpoint?['browseEndpoint']);
+        final items = _parseShelfItems(carousel['contents']);
+        if (items.isNotEmpty) {
+          shelves.add(
+            YtmShelf(
+              title: title.isEmpty ? 'おすすめ' : title,
+              items: items,
+              browseId: _asString(browseEndpoint?['browseId']),
+              browseParams: _asString(browseEndpoint?['params']),
+            ),
+          );
+        }
+        continue;
+      }
+
+      final musicShelf = _asMap(section['musicShelfRenderer']);
+      if (musicShelf != null) {
+        final title = _extractText(musicShelf['title']) ?? '';
+        final bottomEndpoint = _asMap(musicShelf['bottomEndpoint']);
+        final browseEndpoint = _asMap(bottomEndpoint?['browseEndpoint']);
+        final items = _parseShelfItems(musicShelf['contents']);
+        if (items.isNotEmpty) {
+          shelves.add(
+            YtmShelf(
+              title: title.isEmpty ? 'ピックアップ' : title,
+              items: items,
+              browseId: _asString(browseEndpoint?['browseId']),
+              browseParams: _asString(browseEndpoint?['params']),
+            ),
+          );
+        }
+        continue;
+      }
+
+      final grid = _asMap(section['gridRenderer']);
+      if (grid != null) {
+        final header = _asMap(_asMap(grid['header'])?['gridHeaderRenderer']);
+        final title = _extractText(header?['title']) ?? '';
+        final items = _parseShelfItems(grid['items']);
+        if (items.isNotEmpty) {
+          shelves.add(
+            YtmShelf(title: title.isEmpty ? 'コレクション' : title, items: items),
+          );
+        }
+      }
+    }
+
+    return shelves;
+  }
+
+  /// アルバム・プレイリスト詳細 browse レスポンスから楽曲一覧を抽出する。
+  static List<YtmTrack> parseBrowseTracks(Map<String, dynamic> json) {
+    String? headerAlbumTitle;
+    String? headerArtist;
+    String? headerArtwork;
+
+    final twoColumn = _asMap(
+      _asMap(json['contents'])?['twoColumnBrowseResultsRenderer'],
+    );
+    if (twoColumn != null) {
+      final tabContents = _asList(
+        _asMap(
+          _asMap(
+            _asMap(_asList(twoColumn['tabs']).firstOrNull)?['tabRenderer'],
+          )?['content'],
+        )?['sectionListRenderer']?['contents'],
+      );
+      for (final item in tabContents) {
+        final map = _asMap(item);
+        if (map == null) continue;
+        final responsiveHeader = _asMap(map['musicResponsiveHeaderRenderer']);
+        if (responsiveHeader != null) {
+          headerAlbumTitle ??= _extractText(responsiveHeader['title']);
+          headerArtist ??= _extractArtistFromSubtitle(
+            _extractRunsList(responsiveHeader['straplineTextOne']),
+          );
+          headerArtwork ??= extractBestThumbnailUrl(
+            responsiveHeader['thumbnail'],
+          );
+        }
+      }
+    }
+
+    final singleHeader = _asMap(
+      _asMap(json['header'])?['musicDetailHeaderRenderer'],
+    );
+    if (singleHeader != null) {
+      headerAlbumTitle ??= _extractText(singleHeader['title']);
+      headerArtist ??= _extractArtistFromSubtitle(
+        _extractRunsList(singleHeader['subtitle']),
+      );
+      headerArtwork ??= extractBestThumbnailUrl(singleHeader['thumbnail']);
+    }
+
+    final tracks = <YtmTrack>[];
+    final sections = _extractSectionContents(json);
+    for (final section in sections) {
+      final map = _asMap(section);
+      if (map == null) continue;
+      final shelf =
+          _asMap(map['musicShelfRenderer']) ??
+          _asMap(map['musicPlaylistShelfRenderer']);
+      if (shelf == null) continue;
+
+      for (final rawItem in _asList(shelf['contents'])) {
+        final itemMap = _asMap(rawItem);
+        if (itemMap == null) continue;
+        final listItem = _asMap(itemMap['musicResponsiveListItemRenderer']);
+        if (listItem != null) {
+          final parsed = _parseResponsiveListItem(listItem);
+          if (parsed != null) {
+            tracks.add(
+              parsed.copyWith(
+                artist:
+                    parsed.artist.isEmpty && (headerArtist?.isNotEmpty ?? false)
+                    ? headerArtist
+                    : parsed.artist,
+                album: parsed.album ?? headerAlbumTitle,
+                artworkUrl: parsed.artworkUrl ?? headerArtwork,
+              ),
+            );
+          }
+          continue;
+        }
+        final twoRow = _asMap(itemMap['musicTwoRowItemRenderer']);
+        if (twoRow != null) {
+          final parsed = _parseTwoRowItem(twoRow);
+          if (parsed != null) {
+            tracks.add(parsed);
+          }
+        }
+      }
+    }
+
+    return tracks;
+  }
+
+  /// `search` レスポンスから楽曲・アルバム・プレイリスト一覧を抽出する。
+  static List<YtmTrack> parseSearchResults(Map<String, dynamic> json) {
+    final sections = _extractSearchSections(json);
+    final results = <YtmTrack>[];
+
+    for (final section in sections) {
+      final map = _asMap(section);
+      if (map == null) continue;
+      final shelf = _asMap(map['musicShelfRenderer']);
+      if (shelf == null) continue;
+      results.addAll(_parseShelfItems(shelf['contents']));
+    }
+
+    return results;
+  }
+
+  /// `next` レスポンスから再生キューと Lyrics/Related の browseId を抽出する。
+  static YtmWatchNextResult parseWatchNext(Map<String, dynamic> json) {
+    final watchNext = _asMap(
+      _asMap(json['contents'])?['singleColumnMusicWatchNextResultsRenderer'],
+    );
+    final tabbed = _asMap(
+      _asMap(watchNext?['tabbedRenderer'])?['watchNextTabbedResultsRenderer'],
+    );
+    final tabs = _asList(tabbed?['tabs']);
+
+    final queue = <YtmTrack>[];
+    String? lyricsBrowseId;
+    String? relatedBrowseId;
+    String? playlistId;
+
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = _asMap(_asMap(tabs[i])?['tabRenderer']);
+      if (tab == null) continue;
+
+      final browseId = _asString(
+        _asMap(_asMap(tab['endpoint'])?['browseEndpoint'])?['browseId'],
+      );
+      final titleLower = (_extractText(tab['title']) ?? '').toLowerCase();
+
+      if (browseId != null) {
+        if (browseId.startsWith('MPLYt_') ||
+            titleLower.contains('歌詞') ||
+            titleLower.contains('lyric')) {
+          lyricsBrowseId ??= browseId;
+        } else if (browseId.startsWith('MPTRt_') ||
+            titleLower.contains('関連') ||
+            titleLower.contains('related')) {
+          relatedBrowseId ??= browseId;
+        }
+      }
+
+      final queueContent = _asMap(
+        _asMap(_asMap(tab['content'])?['musicQueueRenderer'])?['content'],
+      );
+      final playlistPanel = _asMap(queueContent?['playlistPanelRenderer']);
+      if (playlistPanel != null) {
+        playlistId ??= _asString(playlistPanel['playlistId']);
+        for (final entry in _asList(playlistPanel['contents'])) {
+          final entryMap = _asMap(entry);
+          if (entryMap == null) continue;
+          final panelVideo =
+              _asMap(entryMap['playlistPanelVideoRenderer']) ??
+              _asMap(
+                _asMap(
+                  _asMap(
+                    entryMap['playlistPanelVideoWrapperRenderer'],
+                  )?['primaryRenderer'],
+                )?['playlistPanelVideoRenderer'],
+              );
+          if (panelVideo == null) continue;
+          final parsed = _parsePlaylistPanelVideo(panelVideo);
+          if (parsed != null) {
+            playlistId ??= parsed.playlistId;
+            queue.add(parsed);
+          }
+        }
+      }
+    }
+
+    return YtmWatchNextResult(
+      queue: queue,
+      lyricsBrowseId: lyricsBrowseId,
+      relatedBrowseId: relatedBrowseId,
+      playlistId: playlistId,
+    );
+  }
+
+  /// `browse(MPLYt_...)` レスポンスから YouTube Music 公式歌詞テキストを抽出する。
+  static YtmOfficialLyricsData? parseOfficialLyrics(Map<String, dynamic> json) {
+    final sections = _extractSectionContents(json);
+    for (final section in sections) {
+      final descShelf = _asMap(
+        _asMap(section)?['musicDescriptionShelfRenderer'],
+      );
+      if (descShelf == null) continue;
+      final text = _extractText(descShelf['description'])?.trim();
+      if (text == null || text.isEmpty) continue;
+      final footer = _extractText(descShelf['footer'])?.trim();
+      return YtmOfficialLyricsData(
+        text: text,
+        sourceFooter: (footer == null || footer.isEmpty) ? null : footer,
+      );
+    }
+
+    final fallback = _findDescriptionShelfRecursive(json);
+    if (fallback != null) {
+      final text = _extractText(fallback['description'])?.trim();
+      if (text != null && text.isNotEmpty) {
+        final footer = _extractText(fallback['footer'])?.trim();
+        return YtmOfficialLyricsData(
+          text: text,
+          sourceFooter: (footer == null || footer.isEmpty) ? null : footer,
+        );
+      }
+    }
+    return null;
+  }
+
+  /// `player` レスポンスから playability 判定メッセージを取得する。
+  static String? extractPlayabilityReason(Map<String, dynamic> json) {
+    final statusMap = _asMap(json['playabilityStatus']);
+    if (statusMap == null) return null;
+    final status = _asString(statusMap['status']);
+    if (status == 'OK') return null;
+    return _asString(statusMap['reason']) ?? status;
+  }
+
+  /// `player` レスポンスから直接再生可能な音声ストリームを抽出する。
+  static YtmStreamInfo? parsePlayerStream(
+    Map<String, dynamic> json, {
+    required String requestedVideoId,
+    Map<String, String> headers = const {},
+  }) {
+    final playability = _asMap(json['playabilityStatus']);
+    if (_asString(playability?['status']) != 'OK') {
+      return null;
+    }
+
+    final streamingData = _asMap(json['streamingData']);
+    if (streamingData == null) {
+      return null;
+    }
+
+    final videoDetails = _asMap(json['videoDetails']);
+    final durationSeconds = int.tryParse(
+      _asString(videoDetails?['lengthSeconds']) ?? '',
+    );
+
+    final candidates = <Map<String, dynamic>>[];
+    for (final fmt in _asList(streamingData['adaptiveFormats'])) {
+      final map = _asMap(fmt);
+      if (map == null) continue;
+      final mime = (_asString(map['mimeType']) ?? '').toLowerCase();
+      final url = _asString(map['url']);
+      if (url != null && url.isNotEmpty && mime.startsWith('audio/')) {
+        candidates.add(map);
+      }
+    }
+
+    if (candidates.isNotEmpty) {
+      candidates.sort((a, b) {
+        final aMime = (_asString(a['mimeType']) ?? '').toLowerCase();
+        final bMime = (_asString(b['mimeType']) ?? '').toLowerCase();
+        final aIsMp4 = aMime.startsWith('audio/mp4');
+        final bIsMp4 = bMime.startsWith('audio/mp4');
+        if (aIsMp4 != bIsMp4) {
+          return aIsMp4 ? -1 : 1;
+        }
+        final aBitrate = (a['bitrate'] as num?)?.toInt() ?? 0;
+        final bBitrate = (b['bitrate'] as num?)?.toInt() ?? 0;
+        return bBitrate.compareTo(aBitrate);
+      });
+
+      final best = candidates.first;
+      final url = _asString(best['url'])!;
+      return YtmStreamInfo(
+        videoId: requestedVideoId,
+        url: url,
+        mimeType: _asString(best['mimeType']) ?? 'audio/mp4',
+        bitrate: (best['bitrate'] as num?)?.toInt() ?? 0,
+        durationSeconds: durationSeconds,
+        expiresAt: parseStreamExpiry(url),
+        isHls: false,
+        headers: headers,
+      );
+    }
+
+    final hlsUrl = _asString(streamingData['hlsManifestUrl']);
+    if (hlsUrl != null && hlsUrl.isNotEmpty) {
+      return YtmStreamInfo(
+        videoId: requestedVideoId,
+        url: hlsUrl,
+        mimeType: 'application/x-mpegURL',
+        bitrate: 0,
+        durationSeconds: durationSeconds,
+        expiresAt: parseStreamExpiry(hlsUrl),
+        isHls: true,
+        headers: headers,
+      );
+    }
+
+    return null;
+  }
+
+  /// ストリーム URL の `expire` クエリパラメータから失効時刻を復元する。
+  static DateTime? parseStreamExpiry(String url) {
+    final uri = Uri.tryParse(url);
+    final rawExpire = uri?.queryParameters['expire'];
+    final epochSec = rawExpire == null ? null : int.tryParse(rawExpire);
+    if (epochSec == null || epochSec <= 0) {
+      return null;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(epochSec * 1000, isUtc: true);
+  }
+
+  /// `"3:54"` や `"1:02:03"` の再生時間表記を秒数に変換する。
+  static int? parseDurationSeconds(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    final match = RegExp(r'^(\d+:)?(\d{1,2}):(\d{2})$').firstMatch(trimmed);
+    if (match == null) return null;
+
+    final parts = trimmed.split(':').map(int.tryParse).toList();
+    if (parts.any((e) => e == null)) return null;
+
+    if (parts.length == 2) {
+      return parts[0]! * 60 + parts[1]!;
+    }
+    if (parts.length == 3) {
+      return parts[0]! * 3600 + parts[1]! * 60 + parts[2]!;
+    }
+    return null;
+  }
+
+  /// サムネイルオブジェクトから最高解像度の URL を取り出し、`googleusercontent.com` は高解像度化する。
+  static String? extractBestThumbnailUrl(
+    dynamic container, {
+    int targetSize = 544,
+  }) {
+    final map = _asMap(container);
+    if (map == null) return null;
+
+    List<dynamic> thumbnails = _asList(map['thumbnails']);
+    if (thumbnails.isEmpty) {
+      final inner = _asMap(map['thumbnail']);
+      thumbnails = _asList(inner?['thumbnails']);
+    }
+    if (thumbnails.isEmpty) {
+      final musicThumb = _asMap(map['musicThumbnailRenderer']);
+      final inner = _asMap(musicThumb?['thumbnail']);
+      thumbnails = _asList(inner?['thumbnails']);
+    }
+    if (thumbnails.isEmpty) {
+      return null;
+    }
+
+    String? bestUrl;
+    var bestArea = -1;
+    for (final entry in thumbnails) {
+      final item = _asMap(entry);
+      if (item == null) continue;
+      final url = _asString(item['url']);
+      if (url == null || url.isEmpty) continue;
+      final width = (item['width'] as num?)?.toInt() ?? 0;
+      final height = (item['height'] as num?)?.toInt() ?? 0;
+      final area = width * height;
+      if (bestUrl == null || area >= bestArea) {
+        bestUrl = url;
+        bestArea = area;
+      }
+    }
+
+    if (bestUrl == null) return null;
+    return upscaleThumbnailUrl(bestUrl, targetSize: targetSize);
+  }
+
+  static String upscaleThumbnailUrl(String rawUrl, {int targetSize = 544}) {
+    var url = rawUrl.trim();
+    if (url.startsWith('//')) {
+      url = 'https:$url';
+    } else if (url.startsWith('http://')) {
+      url = 'https://${url.substring(7)}';
+    }
+    final uri = Uri.tryParse(url);
+    if (uri != null &&
+        uri.host.toLowerCase().contains('googleusercontent.com')) {
+      url = url.replaceFirst(
+        RegExp(r'=(w\d+-h\d+|s\d+)[^/\s]*$'),
+        '=w$targetSize-h$targetSize-l90-rj',
+      );
+    }
+    return url;
+  }
+
+  static List<dynamic> _extractSectionContents(Map<String, dynamic> json) {
+    final contents = _asMap(json['contents']);
+    if (contents != null) {
+      final singleBrowse = _asMap(
+        contents['singleColumnBrowseResultsRenderer'],
+      );
+      if (singleBrowse != null) {
+        for (final tab in _asList(singleBrowse['tabs'])) {
+          final sectionList = _asMap(
+            _asMap(_asMap(tab)?['tabRenderer'])?['content'],
+          )?['sectionListRenderer'];
+          final items = _asList(_asMap(sectionList)?['contents']);
+          if (items.isNotEmpty) return items;
+        }
+      }
+
+      final twoColumn = _asMap(contents['twoColumnBrowseResultsRenderer']);
+      if (twoColumn != null) {
+        final secList = _asMap(
+          twoColumn['secondaryContents'],
+        )?['sectionListRenderer'];
+        final secItems = _asList(_asMap(secList)?['contents']);
+        if (secItems.isNotEmpty) return secItems;
+
+        for (final tab in _asList(twoColumn['tabs'])) {
+          final sectionList = _asMap(
+            _asMap(_asMap(tab)?['tabRenderer'])?['content'],
+          )?['sectionListRenderer'];
+          final items = _asList(_asMap(sectionList)?['contents']);
+          if (items.isNotEmpty) return items;
+        }
+      }
+
+      final directSections = _asList(
+        _asMap(contents['sectionListRenderer'])?['contents'],
+      );
+      if (directSections.isNotEmpty) return directSections;
+    }
+
+    final continuation = _asMap(json['continuationContents']);
+    if (continuation != null) {
+      final sectionCont = _asList(
+        _asMap(continuation['sectionListContinuation'])?['contents'],
+      );
+      if (sectionCont.isNotEmpty) return sectionCont;
+    }
+
+    return const [];
+  }
+
+  static List<dynamic> _extractSearchSections(Map<String, dynamic> json) {
+    final contents = _asMap(json['contents']);
+    final tabbed = _asMap(contents?['tabbedSearchResultsRenderer']);
+    if (tabbed != null) {
+      for (final tab in _asList(tabbed['tabs'])) {
+        final tabRenderer = _asMap(_asMap(tab)?['tabRenderer']);
+        if (tabRenderer == null) continue;
+        final isSelected = tabRenderer['selected'] == true;
+        final sectionList = _asMap(
+          _asMap(tabRenderer['content'])?['sectionListRenderer'],
+        );
+        final items = _asList(sectionList?['contents']);
+        if (items.isNotEmpty && (isSelected || tabsCountIsOne(tabbed))) {
+          return items;
+        }
+      }
+      for (final tab in _asList(tabbed['tabs'])) {
+        final tabRenderer = _asMap(_asMap(tab)?['tabRenderer']);
+        final sectionList = _asMap(
+          _asMap(tabRenderer?['content'])?['sectionListRenderer'],
+        );
+        final items = _asList(sectionList?['contents']);
+        if (items.isNotEmpty) return items;
+      }
+    }
+
+    return _extractSectionContents(json);
+  }
+
+  static bool tabsCountIsOne(Map<String, dynamic> tabbed) {
+    return _asList(tabbed['tabs']).length == 1;
+  }
+
+  static List<YtmTrack> _parseShelfItems(dynamic rawItems) {
+    final items = <YtmTrack>[];
+    for (final entry in _asList(rawItems)) {
+      final map = _asMap(entry);
+      if (map == null) continue;
+
+      final listItem = _asMap(map['musicResponsiveListItemRenderer']);
+      if (listItem != null) {
+        final parsed = _parseResponsiveListItem(listItem);
+        if (parsed != null) {
+          items.add(parsed);
+        }
+        continue;
+      }
+
+      final twoRow = _asMap(map['musicTwoRowItemRenderer']);
+      if (twoRow != null) {
+        final parsed = _parseTwoRowItem(twoRow);
+        if (parsed != null) {
+          items.add(parsed);
+        }
+      }
+    }
+    return items;
+  }
+
+  static YtmTrack? _parseResponsiveListItem(Map<String, dynamic> item) {
+    final flexColumns = _asList(item['flexColumns']);
+    if (flexColumns.isEmpty) return null;
+
+    final col0Text = _asMap(
+      _asMap(flexColumns[0])?['musicResponsiveListItemFlexColumnRenderer'],
+    )?['text'];
+    final title = _extractText(col0Text)?.trim() ?? '';
+    if (title.isEmpty) return null;
+
+    final watchEndpoint =
+        _extractWatchEndpoint(col0Text) ??
+        _extractWatchEndpointFromOverlay(item['overlay']) ??
+        _asMap(_asMap(item['navigationEndpoint'])?['watchEndpoint']);
+
+    final videoId =
+        _asString(_asMap(item['playlistItemData'])?['videoId']) ??
+        _asString(watchEndpoint?['videoId']) ??
+        '';
+    final playlistId = _asString(watchEndpoint?['playlistId']);
+    final browseId = _asString(
+      _asMap(
+        _asMap(item['navigationEndpoint'])?['browseEndpoint'],
+      )?['browseId'],
+    );
+
+    if (videoId.isEmpty && (browseId == null || browseId.isEmpty)) {
+      return null;
+    }
+
+    final subtitleRuns = flexColumns.length > 1
+        ? _extractRunsList(
+            _asMap(
+              _asMap(
+                flexColumns[1],
+              )?['musicResponsiveListItemFlexColumnRenderer'],
+            )?['text'],
+          )
+        : const <String>[];
+
+    final fixedRuns = <String>[
+      for (final fc in _asList(item['fixedColumns']))
+        ..._extractRunsList(
+          _asMap(
+            _asMap(fc)?['musicResponsiveListItemFixedColumnRenderer'],
+          )?['text'],
+        ),
+    ];
+
+    final parsedMeta = _parseMetadataTokens([...subtitleRuns, ...fixedRuns]);
+    final artworkUrl = extractBestThumbnailUrl(item['thumbnail']);
+
+    return YtmTrack(
+      videoId: videoId,
+      title: title,
+      artist: parsedMeta.artist,
+      album: parsedMeta.album,
+      durationSeconds: parsedMeta.durationSeconds,
+      artworkUrl: artworkUrl,
+      browseId: browseId,
+      playlistId: playlistId,
+      subtitle: subtitleRuns.join(''),
+    );
+  }
+
+  static YtmTrack? _parseTwoRowItem(Map<String, dynamic> item) {
+    final title = _extractText(item['title'])?.trim() ?? '';
+    if (title.isEmpty) return null;
+
+    final navEndpoint = _asMap(item['navigationEndpoint']);
+    final watchEndpoint =
+        _asMap(navEndpoint?['watchEndpoint']) ??
+        _extractWatchEndpointFromOverlay(item['thumbnailOverlay']);
+    final watchPlaylist = _asMap(navEndpoint?['watchPlaylistEndpoint']);
+    final browseEndpoint = _asMap(navEndpoint?['browseEndpoint']);
+
+    final videoId = _asString(watchEndpoint?['videoId']) ?? '';
+    final browseId = _asString(browseEndpoint?['browseId']);
+    final playlistId =
+        _asString(watchEndpoint?['playlistId']) ??
+        _asString(watchPlaylist?['playlistId']);
+
+    if (videoId.isEmpty &&
+        (browseId == null || browseId.isEmpty) &&
+        (playlistId == null || playlistId.isEmpty)) {
+      return null;
+    }
+
+    final subtitleRuns = _extractRunsList(item['subtitle']);
+    final parsedMeta = _parseMetadataTokens(subtitleRuns);
+    final artworkUrl = extractBestThumbnailUrl(item['thumbnailRenderer']);
+
+    return YtmTrack(
+      videoId: videoId,
+      title: title,
+      artist: parsedMeta.artist,
+      album: parsedMeta.album,
+      durationSeconds: parsedMeta.durationSeconds,
+      artworkUrl: artworkUrl,
+      browseId: browseId,
+      playlistId: playlistId,
+      subtitle: subtitleRuns.join(''),
+    );
+  }
+
+  static YtmTrack? _parsePlaylistPanelVideo(Map<String, dynamic> panel) {
+    final videoId =
+        _asString(panel['videoId']) ??
+        _asString(
+          _asMap(
+            _asMap(panel['navigationEndpoint'])?['watchEndpoint'],
+          )?['videoId'],
+        ) ??
+        '';
+    final title = _extractText(panel['title'])?.trim() ?? '';
+    if (videoId.isEmpty || title.isEmpty) return null;
+
+    final bylineRuns = _extractRunsList(panel['longBylineText']).isNotEmpty
+        ? _extractRunsList(panel['longBylineText'])
+        : _extractRunsList(panel['shortBylineText']);
+    final parsedMeta = _parseMetadataTokens(bylineRuns);
+    final duration =
+        parseDurationSeconds(_extractText(panel['lengthText'])) ??
+        parsedMeta.durationSeconds;
+    final artworkUrl = extractBestThumbnailUrl(panel['thumbnail']);
+    final playlistId = _asString(
+      _asMap(
+        _asMap(panel['navigationEndpoint'])?['watchEndpoint'],
+      )?['playlistId'],
+    );
+
+    return YtmTrack(
+      videoId: videoId,
+      title: title,
+      artist: parsedMeta.artist,
+      album: parsedMeta.album,
+      durationSeconds: duration,
+      artworkUrl: artworkUrl,
+      playlistId: playlistId,
+      subtitle: bylineRuns.join(''),
+    );
+  }
+
+  static _ParsedMetadata _parseMetadataTokens(List<String> rawRuns) {
+    final cleanTokens = <String>[];
+    for (final run in rawRuns) {
+      final parts = run.split(RegExp(r'\s*[•·・|]\s*'));
+      for (final p in parts) {
+        final trimmed = p.trim();
+        if (trimmed.isEmpty) continue;
+        cleanTokens.add(trimmed);
+      }
+    }
+
+    int? durationSeconds;
+    final filtered = <String>[];
+    for (final token in cleanTokens) {
+      final dur = parseDurationSeconds(token);
+      if (dur != null) {
+        durationSeconds ??= dur;
+        continue;
+      }
+      if (_mediaTypeTokens.contains(token.toLowerCase())) {
+        continue;
+      }
+      if (_looksLikeViewCountOrYear(token)) {
+        continue;
+      }
+      filtered.add(token);
+    }
+
+    final artist = filtered.isNotEmpty ? filtered.first : '';
+    final album = filtered.length >= 2 ? filtered[1] : null;
+    return _ParsedMetadata(
+      artist: artist,
+      album: album,
+      durationSeconds: durationSeconds,
+    );
+  }
+
+  static bool _looksLikeViewCountOrYear(String token) {
+    final lower = token.toLowerCase();
+    if (lower.contains('再生') ||
+        lower.contains('view') ||
+        lower.contains('plays') ||
+        lower.contains('subscribers')) {
+      return true;
+    }
+    return false;
+  }
+
+  static String? _extractArtistFromSubtitle(List<String> runs) {
+    final meta = _parseMetadataTokens(runs);
+    return meta.artist.isEmpty ? null : meta.artist;
+  }
+
+  static Map<String, dynamic>? _extractWatchEndpoint(dynamic textObj) {
+    final map = _asMap(textObj);
+    if (map == null) return null;
+    for (final run in _asList(map['runs'])) {
+      final watch = _asMap(
+        _asMap(_asMap(run)?['navigationEndpoint'])?['watchEndpoint'],
+      );
+      if (watch != null) return watch;
+    }
+    return null;
+  }
+
+  static Map<String, dynamic>? _extractWatchEndpointFromOverlay(
+    dynamic overlay,
+  ) {
+    final overlayMap = _asMap(overlay);
+    if (overlayMap == null) return null;
+    final content = _asMap(
+      _asMap(overlayMap['musicItemThumbnailOverlayRenderer'])?['content'],
+    );
+    final playButton = _asMap(content?['musicPlayButtonRenderer']);
+    final playNav = _asMap(playButton?['playNavigationEndpoint']);
+    return _asMap(playNav?['watchEndpoint']);
+  }
+
+  static Map<String, dynamic>? _findDescriptionShelfRecursive(dynamic node) {
+    if (node is Map<String, dynamic>) {
+      final shelf = _asMap(node['musicDescriptionShelfRenderer']);
+      if (shelf != null) return shelf;
+      for (final value in node.values) {
+        final found = _findDescriptionShelfRecursive(value);
+        if (found != null) return found;
+      }
+    } else if (node is List) {
+      for (final item in node) {
+        final found = _findDescriptionShelfRecursive(item);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  static String? _extractText(dynamic obj) {
+    final map = _asMap(obj);
+    if (map == null) return null;
+    final simple = _asString(map['simpleText']);
+    if (simple != null) return simple;
+    final runs = _extractRunsList(map);
+    if (runs.isEmpty) return null;
+    return runs.join('');
+  }
+
+  static List<String> _extractRunsList(dynamic obj) {
+    final map = _asMap(obj);
+    if (map == null) return const [];
+    final runs = _asList(map['runs']);
+    if (runs.isEmpty) {
+      final simple = _asString(map['simpleText']);
+      return simple == null ? const [] : [simple];
+    }
+    return [
+      for (final r in runs)
+        if (_asString(_asMap(r)?['text']) != null)
+          _asString(_asMap(r)?['text'])!,
+    ];
+  }
+
+  static Map<String, dynamic>? _asMap(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return null;
+  }
+
+  static List<dynamic> _asList(dynamic value) {
+    if (value is List) return value;
+    return const [];
+  }
+
+  static String? _asString(dynamic value) {
+    if (value is String) return value;
+    return null;
+  }
+}
+
+class _ParsedMetadata {
+  const _ParsedMetadata({
+    required this.artist,
+    this.album,
+    this.durationSeconds,
+  });
+
+  final String artist;
+  final String? album;
+  final int? durationSeconds;
+}

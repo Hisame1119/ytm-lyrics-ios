@@ -1,26 +1,39 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../features/lyrics/presentation/screens/lyrics_playground_screen.dart';
+import 'router.dart';
 
-class YtmLyricsApp extends StatelessWidget {
+ThemeData buildYtmDarkTheme() {
+  return ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    scaffoldBackgroundColor: const Color(0xFF030306),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Color(0xFF030306),
+      foregroundColor: Colors.white,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+    ),
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xFFFF0033),
+      brightness: Brightness.dark,
+      surface: const Color(0xFF09090D),
+    ),
+  );
+}
+
+class YtmLyricsApp extends ConsumerWidget {
   const YtmLyricsApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(appRouterProvider);
+    return MaterialApp.router(
       title: 'YTM Lyrics',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF09090D),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFFF0033),
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: const LyricsPlaygroundScreen(),
+      darkTheme: buildYtmDarkTheme(),
+      routerConfig: router,
     );
   }
 }

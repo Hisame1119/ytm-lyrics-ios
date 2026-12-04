@@ -1,0 +1,196 @@
+import 'dart:async';
+
+import '../../lyrics/presentation/audio/local_audio_player.dart';
+import '../../ytm/domain/ytm_models.dart';
+import '../domain/player_models.dart';
+import 'audio_backend.dart';
+
+/// Web ブラウザ（Desktop / Mobile Safari）向け [AudioBackend]。
+///
+/// Safari WebKit での Ogg/Opus フォールバック、オーディオセッション解除、
+/// 100〜250ms の `currentTime` 量子化補間を備えた [LocalAudioPlayer] を使用する。
+class WebAudioBackend implements AudioBackend {
+  WebAudioBackend({LocalAudioPlayer? player})
+    : _player = player ?? createLocalAudioPlayer() {
+    _player.onMetadataLoaded = (durationMs) {
+      _durationMs = durationMs;
+      _emitState();
+    };
+    _player.onPlaybackStateChanged = (playing) {
+      _status = playing
+          ? PlayerPlaybackStatus.playing
+          : PlayerPlaybackStatus.paused;
+      if (playing) {
+        _startPositionTicker();
+      } else {
+        _stopPositionTicker();
+        _positionController.add(_player.currentPositionMs);
+      }
+      _emitState();
+    };
+    _player.onEnded = () {
+      _stopPositionTicker();
+      _status = PlayerPlaybackStatus.completed;
+      _emitState();
+      if (!_completedController.isClosed) {
+        _completedController.add(null);
+      }
+    };
+    _player.onError = (message) {
+      _stopPositionTicker();
+      _status = PlayerPlaybackStatus.error;
+      _errorMessage = message;
+      _emitState();
+    };
+  }
+
+  final LocalAudioPlayer _player;
+  final _stateController = StreamController<AudioBackendState>.broadcast();
+  final _positionController = StreamController<int>.broadcast();
+  final _completedController = StreamController<void>.broadcast();
+  final _skipNextController = StreamController<void>.broadcast();
+  final _skipPrevController = StreamController<void>.broadcast();
+
+  Timer? _positionTimer;
+  PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
+  int _durationMs = 0;
+  String? _errorMessage;
+  bool _disposed = false;
+
+  @override
+  Stream<AudioBackendState> get stateStream => _stateController.stream;
+
+  @override
+  Stream<int> get positionMsStream => _positionController.stream;
+
+  @override
+  Stream<void> get completedStream => _completedController.stream;
+
+  @override
+  Stream<void> get skipToNextRequestedStream => _skipNextController.stream;
+
+  @override
+  Stream<void> get skipToPreviousRequestedStream => _skipPrevController.stream;
+
+  @override
+  int get currentPositionMs => _player.currentPositionMs;
+
+  @override
+  Future<void> setAudioSource({
+    required String url,
+    required YtmTrack track,
+    Map<String, String> headers = const {},
+    int initialPositionMs = 0,
+    String? fallbackUrl,
+  }) async {
+    if (_disposed) return;
+    _stopPositionTicker();
+    _errorMessage = null;
+    _status = PlayerPlaybackStatus.loading;
+    _durationMs = (track.durationSeconds ?? 0) * 1000;
+    _emitState();
+
+    await _player.loadUrl(url, fallbackUrl: fallbackUrl);
+    if (_disposed) return;
+
+    final err = _player.lastErrorMessage;
+    if (err != null && err.isNotEmpty) {
+      _status = PlayerPlaybackStatus.error;
+      _errorMessage = err;
+      _emitState();
+      return;
+    }
+
+    if (_player.durationMs > 0) {
+      _durationMs = _player.durationMs;
+    }
+    if (initialPositionMs > 0) {
+      _player.seekToMs(initialPositionMs);
+    }
+    _status = PlayerPlaybackStatus.paused;
+    _emitState();
+    _positionController.add(_player.currentPositionMs);
+  }
+
+  @override
+  Future<void> play() async {
+    if (_disposed) return;
+    final started = await _player.play();
+    if (started || _player.isPlaying) {
+      _status = PlayerPlaybackStatus.playing;
+      _startPositionTicker();
+      _emitState();
+    }
+  }
+
+  @override
+  Future<void> pause() async {
+    if (_disposed) return;
+    _player.pause();
+    _stopPositionTicker();
+    _status = PlayerPlaybackStatus.paused;
+    _emitState();
+    _positionController.add(_player.currentPositionMs);
+  }
+
+  @override
+  Future<void> seek(int positionMs) async {
+    if (_disposed) return;
+    _player.seekToMs(positionMs);
+    _positionController.add(_player.currentPositionMs);
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _player.setVolume(volume);
+  }
+
+  @override
+  Future<void> stop() async {
+    if (_disposed) return;
+    _stopPositionTicker();
+    _player.pause();
+    _player.seekToMs(0);
+    _status = PlayerPlaybackStatus.idle;
+    _emitState();
+    _positionController.add(0);
+  }
+
+  void _startPositionTicker() {
+    _positionTimer ??= Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (!_disposed && !_positionController.isClosed && _player.isPlaying) {
+        _positionController.add(_player.currentPositionMs);
+      }
+    });
+  }
+
+  void _stopPositionTicker() {
+    _positionTimer?.cancel();
+    _positionTimer = null;
+  }
+
+  void _emitState() {
+    if (!_stateController.isClosed) {
+      _stateController.add(
+        AudioBackendState(
+          status: _status,
+          durationMs: _durationMs,
+          errorMessage: _errorMessage,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _stopPositionTicker();
+    _player.dispose();
+    await _stateController.close();
+    await _positionController.close();
+    await _completedController.close();
+    await _skipNextController.close();
+    await _skipPrevController.close();
+  }
+}

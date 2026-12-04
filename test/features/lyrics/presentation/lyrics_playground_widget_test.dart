@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/screens/lyrics_playground_screen.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 
 void main() {
@@ -10,10 +11,20 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
+  Widget buildPlaygroundApp() {
+    return ProviderScope(
+      child: MaterialApp(
+        themeMode: ThemeMode.dark,
+        darkTheme: buildYtmDarkTheme(),
+        home: const LyricsPlaygroundScreen(),
+      ),
+    );
+  }
+
   testWidgets('displays demo TTML track, Unison attribution, and controls', (
     tester,
   ) async {
-    await tester.pumpWidget(const ProviderScope(child: YtmLyricsApp()));
+    await tester.pumpWidget(buildPlaygroundApp());
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('Midnight Neon Horizon'), findsOneWidget);
@@ -74,7 +85,7 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    await tester.pumpWidget(const ProviderScope(child: YtmLyricsApp()));
+    await tester.pumpWidget(buildPlaygroundApp());
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(tester.takeException(), isNull);

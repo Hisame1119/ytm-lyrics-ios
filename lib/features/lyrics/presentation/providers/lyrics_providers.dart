@@ -1,11 +1,14 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../app/dio_provider.dart';
+import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/cache/lyrics_offset_store.dart';
 import '../../data/providers/lrclib_lyrics_provider.dart';
 import '../../data/providers/lyrics_repository.dart';
 import '../../data/providers/unison_lyrics_provider.dart';
 import '../../data/providers/ytm_official_lyrics_provider.dart';
+
+export '../../../../app/dio_provider.dart';
 
 class LyricsSettingsState {
   const LyricsSettingsState({
@@ -111,28 +114,18 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   Future<void> resetOffsetMs() => setOffsetMs(0);
 }
 
-final dioProvider = Provider<Dio>((ref) {
-  final dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 7),
-      receiveTimeout: const Duration(seconds: 7),
-    ),
-  );
-  ref.onDispose(dio.close);
-  return dio;
-});
-
 final lyricsOffsetStoreProvider = Provider<LyricsOffsetStore>((ref) {
   return LyricsOffsetStore();
 });
 
 final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
   final dio = ref.watch(dioProvider);
+  final ytmClient = ref.watch(ytmInnerTubeClientProvider);
   return LyricsRepository(
     providers: [
       UnisonLyricsProvider(dio: dio),
       LrclibLyricsProvider(dio: dio),
-      const YtmOfficialLyricsProvider(),
+      YtmOfficialLyricsProvider(client: ytmClient),
     ],
   );
 });

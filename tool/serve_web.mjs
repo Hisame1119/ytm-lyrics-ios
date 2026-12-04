@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -138,8 +139,320 @@ function parseByteRange(rangeHeader, totalSize) {
   return { invalid: false, start, end };
 }
 
+const YTM_PROXY_HOSTS = {
+  music: 'https://music.youtube.com',
+  www: 'https://www.youtube.com',
+};
+
+const ALLOWED_INNERTUBE_ENDPOINTS = new Set([
+  'browse',
+  'search',
+  'next',
+  'player',
+]);
+
+const ALLOWED_STREAM_HOST_SUFFIXES = [
+  'googlevideo.com',
+  'googleusercontent.com',
+  'ytimg.com',
+];
+
+const DEFAULT_IOS_UA =
+  'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+const DEFAULT_WEB_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
+
+const MAX_PROXY_BODY_BYTES = 2 * 1024 * 1024;
+
+function isAllowedStreamHostname(hostname) {
+  const lower = hostname.toLowerCase();
+  return ALLOWED_STREAM_HOST_SUFFIXES.some(
+    (suffix) => lower === suffix || lower.endsWith('.' + suffix),
+  );
+}
+
+function writeApiCorsHeaders(extra = {}) {
+  return {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
+    'Access-Control-Allow-Headers':
+      'Content-Type, Range, X-YouTube-Client-Name, X-YouTube-Client-Version, X-Goog-Visitor-Id, X-Ytm-Target-Ua',
+    'Access-Control-Expose-Headers':
+      'Content-Length, Content-Range, Accept-Ranges, Content-Type',
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    ...extra,
+  };
+}
+
+function readRequestBody(req, maxBytes = MAX_PROXY_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+async function handleYtmProxy(req, res, parsedUrl) {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    res.writeHead(204, writeApiCorsHeaders());
+    res.end();
+    return;
+  }
+  if (method !== 'POST') {
+    res.writeHead(
+      405,
+      writeApiCorsHeaders({
+        Allow: 'POST, OPTIONS',
+        'Content-Type': 'text/plain; charset=utf-8',
+      }),
+    );
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  const match = parsedUrl.pathname.match(
+    /^\/api\/ytm-proxy\/(music|www)\/youtubei\/v1\/([a-z]+)$/,
+  );
+  if (!match) {
+    res.writeHead(
+      404,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Not Found');
+    return;
+  }
+
+  const [, hostAlias, endpoint] = match;
+  if (!ALLOWED_INNERTUBE_ENDPOINTS.has(endpoint)) {
+    res.writeHead(
+      404,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Not Found');
+    return;
+  }
+
+  const targetOrigin = YTM_PROXY_HOSTS[hostAlias];
+  const upstreamUrl = new URL(`/youtubei/v1/${endpoint}`, targetOrigin);
+  upstreamUrl.search = parsedUrl.search || '?prettyPrint=false';
+  if (!upstreamUrl.searchParams.has('prettyPrint')) {
+    upstreamUrl.searchParams.set('prettyPrint', 'false');
+  }
+
+  let body;
+  try {
+    body = await readRequestBody(req);
+  } catch (err) {
+    const status = err?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+    res.writeHead(
+      status,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end(status === 413 ? 'Payload Too Large' : 'Bad Request');
+    return;
+  }
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_WEB_UA,
+    Origin: targetOrigin,
+    Referer: `${targetOrigin}/`,
+    'Accept-Language': 'ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7',
+  };
+
+  for (const h of [
+    'x-youtube-client-name',
+    'x-youtube-client-version',
+    'x-goog-visitor-id',
+  ]) {
+    if (typeof req.headers[h] === 'string' && req.headers[h].length > 0) {
+      headers[h] = req.headers[h];
+    }
+  }
+
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+
+  try {
+    const upstream = await fetch(upstreamUrl.toString(), {
+      method: 'POST',
+      headers,
+      body,
+      signal: controller.signal,
+    });
+    const payload = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(
+      upstream.status,
+      writeApiCorsHeaders({
+        'Content-Type':
+          upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+        'Content-Length': String(payload.length),
+      }),
+    );
+    res.end(payload);
+  } catch (err) {
+    if (res.writableEnded) return;
+    res.writeHead(
+      502,
+      writeApiCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+    );
+    res.end(
+      JSON.stringify({
+        error: 'Upstream InnerTube request failed',
+        detail: String(err?.message || err),
+      }),
+    );
+  }
+}
+
+async function handleStreamProxy(req, res, parsedUrl) {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    res.writeHead(204, writeApiCorsHeaders());
+    res.end();
+    return;
+  }
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(
+      405,
+      writeApiCorsHeaders({
+        Allow: 'GET, HEAD, OPTIONS',
+        'Content-Type': 'text/plain; charset=utf-8',
+      }),
+    );
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  const targetRaw = parsedUrl.searchParams.get('url');
+  if (!targetRaw) {
+    res.writeHead(
+      400,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Missing url query parameter');
+    return;
+  }
+
+  let targetUrl;
+  try {
+    targetUrl = new URL(targetRaw);
+  } catch {
+    res.writeHead(
+      400,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Invalid url query parameter');
+    return;
+  }
+
+  if (
+    targetUrl.protocol !== 'https:' ||
+    !targetUrl.hostname ||
+    !isAllowedStreamHostname(targetUrl.hostname)
+  ) {
+    res.writeHead(
+      403,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Forbidden stream host');
+    return;
+  }
+
+  const upstreamHeaders = {
+    'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_IOS_UA,
+    Accept: '*/*',
+  };
+  if (typeof req.headers.range === 'string' && req.headers.range.length > 0) {
+    upstreamHeaders.Range = req.headers.range;
+  }
+
+  const controller = new AbortController();
+  const abortUpstream = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  req.on('close', abortUpstream);
+  res.on('close', abortUpstream);
+
+  try {
+    const upstream = await fetch(targetUrl.toString(), {
+      method,
+      headers: upstreamHeaders,
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+
+    const targetHostLower = targetUrl.hostname.toLowerCase();
+    const isImageHost =
+      targetHostLower === 'ytimg.com' ||
+      targetHostLower.endsWith('.ytimg.com') ||
+      targetHostLower === 'googleusercontent.com' ||
+      targetHostLower.endsWith('.googleusercontent.com');
+
+    const responseHeaders = writeApiCorsHeaders({
+      'Content-Type':
+        upstream.headers.get('content-type') || 'application/octet-stream',
+      'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
+      'Cache-Control': isImageHost
+        ? 'private, max-age=600'
+        : 'no-store, no-cache, must-revalidate',
+    });
+    for (const h of ['content-length', 'content-range']) {
+      const value = upstream.headers.get(h);
+      if (value) {
+        responseHeaders[h] = value;
+      }
+    }
+
+    res.writeHead(upstream.status, responseHeaders);
+    if (method === 'HEAD' || !upstream.body) {
+      res.end();
+      return;
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body);
+    nodeStream.on('error', () => {
+      if (!res.writableEnded) {
+        res.destroy();
+      }
+    });
+    nodeStream.pipe(res);
+  } catch (err) {
+    if (res.writableEnded || err?.name === 'AbortError') return;
+    res.writeHead(
+      502,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Upstream stream request failed');
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const method = (req.method || 'GET').toUpperCase();
+  const parsedUrl = new URL(req.url || '/', `http://${host}`);
+
+  if (parsedUrl.pathname.startsWith('/api/ytm-proxy/')) {
+    await handleYtmProxy(req, res, parsedUrl);
+    return;
+  }
+  if (parsedUrl.pathname === '/api/stream-proxy') {
+    await handleStreamProxy(req, res, parsedUrl);
+    return;
+  }
+
   if (method !== 'GET' && method !== 'HEAD') {
     res.writeHead(405, {
       Allow: 'GET, HEAD',
@@ -149,7 +462,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const parsedUrl = new URL(req.url || '/', `http://${host}`);
   const resolved = resolveSafePath(parsedUrl.pathname);
   if (resolved.status !== 200) {
     res.writeHead(resolved.status, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -166,9 +478,23 @@ const server = http.createServer(async (req, res) => {
       stat = await fsp.stat(targetPath);
     }
   } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not Found');
-    return;
+    if (
+      !parsedUrl.pathname.startsWith('/api/') &&
+      path.extname(parsedUrl.pathname) === ''
+    ) {
+      try {
+        targetPath = path.join(webRoot, 'index.html');
+        stat = await fsp.stat(targetPath);
+      } catch {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
   }
 
   if (!stat.isFile()) {

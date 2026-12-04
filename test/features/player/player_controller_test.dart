@@ -1,0 +1,327 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+
+class _FakeYtmApiClient implements YtmApiClient {
+  int resolveStreamCallCount = 0;
+  Completer<YtmWatchNextResult>? delayedWatchNextCompleter;
+  final Map<String, int> perTrackStreamCount = {};
+
+  final trackA = const YtmTrack(
+    videoId: 'track_a',
+    title: 'Horizon One',
+    artist: 'Artist Alpha',
+    durationSeconds: 180,
+  );
+  final trackB = const YtmTrack(
+    videoId: 'track_b',
+    title: 'Horizon Two',
+    artist: 'Artist Beta',
+    durationSeconds: 200,
+  );
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmShelf>> fetchExplore({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmTrack>> search(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  }) async => [trackA, trackB];
+
+  @override
+  Future<YtmWatchNextResult> fetchWatchNext(
+    String videoId, {
+    String? playlistId,
+    CancelToken? cancelToken,
+  }) async {
+    final completer = delayedWatchNextCompleter;
+    if (videoId == 'track_a' && completer != null) {
+      return completer.future;
+    }
+    return YtmWatchNextResult(
+      queue: [trackA, trackB],
+      lyricsBrowseId: 'MPLYt_$videoId',
+      relatedBrowseId: 'MPTRt_$videoId',
+    );
+  }
+
+  @override
+  Future<List<YtmShelf>> fetchRelated(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async {
+    return [
+      YtmShelf(title: 'Related For $browseId', items: [trackB]),
+    ];
+  }
+
+  @override
+  Future<List<YtmTrack>> fetchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) async => [trackA, trackB];
+
+  @override
+  Future<YtmOfficialLyricsData?> fetchOfficialLyrics(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<YtmStreamInfo?> resolveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    resolveStreamCallCount++;
+    final count = (perTrackStreamCount[videoId] ?? 0) + 1;
+    perTrackStreamCount[videoId] = count;
+    return YtmStreamInfo(
+      videoId: videoId,
+      url:
+          'https://rr1.googlevideo.com/videoplayback?v=$videoId&attempt=$count',
+      mimeType: 'audio/mp4',
+      bitrate: 129000,
+      durationSeconds: 180,
+      expiresAt: DateTime.now().add(const Duration(hours: 6)),
+    );
+  }
+}
+
+class _FakeLyricsProvider implements LyricsProvider {
+  Completer<LyricsDocument?>? delayedTrackACompleter;
+
+  @override
+  LyricsProviderType get type => LyricsProviderType.unison;
+
+  @override
+  String get displayName => 'Unison';
+
+  @override
+  Future<LyricsDocument?> fetchLyrics(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) async {
+    if (query.videoId == 'track_a' && delayedTrackACompleter != null) {
+      return delayedTrackACompleter!.future;
+    }
+    return LyricsDocument(
+      videoId: query.videoId,
+      title: query.title,
+      artist: query.artist,
+      syncLevel: LyricsSyncLevel.line,
+      lines: [
+        LyricsLine(
+          index: 0,
+          startMs: 0,
+          endMs: 5000,
+          spans: const [],
+          text: 'Line for ${query.videoId}',
+        ),
+      ],
+      source: LyricsProviderType.unison,
+    );
+  }
+}
+
+Future<void> _flushMicrotasks() async {
+  await Future<void>.delayed(const Duration(milliseconds: 20));
+}
+
+void main() {
+  late _FakeYtmApiClient fakeApi;
+  late MockAudioBackend mockBackend;
+  late _FakeLyricsProvider fakeLyrics;
+  late ProviderContainer container;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    fakeApi = _FakeYtmApiClient();
+    mockBackend = MockAudioBackend();
+    fakeLyrics = _FakeLyricsProvider();
+    container = ProviderContainer(
+      overrides: [
+        ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+        audioBackendProvider.overrideWithValue(mockBackend),
+        lyricsRepositoryProvider.overrideWithValue(
+          LyricsRepository(providers: [fakeLyrics]),
+        ),
+      ],
+    );
+  });
+
+  tearDown(() async {
+    container.dispose();
+  });
+
+  test(
+    'playTrack resolves audio, populates queue/related/lyrics, records recent',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+
+      await controller.playTrack(fakeApi.trackA);
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'track_a');
+      expect(state.isPlaying, isTrue);
+      expect(state.queue.map((t) => t.videoId), ['track_a', 'track_b']);
+      expect(state.relatedShelves, hasLength(1));
+      expect(state.relatedShelves.first.title, 'Related For MPTRt_track_a');
+      expect(state.lyricsOutcome?.document.videoId, 'track_a');
+      expect(state.recentTracks.first.videoId, 'track_a');
+    },
+  );
+
+  test(
+    'skipToNext, skipToPrevious, and repeat/completion work correctly',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      // 3秒以上進んだ状態で「前の曲」すると先頭シークになる
+      mockBackend.simulatePosition(6500);
+      await controller.skipToPrevious();
+      expect(mockBackend.currentPositionMs, 0);
+      expect(container.read(playerControllerProvider).currentIndex, 0);
+
+      // 「次の曲」で track_b へ進む
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+
+      // Repeat one 時は完了で同曲を 0ms から再再生
+      controller.cycleRepeatMode(); // off -> all
+      controller.cycleRepeatMode(); // all -> one
+      mockBackend.simulatePosition(12000);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+      expect(mockBackend.currentPositionMs, 0);
+
+      // Repeat all 時は末尾完了で先頭 track_a へ戻る
+      controller.cycleRepeatMode(); // one -> off
+      controller.cycleRepeatMode(); // off -> all
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+    },
+  );
+
+  test(
+    'stream error triggers single automatic re-resolution preserving position',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.perTrackStreamCount['track_a'], 1);
+
+      mockBackend.simulatePosition(42000);
+      mockBackend.simulateError('HTTP 403 Forbidden');
+      await _flushMicrotasks();
+
+      expect(fakeApi.perTrackStreamCount['track_a'], 2);
+      expect(mockBackend.lastLoadedUrl, contains('attempt=2'));
+      expect(mockBackend.currentPositionMs, 42000);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+
+      // 2回目の連続エラーでは無限ループせず停止する
+      mockBackend.simulateError('HTTP 403 Forbidden again');
+      await _flushMicrotasks();
+      expect(fakeApi.perTrackStreamCount['track_a'], 2);
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.error,
+      );
+    },
+  );
+
+  test('fast skip discards stale lyrics and watchNext responses', () async {
+    fakeLyrics.delayedTrackACompleter = Completer<LyricsDocument?>();
+    fakeApi.delayedWatchNextCompleter = Completer<YtmWatchNextResult>();
+
+    final controller = container.read(playerControllerProvider.notifier);
+
+    // track_a 開始（歌詞と watchNext が遅延中）
+    final firstPlayFuture = controller.playTrack(fakeApi.trackA);
+    // すかさず track_b へスキップ
+    await controller.playTrack(fakeApi.trackB);
+    await _flushMicrotasks();
+
+    // track_a 側の遅延結果を後から完了させる
+    fakeLyrics.delayedTrackACompleter!.complete(
+      const LyricsDocument(
+        videoId: 'track_a',
+        title: 'Stale A',
+        artist: 'Artist Alpha',
+        syncLevel: LyricsSyncLevel.line,
+        lines: [],
+        source: LyricsProviderType.unison,
+      ),
+    );
+    fakeApi.delayedWatchNextCompleter!.complete(
+      YtmWatchNextResult(
+        queue: [fakeApi.trackA],
+        relatedBrowseId: 'MPTRt_stale',
+      ),
+    );
+    await firstPlayFuture;
+    await _flushMicrotasks();
+
+    final state = container.read(playerControllerProvider);
+    expect(state.currentTrack?.videoId, 'track_b');
+    expect(state.lyricsOutcome?.document.videoId, 'track_b');
+    expect(state.relatedShelves.first.title, 'Related For MPTRt_track_b');
+  });
+
+  test('toggleLike and searchHistory persist cleanly', () async {
+    final controller = container.read(playerControllerProvider.notifier);
+
+    await controller.toggleLike(fakeApi.trackA);
+    await controller.addSearchQuery('cyberpunk synth');
+    await controller.addSearchQuery('lo-fi beats');
+
+    final state = container.read(playerControllerProvider);
+    expect(state.likedVideoIds, {'track_a'});
+    expect(state.searchHistory, ['lo-fi beats', 'cyberpunk synth']);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('ytm_liked_video_ids_v1'), ['track_a']);
+    expect(prefs.getStringList('ytm_search_history_v1'), [
+      'lo-fi beats',
+      'cyberpunk synth',
+    ]);
+  });
+}

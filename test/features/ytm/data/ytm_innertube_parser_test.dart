@@ -1,0 +1,522 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
+
+void main() {
+  group('YtmInnerTubeParser', () {
+    test(
+      'parseBrowseShelves parses carousel and grid sections skipping empties',
+      () {
+        final json = {
+          'contents': {
+            'singleColumnBrowseResultsRenderer': {
+              'tabs': [
+                {
+                  'tabRenderer': {
+                    'content': {
+                      'sectionListRenderer': {
+                        'contents': [
+                          {
+                            'musicCarouselShelfRenderer': {
+                              'header': {
+                                'musicCarouselShelfBasicHeaderRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {'text': 'クイックピック'},
+                                    ],
+                                  },
+                                  'moreContentButton': {
+                                    'buttonRenderer': {
+                                      'navigationEndpoint': {
+                                        'browseEndpoint': {
+                                          'browseId': 'FEmusic_quick_picks',
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                              'contents': [
+                                {
+                                  'musicTwoRowItemRenderer': {
+                                    'title': {
+                                      'runs': [
+                                        {'text': 'Neon Drift'},
+                                      ],
+                                    },
+                                    'subtitle': {
+                                      'runs': [
+                                        {'text': '曲 • Pulse Artist • Night EP'},
+                                      ],
+                                    },
+                                    'navigationEndpoint': {
+                                      'watchEndpoint': {
+                                        'videoId': 'vid_001',
+                                        'playlistId': 'RDAMVM_001',
+                                      },
+                                    },
+                                    'thumbnailRenderer': {
+                                      'musicThumbnailRenderer': {
+                                        'thumbnail': {
+                                          'thumbnails': [
+                                            {
+                                              'url': 'https://yt3.googleusercontent.com/abc=w120-h120-l90-rj',
+                                              'width': 120,
+                                              'height': 120,
+                                            },
+                                          ],
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                                {
+                                  'musicTwoRowItemRenderer': {
+                                    'title': {
+                                      'runs': [
+                                        {'text': 'City Pop Mix'},
+                                      ],
+                                    },
+                                    'subtitle': {
+                                      'runs': [
+                                        {'text': 'プレイリスト • Mix Channel'},
+                                      ],
+                                    },
+                                    'navigationEndpoint': {
+                                      'browseEndpoint': {
+                                        'browseId': 'VLPL_city_mix',
+                                      },
+                                    },
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                          {
+                            'musicCarouselShelfRenderer': {
+                              'header': {
+                                'musicCarouselShelfBasicHeaderRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {'text': '空の棚'},
+                                    ],
+                                  },
+                                },
+                              },
+                              'contents': const [],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        };
+
+        final shelves = YtmInnerTubeParser.parseBrowseShelves(json);
+        expect(shelves, hasLength(1));
+        expect(shelves.first.title, 'クイックピック');
+        expect(shelves.first.browseId, 'FEmusic_quick_picks');
+        expect(shelves.first.items, hasLength(2));
+
+        final track = shelves.first.items[0];
+        expect(track.videoId, 'vid_001');
+        expect(track.title, 'Neon Drift');
+        expect(track.artist, 'Pulse Artist');
+        expect(track.album, 'Night EP');
+        expect(
+          track.artworkUrl,
+          'https://yt3.googleusercontent.com/abc=w544-h544-l90-rj',
+        );
+        expect(track.isPlayable, isTrue);
+
+        final collection = shelves.first.items[1];
+        expect(collection.isPlayable, isFalse);
+        expect(collection.isCollection, isTrue);
+        expect(collection.browseId, 'VLPL_city_mix');
+      },
+    );
+
+    test('parseBrowseTracks inherits header metadata on album track items', () {
+      final json = {
+        'contents': {
+          'twoColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicResponsiveHeaderRenderer': {
+                            'title': {
+                              'runs': [
+                                {'text': 'Solaris Album'},
+                              ],
+                            },
+                            'straplineTextOne': {
+                              'runs': [
+                                {'text': 'Nova Quartet'},
+                              ],
+                            },
+                            'thumbnail': {
+                              'musicThumbnailRenderer': {
+                                'thumbnail': {
+                                  'thumbnails': [
+                                    {
+                                      'url': 'https://lh3.googleusercontent.com/xyz=s226-c',
+                                      'width': 226,
+                                      'height': 226,
+                                    },
+                                  ],
+                                },
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+            'secondaryContents': {
+              'sectionListRenderer': {
+                'contents': [
+                  {
+                    'musicShelfRenderer': {
+                      'contents': [
+                        {
+                          'musicResponsiveListItemRenderer': {
+                            'playlistItemData': {'videoId': 'alb_track_1'},
+                            'flexColumns': [
+                              {
+                                'musicResponsiveListItemFlexColumnRenderer': {
+                                  'text': {
+                                    'runs': [
+                                      {'text': 'Opening Sky'},
+                                    ],
+                                  },
+                                },
+                              },
+                              {
+                                'musicResponsiveListItemFlexColumnRenderer': {
+                                  'text': {
+                                    'runs': [
+                                      {'text': '4:12'},
+                                    ],
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+
+      final tracks = YtmInnerTubeParser.parseBrowseTracks(json);
+      expect(tracks, hasLength(1));
+      expect(tracks.first.videoId, 'alb_track_1');
+      expect(tracks.first.title, 'Opening Sky');
+      expect(tracks.first.artist, 'Nova Quartet');
+      expect(tracks.first.album, 'Solaris Album');
+      expect(tracks.first.durationSeconds, 252);
+      expect(
+        tracks.first.artworkUrl,
+        'https://lh3.googleusercontent.com/xyz=w544-h544-l90-rj',
+      );
+    });
+
+    test('parseSearchResults parses flexColumns metadata cleanly', () {
+      final json = {
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'selected': true,
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicShelfRenderer': {
+                            'contents': [
+                              {
+                                'musicResponsiveListItemRenderer': {
+                                  'playlistItemData': {'videoId': 'srch_999'},
+                                  'flexColumns': [
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {'text': 'Starlight Highway'},
+                                              ],
+                                            },
+                                          },
+                                    },
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {'text': '曲'},
+                                                {'text': ' • '},
+                                                {'text': 'Orbit Synth'},
+                                                {'text': ' • '},
+                                                {'text': 'Future LP'},
+                                                {'text': ' • '},
+                                                {'text': '3:54'},
+                                              ],
+                                            },
+                                          },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final results = YtmInnerTubeParser.parseSearchResults(json);
+      expect(results, hasLength(1));
+      expect(results.first.videoId, 'srch_999');
+      expect(results.first.title, 'Starlight Highway');
+      expect(results.first.artist, 'Orbit Synth');
+      expect(results.first.album, 'Future LP');
+      expect(results.first.durationSeconds, 234);
+    });
+
+    test(
+      'parseWatchNext extracts queue items and lyrics/related browseIds',
+      () {
+        final json = {
+          'contents': {
+            'singleColumnMusicWatchNextResultsRenderer': {
+              'tabbedRenderer': {
+                'watchNextTabbedResultsRenderer': {
+                  'tabs': [
+                    {
+                      'tabRenderer': {
+                        'title': '次',
+                        'content': {
+                          'musicQueueRenderer': {
+                            'content': {
+                              'playlistPanelRenderer': {
+                                'playlistId': 'RDAMVM_Q1',
+                                'contents': [
+                                  {
+                                    'playlistPanelVideoRenderer': {
+                                      'videoId': 'q_1',
+                                      'title': {
+                                        'runs': [
+                                          {'text': 'Queue One'},
+                                        ],
+                                      },
+                                      'shortBylineText': {
+                                        'runs': [
+                                          {'text': 'Artist A'},
+                                        ],
+                                      },
+                                      'lengthText': {
+                                        'runs': [
+                                          {'text': '3:15'},
+                                        ],
+                                      },
+                                    },
+                                  },
+                                  {
+                                    'playlistPanelVideoWrapperRenderer': {
+                                      'primaryRenderer': {
+                                        'playlistPanelVideoRenderer': {
+                                          'videoId': 'q_2',
+                                          'title': {
+                                            'runs': [
+                                              {'text': 'Queue Two'},
+                                            ],
+                                          },
+                                          'longBylineText': {
+                                            'runs': [
+                                              {'text': 'Artist B • Album B'},
+                                            ],
+                                          },
+                                          'lengthText': {
+                                            'simpleText': '1:02:03',
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                    {
+                      'tabRenderer': {
+                        'title': '歌詞',
+                        'endpoint': {
+                          'browseEndpoint': {'browseId': 'MPLYt_lyrics_123'},
+                        },
+                      },
+                    },
+                    {
+                      'tabRenderer': {
+                        'title': '関連',
+                        'endpoint': {
+                          'browseEndpoint': {'browseId': 'MPTRt_related_456'},
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+
+        final watchNext = YtmInnerTubeParser.parseWatchNext(json);
+        expect(watchNext.playlistId, 'RDAMVM_Q1');
+        expect(watchNext.lyricsBrowseId, 'MPLYt_lyrics_123');
+        expect(watchNext.relatedBrowseId, 'MPTRt_related_456');
+        expect(watchNext.queue, hasLength(2));
+        expect(watchNext.queue[0].videoId, 'q_1');
+        expect(watchNext.queue[0].durationSeconds, 195);
+        expect(watchNext.queue[1].videoId, 'q_2');
+        expect(watchNext.queue[1].artist, 'Artist B');
+        expect(watchNext.queue[1].album, 'Album B');
+        expect(watchNext.queue[1].durationSeconds, 3723);
+      },
+    );
+
+    test('parseOfficialLyrics reads description shelf text and footer', () {
+      final json = {
+        'contents': {
+          'sectionListRenderer': {
+            'contents': [
+              {
+                'musicDescriptionShelfRenderer': {
+                  'description': {
+                    'runs': [
+                      {'text': 'First line\nSecond line'},
+                    ],
+                  },
+                  'footer': {
+                    'runs': [
+                      {'text': '出典: LyricFind'},
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final lyrics = YtmInnerTubeParser.parseOfficialLyrics(json);
+      expect(lyrics, isNotNull);
+      expect(lyrics!.text, 'First line\nSecond line');
+      expect(lyrics.sourceFooter, '出典: LyricFind');
+    });
+
+    test(
+      'parsePlayerStream picks highest-bitrate audio/mp4 and parses expiry',
+      () {
+        final json = {
+          'playabilityStatus': {'status': 'OK'},
+          'videoDetails': {'lengthSeconds': '210'},
+          'streamingData': {
+            'adaptiveFormats': [
+              {
+                'mimeType': 'audio/webm; codecs="opus"',
+                'bitrate': 160000,
+                'url': 'https://rr1.googlevideo.com/videoplayback?expire=1900000000&itag=251',
+              },
+              {
+                'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                'bitrate': 48000,
+                'url': 'https://rr1.googlevideo.com/videoplayback?expire=1900000000&itag=139',
+              },
+              {
+                'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                'bitrate': 129000,
+                'url': 'https://rr1.googlevideo.com/videoplayback?expire=1900000000&itag=140',
+              },
+            ],
+          },
+        };
+
+        final stream = YtmInnerTubeParser.parsePlayerStream(
+          json,
+          requestedVideoId: 'vid_ok',
+        );
+        expect(stream, isNotNull);
+        expect(stream!.url, contains('itag=140'));
+        expect(stream.bitrate, 129000);
+        expect(stream.isHls, isFalse);
+        expect(stream.durationSeconds, 210);
+        expect(
+          stream.expiresAt,
+          DateTime.fromMillisecondsSinceEpoch(1900000000 * 1000, isUtc: true),
+        );
+      },
+    );
+
+    test(
+      'parsePlayerStream falls back to HLS and returns null when unplayable',
+      () {
+        final hlsJson = {
+          'playabilityStatus': {'status': 'OK'},
+          'streamingData': {
+            'adaptiveFormats': const [],
+            'hlsManifestUrl': 'https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1900000000',
+          },
+        };
+        final hlsStream = YtmInnerTubeParser.parsePlayerStream(
+          hlsJson,
+          requestedVideoId: 'vid_hls',
+        );
+        expect(hlsStream, isNotNull);
+        expect(hlsStream!.isHls, isTrue);
+
+        final blockedJson = {
+          'playabilityStatus': {
+            'status': 'LOGIN_REQUIRED',
+            'reason': 'Sign in',
+          },
+        };
+        expect(
+          YtmInnerTubeParser.parsePlayerStream(
+            blockedJson,
+            requestedVideoId: 'vid_blocked',
+          ),
+          isNull,
+        );
+        expect(
+          YtmInnerTubeParser.extractPlayabilityReason(blockedJson),
+          'Sign in',
+        );
+      },
+    );
+  });
+}

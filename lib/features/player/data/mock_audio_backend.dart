@@ -1,0 +1,145 @@
+import 'dart:async';
+
+import '../../ytm/domain/ytm_models.dart';
+import '../domain/player_models.dart';
+import 'audio_backend.dart';
+
+/// テストおよび非音声対応環境向けのインメモリ [AudioBackend]。
+class MockAudioBackend implements AudioBackend {
+  final _stateController = StreamController<AudioBackendState>.broadcast();
+  final _positionController = StreamController<int>.broadcast();
+  final _completedController = StreamController<void>.broadcast();
+  final _skipNextController = StreamController<void>.broadcast();
+  final _skipPrevController = StreamController<void>.broadcast();
+
+  PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
+  int _positionMs = 0;
+  int _durationMs = 0;
+  double _volume = 0.85;
+  String? _lastLoadedUrl;
+  Map<String, String> _lastHeaders = const {};
+  bool _disposed = false;
+
+  String? get lastLoadedUrl => _lastLoadedUrl;
+  Map<String, String> get lastHeaders => _lastHeaders;
+  double get volume => _volume;
+  PlayerPlaybackStatus get status => _status;
+
+  @override
+  Stream<AudioBackendState> get stateStream => _stateController.stream;
+
+  @override
+  Stream<int> get positionMsStream => _positionController.stream;
+
+  @override
+  Stream<void> get completedStream => _completedController.stream;
+
+  @override
+  Stream<void> get skipToNextRequestedStream => _skipNextController.stream;
+
+  @override
+  Stream<void> get skipToPreviousRequestedStream => _skipPrevController.stream;
+
+  @override
+  int get currentPositionMs => _positionMs;
+
+  @override
+  Future<void> setAudioSource({
+    required String url,
+    required YtmTrack track,
+    Map<String, String> headers = const {},
+    int initialPositionMs = 0,
+    String? fallbackUrl,
+  }) async {
+    if (_disposed) return;
+    _lastLoadedUrl = url;
+    _lastHeaders = headers;
+    _positionMs = initialPositionMs;
+    _durationMs = (track.durationSeconds ?? 180) * 1000;
+    _status = PlayerPlaybackStatus.paused;
+    _emitState();
+    _positionController.add(_positionMs);
+  }
+
+  @override
+  Future<void> play() async {
+    if (_disposed) return;
+    _status = PlayerPlaybackStatus.playing;
+    _emitState();
+  }
+
+  @override
+  Future<void> pause() async {
+    if (_disposed) return;
+    _status = PlayerPlaybackStatus.paused;
+    _emitState();
+  }
+
+  @override
+  Future<void> seek(int positionMs) async {
+    if (_disposed) return;
+    _positionMs = positionMs < 0 ? 0 : positionMs;
+    _positionController.add(_positionMs);
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 1.0);
+  }
+
+  @override
+  Future<void> stop() async {
+    if (_disposed) return;
+    _status = PlayerPlaybackStatus.idle;
+    _positionMs = 0;
+    _emitState();
+    _positionController.add(0);
+  }
+
+  /// テスト用: 再生エラーをシミュレートする。
+  void simulateError(String message) {
+    if (_disposed) return;
+    _status = PlayerPlaybackStatus.error;
+    _stateController.add(
+      AudioBackendState(
+        status: PlayerPlaybackStatus.error,
+        durationMs: _durationMs,
+        errorMessage: message,
+      ),
+    );
+  }
+
+  /// テスト用: 再生完了をシミュレートする。
+  void simulateCompleted() {
+    if (_disposed) return;
+    _status = PlayerPlaybackStatus.completed;
+    _emitState();
+    _completedController.add(null);
+  }
+
+  /// テスト用: 現在位置を進める。
+  void simulatePosition(int positionMs) {
+    if (_disposed) return;
+    _positionMs = positionMs;
+    _positionController.add(_positionMs);
+  }
+
+  void _emitState() {
+    if (!_stateController.isClosed) {
+      _stateController.add(
+        AudioBackendState(status: _status, durationMs: _durationMs),
+      );
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await _stateController.close();
+    await _positionController.close();
+    await _completedController.close();
+    await _skipNextController.close();
+    await _skipPrevController.close();
+  }
+}

@@ -1,0 +1,765 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../lyrics/data/parsers/lyrics_parser_dispatcher.dart';
+import '../../../lyrics/data/providers/lyrics_repository.dart';
+import '../../../lyrics/domain/lyrics_models.dart';
+import '../../../lyrics/presentation/audio/local_demo_loader.dart';
+import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../ytm/data/ytm_innertube_client.dart';
+import '../../../ytm/domain/ytm_models.dart';
+import '../../../ytm/presentation/providers/ytm_providers.dart';
+import '../../data/audio_backend.dart';
+import '../../domain/player_models.dart';
+import '../providers/player_providers.dart';
+
+/// キュー制御、音声ストリーム解決・自動復帰、歌詞・関連曲連動を担うコントローラ。
+class PlayerController extends Notifier<PlayerQueueState> {
+  static const String _likedKey = 'ytm_liked_video_ids_v1';
+  static const String _recentKey = 'ytm_recent_tracks_v1';
+  static const String _searchHistoryKey = 'ytm_search_history_v1';
+  static const int _maxRecentTracks = 30;
+  static const int _maxSearchHistory = 20;
+
+  final Random _random = Random();
+
+  late YtmApiClient _api;
+  late AudioBackend _backend;
+  late LyricsRepository _lyricsRepository;
+
+  StreamSubscription<AudioBackendState>? _stateSub;
+  StreamSubscription<int>? _positionSub;
+  StreamSubscription<void>? _completedSub;
+  StreamSubscription<void>? _skipNextSub;
+  StreamSubscription<void>? _skipPrevSub;
+
+  CancelToken? _activeCancelToken;
+  int _playbackGeneration = 0;
+  int _streamRecoveryAttempts = 0;
+  int _lastStatePositionSyncMs = -1000;
+  YtmStreamInfo? _activeStreamInfo;
+  String? _activeOverrideUrl;
+  String? _activeFallbackUrl;
+  bool _recoveringStream = false;
+
+  @override
+  PlayerQueueState build() {
+    _api = ref.watch(ytmInnerTubeClientProvider);
+    _backend = ref.watch(audioBackendProvider);
+    _lyricsRepository = ref.watch(lyricsRepositoryProvider);
+
+    _bindBackendListeners();
+    ref.onDispose(_disposeResources);
+    unawaited(_loadPersistedData());
+
+    return const PlayerQueueState();
+  }
+
+  void _bindBackendListeners() {
+    _stateSub?.cancel();
+    _positionSub?.cancel();
+    _completedSub?.cancel();
+    _skipNextSub?.cancel();
+    _skipPrevSub?.cancel();
+
+    _stateSub = _backend.stateStream.listen((backendState) {
+      if (!ref.mounted) return;
+      final isError = backendState.status == PlayerPlaybackStatus.error;
+      final isLoading = backendState.status == PlayerPlaybackStatus.loading;
+
+      state = state.copyWith(
+        status: backendState.status,
+        isLoadingStream: isLoading,
+        durationMs: backendState.durationMs > 0
+            ? backendState.durationMs
+            : state.durationMs,
+        errorMessage: isError ? backendState.errorMessage : null,
+        clearErrorMessage: !isError,
+      );
+
+      if (isError &&
+          !_recoveringStream &&
+          _activeOverrideUrl == null &&
+          _streamRecoveryAttempts < 1 &&
+          state.currentTrack != null) {
+        unawaited(_recoverExpiredStream());
+      }
+    });
+
+    _positionSub = _backend.positionMsStream.listen((posMs) {
+      if (!ref.mounted) return;
+      ref.read(playerPositionNotifierProvider).value = posMs;
+      if ((posMs - _lastStatePositionSyncMs).abs() >= 250 || posMs == 0) {
+        _lastStatePositionSyncMs = posMs;
+        state = state.copyWith(positionMs: posMs);
+      }
+    });
+
+    _completedSub = _backend.completedStream.listen((_) {
+      if (!ref.mounted) return;
+      unawaited(_handleTrackCompleted());
+    });
+
+    _skipNextSub = _backend.skipToNextRequestedStream.listen((_) {
+      if (!ref.mounted) return;
+      unawaited(skipToNext());
+    });
+
+    _skipPrevSub = _backend.skipToPreviousRequestedStream.listen((_) {
+      if (!ref.mounted) return;
+      unawaited(skipToPrevious());
+    });
+  }
+
+  Future<void> _disposeResources() async {
+    _activeCancelToken?.cancel('disposed');
+    await _stateSub?.cancel();
+    await _positionSub?.cancel();
+    await _completedSub?.cancel();
+    await _skipNextSub?.cancel();
+    await _skipPrevSub?.cancel();
+  }
+
+  Future<void> _loadPersistedData() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final liked = prefs.getStringList(_likedKey) ?? const <String>[];
+      final history =
+          prefs.getStringList(_searchHistoryKey) ?? const <String>[];
+      final rawRecent = prefs.getString(_recentKey);
+      var recent = <YtmTrack>[];
+      if (rawRecent != null && rawRecent.isNotEmpty) {
+        final decoded = jsonDecode(rawRecent);
+        if (decoded is List) {
+          recent = [
+            for (final item in decoded)
+              if (item is Map)
+                YtmTrack.fromJson(Map<String, dynamic>.from(item)),
+          ];
+        }
+      }
+
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        likedVideoIds: liked.toSet(),
+        searchHistory: history,
+        recentTracks: recent,
+      );
+    } catch (_) {
+      // 永続化ストレージが使えない環境ではメモリ状態のみで継続する
+    }
+  }
+
+  Future<void> _saveLikes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_likedKey, state.likedVideoIds.toList());
+    } catch (_) {}
+  }
+
+  Future<void> _saveRecentTracks() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode([
+        for (final t in state.recentTracks) t.toJson(),
+      ]);
+      await prefs.setString(_recentKey, encoded);
+    } catch (_) {}
+  }
+
+  Future<void> _saveSearchHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_searchHistoryKey, state.searchHistory);
+    } catch (_) {}
+  }
+
+  /// 指定された楽曲（またはキュー全体）の再生を開始する。
+  Future<void> playTrack(
+    YtmTrack track, {
+    List<YtmTrack>? queue,
+    String? overrideStreamUrl,
+    String? fallbackStreamUrl,
+    bool fetchWatchNextContext = true,
+  }) async {
+    if (!track.isPlayable && overrideStreamUrl == null) {
+      return;
+    }
+
+    final generation = ++_playbackGeneration;
+    _activeCancelToken?.cancel('superseded');
+    final cancelToken = CancelToken();
+    _activeCancelToken = cancelToken;
+
+    _streamRecoveryAttempts = 0;
+    _recoveringStream = false;
+    _activeStreamInfo = null;
+    _activeOverrideUrl = overrideStreamUrl;
+    _activeFallbackUrl = fallbackStreamUrl;
+    _lastStatePositionSyncMs = 0;
+    ref.read(playerPositionNotifierProvider).value = 0;
+
+    final nextQueue = _buildInitialQueue(track, explicitQueue: queue);
+    final nextIndex = nextQueue.indexWhere((t) => t.videoId == track.videoId);
+    final updatedRecent = _prependRecentTrack(track);
+
+    state = state.copyWith(
+      queue: nextQueue,
+      currentIndex: nextIndex >= 0 ? nextIndex : 0,
+      status: PlayerPlaybackStatus.loading,
+      isLoadingStream: true,
+      positionMs: 0,
+      durationMs: (track.durationSeconds ?? 0) * 1000,
+      clearErrorMessage: true,
+      clearLyricsOutcome: true,
+      isLoadingLyrics: true,
+      relatedShelves: const [],
+      isLoadingRelated:
+          fetchWatchNextContext &&
+          overrideStreamUrl == null &&
+          track.isPlayable,
+      recentTracks: updatedRecent,
+    );
+    unawaited(_saveRecentTracks());
+
+    await Future.wait([
+      _resolveAndStartAudio(
+        generation: generation,
+        track: track,
+        overrideStreamUrl: overrideStreamUrl,
+        fallbackStreamUrl: fallbackStreamUrl,
+        cancelToken: cancelToken,
+      ),
+      _loadLyricsForTrack(
+        generation: generation,
+        track: track,
+        cancelToken: cancelToken,
+      ),
+      if (fetchWatchNextContext &&
+          overrideStreamUrl == null &&
+          track.isPlayable)
+        _loadWatchNextAndRelated(
+          generation: generation,
+          track: track,
+          preserveExplicitQueue: queue != null,
+          cancelToken: cancelToken,
+        ),
+    ]);
+  }
+
+  /// ローカルバンドル済みデモ楽曲を全画面プレイヤーで再生する。
+  Future<void> playLocalDemo(LoadedLocalDemo demo) async {
+    final track = YtmTrack(
+      videoId: demo.manifest.videoId,
+      title: demo.manifest.title,
+      artist: demo.manifest.artist,
+      artworkUrl: demo.manifest.coverPath,
+    );
+
+    final lyricsDoc = const LyricsParserDispatcher().parse(
+      rawLyrics: demo.rawLyrics,
+      query: track.toLyricsQuery(),
+      source: LyricsProviderType.sample,
+      formatHint: demo.manifest.format,
+    );
+
+    final generation = ++_playbackGeneration;
+    _activeCancelToken?.cancel('superseded');
+    _activeCancelToken = CancelToken();
+    _streamRecoveryAttempts = 0;
+    _recoveringStream = false;
+    _activeStreamInfo = null;
+    _activeOverrideUrl = demo.manifest.audioPath;
+    _activeFallbackUrl = demo.manifest.fallbackAudioPath;
+    _lastStatePositionSyncMs = 0;
+    ref.read(playerPositionNotifierProvider).value = 0;
+
+    state = state.copyWith(
+      queue: [track],
+      currentIndex: 0,
+      status: PlayerPlaybackStatus.loading,
+      isLoadingStream: true,
+      positionMs: 0,
+      durationMs: lyricsDoc.totalDurationMs,
+      clearErrorMessage: true,
+      lyricsOutcome: LyricsFetchOutcome(
+        document: lyricsDoc,
+        attemptedProviders: const ['LocalDemo'],
+        fromCache: false,
+      ),
+      isLoadingLyrics: false,
+      relatedShelves: const [],
+      isLoadingRelated: false,
+      recentTracks: _prependRecentTrack(track),
+    );
+    unawaited(_saveRecentTracks());
+    unawaited(
+      ref
+          .read(lyricsSettingsProvider.notifier)
+          .loadOffsetForTrack(track.videoId),
+    );
+
+    await _resolveAndStartAudio(
+      generation: generation,
+      track: track,
+      overrideStreamUrl: demo.manifest.audioPath,
+      fallbackStreamUrl: demo.manifest.fallbackAudioPath,
+      cancelToken: _activeCancelToken!,
+    );
+  }
+
+  /// 指定されたキューを先頭または指定インデックスから再生する。
+  Future<void> playQueue(List<YtmTrack> tracks, {int initialIndex = 0}) async {
+    final playable = [
+      for (final t in tracks)
+        if (t.isPlayable) t,
+    ];
+    if (playable.isEmpty) return;
+    final safeIndex = initialIndex.clamp(0, playable.length - 1);
+    await playTrack(playable[safeIndex], queue: playable);
+  }
+
+  /// 「次に再生」として現在位置の直後に楽曲を挿入する。
+  void enqueueNext(YtmTrack track) {
+    if (!track.isPlayable) return;
+    if (state.queue.isEmpty) {
+      unawaited(playTrack(track));
+      return;
+    }
+    final nextQueue = [...state.queue];
+    final insertAt = (state.currentIndex + 1).clamp(0, nextQueue.length);
+    nextQueue.insert(insertAt, track);
+    state = state.copyWith(queue: nextQueue);
+  }
+
+  /// キュー末尾に楽曲を追加する。
+  void addToQueue(YtmTrack track) {
+    if (!track.isPlayable) return;
+    if (state.queue.isEmpty) {
+      unawaited(playTrack(track));
+      return;
+    }
+    state = state.copyWith(queue: [...state.queue, track]);
+  }
+
+  /// キュー内のインデックスを指定して再生する。
+  Future<void> playQueueIndex(int index) async {
+    if (index < 0 || index >= state.queue.length) return;
+    final target = state.queue[index];
+    await playTrack(target, queue: state.queue, fetchWatchNextContext: true);
+  }
+
+  /// 再生・一時停止を切り替える（ストリーム期限切れ時は自動再解決）。
+  Future<void> togglePlayPause() async {
+    if (state.isPlaying) {
+      await _backend.pause();
+      return;
+    }
+
+    if (state.status == PlayerPlaybackStatus.completed) {
+      await seekToMs(0);
+    }
+
+    if (_activeOverrideUrl == null &&
+        (_activeStreamInfo?.isExpired == true ||
+            state.status == PlayerPlaybackStatus.error) &&
+        state.currentTrack != null) {
+      await _recoverExpiredStream();
+      return;
+    }
+
+    await _backend.play();
+  }
+
+  Future<void> seekToMs(int positionMs) async {
+    final clamped = state.durationMs > 0
+        ? positionMs.clamp(0, state.durationMs)
+        : (positionMs < 0 ? 0 : positionMs);
+    ref.read(playerPositionNotifierProvider).value = clamped;
+    _lastStatePositionSyncMs = clamped;
+    state = state.copyWith(positionMs: clamped);
+    await _backend.seek(clamped);
+  }
+
+  Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 1.0);
+    state = state.copyWith(volume: clamped);
+    await _backend.setVolume(clamped);
+  }
+
+  Future<void> skipToNext({bool fromCompletion = false}) async {
+    if (state.queue.isEmpty) return;
+
+    if (fromCompletion && state.repeatMode == PlayerRepeatMode.one) {
+      await seekToMs(0);
+      await _backend.play();
+      return;
+    }
+
+    final nextIndex = _resolveNextIndex(fromCompletion: fromCompletion);
+    if (nextIndex == null) {
+      await _backend.pause();
+      return;
+    }
+
+    await playTrack(
+      state.queue[nextIndex],
+      queue: state.queue,
+      fetchWatchNextContext: true,
+    );
+  }
+
+  Future<void> skipToPrevious() async {
+    if (state.queue.isEmpty) return;
+
+    final currentPos = _backend.currentPositionMs > 0
+        ? _backend.currentPositionMs
+        : state.positionMs;
+    if (currentPos > 3000) {
+      await seekToMs(0);
+      return;
+    }
+
+    var prevIndex = state.currentIndex - 1;
+    if (prevIndex < 0) {
+      prevIndex = state.repeatMode == PlayerRepeatMode.all
+          ? state.queue.length - 1
+          : 0;
+    }
+    if (prevIndex == state.currentIndex && currentPos > 0) {
+      await seekToMs(0);
+      return;
+    }
+
+    await playTrack(
+      state.queue[prevIndex],
+      queue: state.queue,
+      fetchWatchNextContext: true,
+    );
+  }
+
+  void toggleShuffle() {
+    state = state.copyWith(shuffle: !state.shuffle);
+  }
+
+  void cycleRepeatMode() {
+    state = state.copyWith(repeatMode: state.repeatMode.next());
+  }
+
+  Future<void> toggleLike(YtmTrack track) async {
+    if (track.videoId.isEmpty) return;
+    final nextLikes = Set<String>.from(state.likedVideoIds);
+    if (!nextLikes.add(track.videoId)) {
+      nextLikes.remove(track.videoId);
+    }
+    state = state.copyWith(likedVideoIds: nextLikes);
+    await _saveLikes();
+  }
+
+  Future<void> addSearchQuery(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    final next = [
+      trimmed,
+      for (final existing in state.searchHistory)
+        if (existing != trimmed) existing,
+    ].take(_maxSearchHistory).toList(growable: false);
+    state = state.copyWith(searchHistory: next);
+    await _saveSearchHistory();
+  }
+
+  Future<void> removeSearchQuery(String query) async {
+    final next = [
+      for (final item in state.searchHistory)
+        if (item != query) item,
+    ];
+    state = state.copyWith(searchHistory: next);
+    await _saveSearchHistory();
+  }
+
+  Future<void> clearSearchHistory() async {
+    state = state.copyWith(searchHistory: const []);
+    await _saveSearchHistory();
+  }
+
+  Future<void> retryCurrentLyrics() async {
+    final track = state.currentTrack;
+    if (track == null || !track.isPlayable) return;
+    final token = CancelToken();
+    _activeCancelToken = token;
+    final generation = _playbackGeneration;
+    state = state.copyWith(isLoadingLyrics: true);
+
+    try {
+      final outcome = await _lyricsRepository.getLyrics(
+        track.toLyricsQuery(),
+        forceRefresh: true,
+        cancelToken: token,
+      );
+      if (ref.mounted && generation == _playbackGeneration) {
+        state = state.copyWith(lyricsOutcome: outcome, isLoadingLyrics: false);
+      }
+    } catch (_) {
+      if (ref.mounted && generation == _playbackGeneration) {
+        state = state.copyWith(isLoadingLyrics: false);
+      }
+    }
+  }
+
+  Future<void> _resolveAndStartAudio({
+    required int generation,
+    required YtmTrack track,
+    required String? overrideStreamUrl,
+    required String? fallbackStreamUrl,
+    required CancelToken cancelToken,
+  }) async {
+    try {
+      String urlToPlay;
+      Map<String, String> headers = const {};
+
+      if (overrideStreamUrl != null && overrideStreamUrl.isNotEmpty) {
+        urlToPlay = overrideStreamUrl;
+      } else {
+        final streamInfo = await _api.resolveAudioStream(
+          track.videoId,
+          cancelToken: cancelToken,
+        );
+        if (!ref.mounted || generation != _playbackGeneration) return;
+        if (streamInfo == null) {
+          state = state.copyWith(
+            status: PlayerPlaybackStatus.error,
+            isLoadingStream: false,
+            errorMessage: 'この楽曲の音声ストリームを取得できませんでした',
+          );
+          return;
+        }
+        _activeStreamInfo = streamInfo;
+        urlToPlay = YtmInnerTubeClient.resolvePlaybackUrl(streamInfo.url);
+        headers = streamInfo.headers;
+      }
+
+      if (!ref.mounted || generation != _playbackGeneration) return;
+      await _backend.setVolume(state.volume);
+      await _backend.setAudioSource(
+        url: urlToPlay,
+        track: track,
+        headers: headers,
+        fallbackUrl: fallbackStreamUrl,
+      );
+      await Future<void>.microtask(() {});
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          _recoveringStream ||
+          state.status == PlayerPlaybackStatus.error) {
+        return;
+      }
+      await _backend.play();
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel ||
+          !ref.mounted ||
+          generation != _playbackGeneration) {
+        return;
+      }
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.error,
+        isLoadingStream: false,
+        errorMessage: '音声ストリームの読み込みに失敗しました: ${e.message ?? e.type.name}',
+      );
+    } catch (e) {
+      if (!ref.mounted || generation != _playbackGeneration) return;
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.error,
+        isLoadingStream: false,
+        errorMessage: '再生を開始できませんでした: $e',
+      );
+    }
+  }
+
+  Future<void> _loadLyricsForTrack({
+    required int generation,
+    required YtmTrack track,
+    required CancelToken cancelToken,
+  }) async {
+    try {
+      await ref
+          .read(lyricsSettingsProvider.notifier)
+          .loadOffsetForTrack(track.videoId);
+      final outcome = await _lyricsRepository.getLyrics(
+        track.toLyricsQuery(),
+        cancelToken: cancelToken,
+      );
+      if (!ref.mounted || generation != _playbackGeneration) return;
+      state = state.copyWith(lyricsOutcome: outcome, isLoadingLyrics: false);
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel ||
+          !ref.mounted ||
+          generation != _playbackGeneration) {
+        return;
+      }
+      state = state.copyWith(isLoadingLyrics: false);
+    } catch (_) {
+      if (ref.mounted && generation == _playbackGeneration) {
+        state = state.copyWith(isLoadingLyrics: false);
+      }
+    }
+  }
+
+  Future<void> _loadWatchNextAndRelated({
+    required int generation,
+    required YtmTrack track,
+    required bool preserveExplicitQueue,
+    required CancelToken cancelToken,
+  }) async {
+    try {
+      final watchNext = await _api.fetchWatchNext(
+        track.videoId,
+        playlistId: track.playlistId,
+        cancelToken: cancelToken,
+      );
+      if (!ref.mounted || generation != _playbackGeneration) return;
+
+      if (!preserveExplicitQueue && watchNext.queue.isNotEmpty) {
+        final merged = <YtmTrack>[
+          track,
+          for (final item in watchNext.queue)
+            if (item.videoId.isNotEmpty && item.videoId != track.videoId) item,
+        ];
+        state = state.copyWith(queue: merged, currentIndex: 0);
+      }
+
+      final relatedId = watchNext.relatedBrowseId;
+      if (relatedId != null && relatedId.isNotEmpty) {
+        final related = await _api.fetchRelated(
+          relatedId,
+          cancelToken: cancelToken,
+        );
+        if (ref.mounted && generation == _playbackGeneration) {
+          state = state.copyWith(
+            relatedShelves: related,
+            isLoadingRelated: false,
+          );
+        }
+      } else {
+        state = state.copyWith(isLoadingRelated: false);
+      }
+    } catch (_) {
+      if (ref.mounted && generation == _playbackGeneration) {
+        state = state.copyWith(isLoadingRelated: false);
+      }
+    }
+  }
+
+  Future<void> _recoverExpiredStream() async {
+    if (!ref.mounted) return;
+    final track = state.currentTrack;
+    if (track == null || !track.isPlayable || _recoveringStream) {
+      return;
+    }
+    _recoveringStream = true;
+    _streamRecoveryAttempts += 1;
+    final generation = _playbackGeneration;
+    final resumePos = _backend.currentPositionMs > 0
+        ? _backend.currentPositionMs
+        : state.positionMs;
+
+    try {
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.loading,
+        isLoadingStream: true,
+        clearErrorMessage: true,
+      );
+      final refreshed = await _api.resolveAudioStream(
+        track.videoId,
+        cancelToken: _activeCancelToken,
+      );
+      if (!ref.mounted || generation != _playbackGeneration) return;
+      if (refreshed == null) {
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.error,
+          isLoadingStream: false,
+          errorMessage: 'ストリームの再取得に失敗しました',
+        );
+        return;
+      }
+
+      _activeStreamInfo = refreshed;
+      final resolvedUrl = YtmInnerTubeClient.resolvePlaybackUrl(refreshed.url);
+      await _backend.setAudioSource(
+        url: resolvedUrl,
+        track: track,
+        headers: refreshed.headers,
+        initialPositionMs: resumePos,
+        fallbackUrl: _activeFallbackUrl,
+      );
+      if (ref.mounted && generation == _playbackGeneration) {
+        await _backend.play();
+      }
+    } catch (e) {
+      if (ref.mounted && generation == _playbackGeneration) {
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.error,
+          isLoadingStream: false,
+          errorMessage: 'ストリーム再取得エラー: $e',
+        );
+      }
+    } finally {
+      _recoveringStream = false;
+    }
+  }
+
+  Future<void> _handleTrackCompleted() async {
+    await skipToNext(fromCompletion: true);
+  }
+
+  int? _resolveNextIndex({required bool fromCompletion}) {
+    final len = state.queue.length;
+    if (len == 0) return null;
+
+    if (state.shuffle && len > 1) {
+      var candidate = _random.nextInt(len);
+      if (candidate == state.currentIndex) {
+        candidate = (candidate + 1) % len;
+      }
+      return candidate;
+    }
+
+    final next = state.currentIndex + 1;
+    if (next < len) {
+      return next;
+    }
+    if (state.repeatMode == PlayerRepeatMode.all || !fromCompletion) {
+      return 0;
+    }
+    return null;
+  }
+
+  List<YtmTrack> _buildInitialQueue(
+    YtmTrack track, {
+    List<YtmTrack>? explicitQueue,
+  }) {
+    if (explicitQueue == null || explicitQueue.isEmpty) {
+      return [track];
+    }
+    final filtered = [
+      for (final t in explicitQueue)
+        if (t.isPlayable || t.videoId == track.videoId) t,
+    ];
+    if (!filtered.any((t) => t.videoId == track.videoId)) {
+      return [track, ...filtered];
+    }
+    return filtered;
+  }
+
+  List<YtmTrack> _prependRecentTrack(YtmTrack track) {
+    return [
+      track,
+      for (final existing in state.recentTracks)
+        if (existing.videoId != track.videoId) existing,
+    ].take(_maxRecentTracks).toList(growable: false);
+  }
+}

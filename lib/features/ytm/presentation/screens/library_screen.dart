@@ -1,0 +1,211 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../lyrics/presentation/audio/local_demo_loader.dart';
+import '../../../player/presentation/providers/player_providers.dart';
+import '../../domain/ytm_models.dart';
+import '../widgets/ytm_track_tile.dart';
+
+/// いいね済み楽曲・再生履歴・検証用プレイグラウンド導線を提供するライブラリ画面。
+class LibraryScreen extends ConsumerStatefulWidget {
+  const LibraryScreen({super.key});
+
+  @override
+  ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  bool _loadingLocalDemo = false;
+
+  Future<void> _launchLocalDemo() async {
+    if (_loadingLocalDemo) return;
+    setState(() => _loadingLocalDemo = true);
+    try {
+      final demo = await loadBundledLocalDemo();
+      if (!mounted) return;
+      if (demo == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('バンドル済みローカルデモ（web/local_demo/）は現在利用できません'),
+          ),
+        );
+        return;
+      }
+      await ref.read(playerControllerProvider.notifier).playLocalDemo(demo);
+      if (mounted) {
+        context.push('/player');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('ローカルデモ読み込みエラー: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loadingLocalDemo = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final playerState = ref.watch(playerControllerProvider);
+    final likedTracks = _resolveLikedTracks(
+      likedIds: playerState.likedVideoIds,
+      recentTracks: playerState.recentTracks,
+      queueTracks: playerState.queue,
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 16,
+        title: const Text(
+          'ライブラリ',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        actions: [
+          IconButton(
+            tooltip: '検索',
+            onPressed: () => context.push('/search'),
+            icon: const Icon(Icons.search_rounded),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          _buildToolsCard(context),
+          _buildSectionHeader(
+            context,
+            title: 'いいねした曲',
+            trailing: likedTracks.isNotEmpty
+                ? TextButton.icon(
+                    onPressed: () {
+                      unawaited(
+                        ref
+                            .read(playerControllerProvider.notifier)
+                            .playQueue(likedTracks),
+                      );
+                    },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: const Text('すべて再生'),
+                  )
+                : null,
+          ),
+          if (likedTracks.isEmpty)
+            _buildEmptyNotice(context, '再生画面のハートボタンから楽曲をいいねに追加できます')
+          else
+            for (final track in likedTracks)
+              YtmTrackTile(track: track, queueContext: likedTracks),
+          _buildSectionHeader(context, title: '最近再生した曲'),
+          if (playerState.recentTracks.isEmpty)
+            _buildEmptyNotice(context, 'まだ再生履歴がありません。曲を再生するとここに記録されます')
+          else
+            for (final track in playerState.recentTracks)
+              YtmTrackTile(
+                track: track,
+                queueContext: playerState.recentTracks,
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolsCard(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'ローカル検証・歌詞ツール',
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700, color: Colors.white),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: _loadingLocalDemo ? null : _launchLocalDemo,
+                  icon: _loadingLocalDemo
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.audiotrack_rounded, size: 18),
+                  label: const Text('ローカルデモをプレイヤーで再生'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => context.push('/playground'),
+                  icon: const Icon(Icons.lyrics_outlined, size: 18),
+                  label: const Text('歌詞プレイグラウンド'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionHeader(
+    BuildContext context, {
+    required String title,
+    Widget? trailing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyNotice(BuildContext context, String message) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Text(
+        message,
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Colors.white.withValues(alpha: 0.58)),
+      ),
+    );
+  }
+
+  List<YtmTrack> _resolveLikedTracks({
+    required Set<String> likedIds,
+    required List<YtmTrack> recentTracks,
+    required List<YtmTrack> queueTracks,
+  }) {
+    if (likedIds.isEmpty) return const [];
+    final byId = <String, YtmTrack>{};
+    for (final t in [...recentTracks, ...queueTracks]) {
+      if (likedIds.contains(t.videoId)) {
+        byId.putIfAbsent(t.videoId, () => t);
+      }
+    }
+    return byId.values.toList(growable: false);
+  }
+}

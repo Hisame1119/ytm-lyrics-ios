@@ -4,10 +4,10 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 
-/// アルバムアート縮小テクスチャ + 軽量 FragmentShader による動的アンビエント背景。
+/// アルバムアート事前ブラー加工テクスチャ + 軽量 FragmentShader による動的アンビエント背景。
 ///
-/// 毎フレーム `ImageFilter.blur` を生成せず、低解像度テクスチャと軽量シェーダーで
-/// 60/120fps の省電力描画を実現する。`lowPowerMode` 有効時はアニメーションを停止する。
+/// 毎フレーム `ImageFilter.blur` を生成せず、曲切替時のみ 1 度オフスクリーンブラーを焼き込んだ
+/// 256×256 テクスチャと手動バイリニア補間シェーダーで 60/120fps の滑らかな描画を実現する。
 class AmbientBackgroundWidget extends StatefulWidget {
   const AmbientBackgroundWidget({
     super.key,
@@ -28,12 +28,14 @@ class AmbientBackgroundWidget extends StatefulWidget {
 class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     with SingleTickerProviderStateMixin {
   static const String _shaderAsset = 'shaders/ambient_blur.frag';
+  static const int _artworkTexSize = 256;
 
   ui.FragmentProgram? _program;
   ui.Image? _dummyTexture;
   ui.Image? _artworkTexture;
   ImageStream? _imageStream;
   ImageStreamListener? _imageStreamListener;
+  int _artworkLoadGeneration = 0;
 
   late final Ticker _ticker;
   final ValueNotifier<double> _timeNotifier = ValueNotifier<double>(0.0);
@@ -91,35 +93,43 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       Paint()..color = const Color(0xFF0A0A0F),
     );
     final picture = recorder.endRecording();
-    return picture.toImage(1, 1);
+    try {
+      return picture.toImage(1, 1);
+    } finally {
+      picture.dispose();
+    }
   }
 
   void _resolveArtwork(ImageProvider? provider) {
     _clearArtworkStream();
+    final generation = ++_artworkLoadGeneration;
     if (provider == null) {
       if (_artworkTexture != null) {
+        _artworkTexture?.dispose();
         _artworkTexture = null;
         if (mounted) setState(() {});
       }
       return;
     }
 
-    final resized = ResizeImage.resizeIfNeeded(128, 128, provider);
+    final resized = ResizeImage.resizeIfNeeded(
+      _artworkTexSize,
+      _artworkTexSize,
+      provider,
+    );
     final stream = resized.resolve(const ImageConfiguration());
     final listener = ImageStreamListener(
       (ImageInfo info, bool synchronousCall) {
-        if (_disposed) {
-          info.image.dispose();
+        if (_disposed || generation != _artworkLoadGeneration) {
           return;
         }
-        _artworkTexture?.dispose();
-        _artworkTexture = info.image.clone();
-        if (mounted) {
-          setState(() {});
-        }
+        final cloned = info.image.clone();
+        _applyBlurredArtwork(cloned, generation);
       },
       onError: (_, _) {
-        if (!_disposed && _artworkTexture != null) {
+        if (!_disposed &&
+            generation == _artworkLoadGeneration &&
+            _artworkTexture != null) {
           _artworkTexture?.dispose();
           _artworkTexture = null;
           if (mounted) setState(() {});
@@ -129,6 +139,56 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _imageStream = stream;
     _imageStreamListener = listener;
     stream.addListener(listener);
+  }
+
+  Future<void> _applyBlurredArtwork(ui.Image cloned, int generation) async {
+    ui.Image processed;
+    try {
+      processed = await _buildPreblurredArtwork(cloned);
+    } catch (_) {
+      processed = cloned.clone();
+    } finally {
+      cloned.dispose();
+    }
+
+    if (_disposed || generation != _artworkLoadGeneration) {
+      processed.dispose();
+      return;
+    }
+
+    _artworkTexture?.dispose();
+    _artworkTexture = processed;
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<ui.Image> _buildPreblurredArtwork(ui.Image src) async {
+    const size = _artworkTexSize;
+    const double pad = 24.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final srcRect = Rect.fromLTWH(
+      0,
+      0,
+      src.width.toDouble(),
+      src.height.toDouble(),
+    );
+    final dstRect = Rect.fromLTWH(-pad, -pad, size + pad * 2, size + pad * 2);
+    final paint = Paint()
+      ..filterQuality = FilterQuality.high
+      ..imageFilter = ui.ImageFilter.blur(
+        sigmaX: 20.0,
+        sigmaY: 20.0,
+        tileMode: TileMode.clamp,
+      );
+    canvas.drawImageRect(src, srcRect, dstRect, paint);
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(size, size);
+    } finally {
+      picture.dispose();
+    }
   }
 
   void _clearArtworkStream() {
@@ -195,6 +255,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   @override
   void dispose() {
     _disposed = true;
+    _artworkLoadGeneration++;
     _ticker.dispose();
     _clearArtworkStream();
     _dummyTexture?.dispose();

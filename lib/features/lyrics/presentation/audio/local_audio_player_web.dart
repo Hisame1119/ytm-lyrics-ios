@@ -18,27 +18,31 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     web.document.body?.appendChild(_audio);
 
     _onLoadedMetadataJs = ((web.Event _) {
-      final rawDur = _audio.duration;
-      if (!rawDur.isNaN && rawDur.isFinite && rawDur > 0) {
-        _durationMs = (rawDur * 1000).round();
-        onMetadataLoaded?.call(_durationMs);
-      }
+      _syncDurationFromAudio();
       _completePendingLoad();
     }).toJS;
 
+    _onDurationChangeJs = ((web.Event _) {
+      _syncDurationFromAudio();
+    }).toJS;
+
     _onCanPlayJs = ((web.Event _) {
+      _syncDurationFromAudio();
       _completePendingLoad();
     }).toJS;
 
     _onPlayJs = ((web.Event _) {
+      _lastRawAudioMs = -1;
       onPlaybackStateChanged?.call(true);
     }).toJS;
 
     _onPauseJs = ((web.Event _) {
+      _lastRawAudioMs = -1;
       onPlaybackStateChanged?.call(false);
     }).toJS;
 
     _onEndedJs = ((web.Event _) {
+      _lastRawAudioMs = -1;
       onEnded?.call();
     }).toJS;
 
@@ -50,6 +54,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     }).toJS;
 
     _audio.addEventListener('loadedmetadata', _onLoadedMetadataJs);
+    _audio.addEventListener('durationchange', _onDurationChangeJs);
     _audio.addEventListener('canplay', _onCanPlayJs);
     _audio.addEventListener('play', _onPlayJs);
     _audio.addEventListener('pause', _onPauseJs);
@@ -59,11 +64,16 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
   late final web.HTMLAudioElement _audio;
   late final JSFunction _onLoadedMetadataJs;
+  late final JSFunction _onDurationChangeJs;
   late final JSFunction _onCanPlayJs;
   late final JSFunction _onPlayJs;
   late final JSFunction _onPauseJs;
   late final JSFunction _onEndedJs;
   late final JSFunction _onErrorJs;
+
+  final Stopwatch _clockWatch = Stopwatch()..start();
+  int _lastRawAudioMs = -1;
+  int _lastRawSyncWallMs = 0;
 
   bool _isLoaded = false;
   bool _disposed = false;
@@ -91,7 +101,23 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     if (t.isNaN || !t.isFinite || t < 0) {
       return 0;
     }
-    return (t * 1000).round();
+    final rawMs = (t * 1000).round();
+    if (!isPlaying) {
+      _lastRawAudioMs = rawMs;
+      _lastRawSyncWallMs = _clockWatch.elapsedMilliseconds;
+      return rawMs;
+    }
+
+    final nowWallMs = _clockWatch.elapsedMilliseconds;
+    if (_lastRawAudioMs < 0 || (rawMs - _lastRawAudioMs).abs() > 2) {
+      _lastRawAudioMs = rawMs;
+      _lastRawSyncWallMs = nowWallMs;
+      return rawMs;
+    }
+
+    // Safari / WebKit の 100〜250ms 単位の時系列更新間を 60/120fps で滑らかに補間する
+    final delta = (nowWallMs - _lastRawSyncWallMs).clamp(0, 260);
+    return _lastRawAudioMs + delta;
   }
 
   @override
@@ -117,6 +143,33 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
   @override
   void Function(String message)? onError;
+
+  void _syncDurationFromAudio() {
+    final rawDur = _audio.duration;
+    if (!rawDur.isNaN && rawDur.isFinite && rawDur > 0) {
+      final nextMs = (rawDur * 1000).round();
+      if (nextMs != _durationMs) {
+        _durationMs = nextMs;
+        onMetadataLoaded?.call(_durationMs);
+      }
+    }
+  }
+
+  bool _isAppleWebKit() {
+    final nav = web.window.navigator;
+    final ua = nav.userAgent.toLowerCase();
+    if (ua.contains('iphone') || ua.contains('ipad') || ua.contains('ipod')) {
+      return true;
+    }
+    if (ua.contains('macintosh') && nav.maxTouchPoints > 1) {
+      return true;
+    }
+    return ua.contains('safari') &&
+        !ua.contains('chrome') &&
+        !ua.contains('chromium') &&
+        !ua.contains('edg') &&
+        !ua.contains('android');
+  }
 
   void _completePendingLoad() {
     _pendingLoadTimer?.cancel();
@@ -146,6 +199,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _audio.src = '';
     _revokeOwnedBlobUrl();
 
+    _lastRawAudioMs = -1;
     _durationMs = 0;
     _isLoaded = false;
     _lastErrorMessage = null;
@@ -159,14 +213,14 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     final lowerUrl = trimmed.toLowerCase();
     final isOggOpusUrl =
         lowerUrl.endsWith('.opus') || lowerUrl.endsWith('.ogg');
-    final canPlayOggOpus = _audio
-        .canPlayType('audio/ogg; codecs=opus')
-        .isNotEmpty;
+    final canPlayOggOpusReliably =
+        !_isAppleWebKit() &&
+        _audio.canPlayType('audio/ogg; codecs=opus') == 'probably';
 
-    // iOS Safari 等 Ogg/Opus 非対応環境では AAC/M4A フォールバック URL を
-    // 直接 HTTP Range ストリーム再生させる（Safari の blob: URL バグ回避）
+    // Apple WebKit (iPhone / iPad Safari・iOS 内各ブラウザ含む) では Ogg/Opus の
+    // 再生時間推定や blob: ストリーミングが不安定なため AAC/M4A へ直接切り替える
     if (isOggOpusUrl &&
-        !canPlayOggOpus &&
+        !canPlayOggOpusReliably &&
         trimmedFallback != null &&
         trimmedFallback.isNotEmpty) {
       final loadCompleter = Completer<void>();
@@ -270,6 +324,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       _audio.volume = _volume;
       await _audio.play().toDart;
       _lastErrorMessage = null;
+      _lastRawAudioMs = -1;
       return true;
     } catch (e) {
       final errText = e.toString();
@@ -293,6 +348,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   @override
   void pause() {
     if (_disposed || !_isLoaded) return;
+    _lastRawAudioMs = -1;
     _audio.pause();
   }
 
@@ -300,6 +356,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   void seekToMs(int ms) {
     if (_disposed || !_isLoaded) return;
     final clampedMs = ms < 0 ? 0 : ms;
+    _lastRawAudioMs = clampedMs;
+    _lastRawSyncWallMs = _clockWatch.elapsedMilliseconds;
     _audio.currentTime = clampedMs / 1000.0;
   }
 
@@ -328,6 +386,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _isLoaded = false;
     _audio.pause();
     _audio.removeEventListener('loadedmetadata', _onLoadedMetadataJs);
+    _audio.removeEventListener('durationchange', _onDurationChangeJs);
     _audio.removeEventListener('canplay', _onCanPlayJs);
     _audio.removeEventListener('play', _onPlayJs);
     _audio.removeEventListener('pause', _onPauseJs);

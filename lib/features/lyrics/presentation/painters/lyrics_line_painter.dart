@@ -51,6 +51,7 @@ class LyricsLineLayoutCache {
 
   TextPainter? _translitDimPainter;
   TextPainter? _translitLitPainter;
+  TextPainter? _translitGlowPainter;
   List<_CachedSpanBoxes> _translitSpanBoxes = const [];
   double _translitTopOffset = 0;
   double _translitFontSize = 0;
@@ -86,9 +87,6 @@ class LyricsLineLayoutCache {
       fontWeight: mainWeight,
       letterSpacing: letterSpacing,
       color: Colors.white.withValues(alpha: 0.96),
-      shadows: enableGlow
-          ? [Shadow(color: Colors.white.withValues(alpha: 0.18), blurRadius: 8)]
-          : null,
     );
 
     final glowStyle = TextStyle(
@@ -100,12 +98,8 @@ class LyricsLineLayoutCache {
       shadows: enableGlow
           ? [
               Shadow(
-                color: Colors.white.withValues(alpha: 0.54),
-                blurRadius: 13,
-              ),
-              Shadow(
-                color: Colors.white.withValues(alpha: 0.22),
-                blurRadius: 22,
+                color: Colors.white.withValues(alpha: 0.36),
+                blurRadius: 10,
               ),
             ]
           : null,
@@ -129,7 +123,13 @@ class LyricsLineLayoutCache {
       textAlign: textAlign,
     )..layout(maxWidth: maxWidth);
 
-    _mainSpanBoxes = _computeSpanBoxes(_mainDimPainter, line.text, line.spans);
+    _mainSpanBoxes = _computeSpanBoxes(
+      _mainDimPainter,
+      line.text,
+      line.spans,
+      litStyle: litStyle,
+      glowStyle: glowStyle,
+    );
 
     var cursorY = _mainDimPainter.height;
 
@@ -138,57 +138,53 @@ class LyricsLineLayoutCache {
       cursorY += 6;
       _bgTopOffset = cursorY;
       _bgFontSize = (fontSize * 0.70).clamp(14.0, 26.0);
-      _bgDimPainter = TextPainter(
-        text: TextSpan(
-          text: bgText,
-          style: TextStyle(
-            fontSize: _bgFontSize,
-            height: 1.30,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.15,
-            color: Colors.white.withValues(
-              alpha: (baseAlpha * 0.88).clamp(0.18, 0.78),
-            ),
-          ),
+
+      final bgDimStyle = TextStyle(
+        fontSize: _bgFontSize,
+        height: 1.30,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.15,
+        color: Colors.white.withValues(
+          alpha: (baseAlpha * 0.88).clamp(0.18, 0.78),
         ),
+      );
+      final bgLitStyle = TextStyle(
+        fontSize: _bgFontSize,
+        height: 1.30,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.15,
+        color: Colors.white.withValues(alpha: 0.90),
+      );
+      final bgGlowStyle = TextStyle(
+        fontSize: _bgFontSize,
+        height: 1.30,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.15,
+        color: Colors.white.withValues(alpha: 0.96),
+        shadows: enableGlow
+            ? [
+                Shadow(
+                  color: Colors.white.withValues(alpha: 0.30),
+                  blurRadius: 9,
+                ),
+              ]
+            : null,
+      );
+
+      _bgDimPainter = TextPainter(
+        text: TextSpan(text: bgText, style: bgDimStyle),
         textDirection: TextDirection.ltr,
         textAlign: textAlign,
       )..layout(maxWidth: maxWidth);
 
       _bgLitPainter = TextPainter(
-        text: TextSpan(
-          text: bgText,
-          style: TextStyle(
-            fontSize: _bgFontSize,
-            height: 1.30,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.15,
-            color: Colors.white.withValues(alpha: 0.90),
-          ),
-        ),
+        text: TextSpan(text: bgText, style: bgLitStyle),
         textDirection: TextDirection.ltr,
         textAlign: textAlign,
       )..layout(maxWidth: maxWidth);
 
       _bgGlowPainter = TextPainter(
-        text: TextSpan(
-          text: bgText,
-          style: TextStyle(
-            fontSize: _bgFontSize,
-            height: 1.30,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.15,
-            color: Colors.white.withValues(alpha: 0.96),
-            shadows: enableGlow
-                ? [
-                    Shadow(
-                      color: Colors.white.withValues(alpha: 0.42),
-                      blurRadius: 11,
-                    ),
-                  ]
-                : null,
-          ),
-        ),
+        text: TextSpan(text: bgText, style: bgGlowStyle),
         textDirection: TextDirection.ltr,
         textAlign: textAlign,
       )..layout(maxWidth: maxWidth);
@@ -197,6 +193,8 @@ class LyricsLineLayoutCache {
         _bgDimPainter!,
         bgText,
         line.backgroundVocals,
+        litStyle: bgLitStyle,
+        glowStyle: bgGlowStyle,
       );
       cursorY += _bgDimPainter!.height;
     }
@@ -211,40 +209,49 @@ class LyricsLineLayoutCache {
         maxWidth - translitPillPaddingX * 2,
       );
 
-      _translitDimPainter = TextPainter(
-        text: TextSpan(
-          text: translitText,
-          style: TextStyle(
-            fontSize: _translitFontSize,
-            height: 1.32,
-            fontWeight: FontWeight.w500,
-            color: Colors.white.withValues(
-              alpha: (baseAlpha * 1.30).clamp(0.36, 0.72),
-            ),
-          ),
+      final translitDimStyle = TextStyle(
+        fontSize: _translitFontSize,
+        height: 1.32,
+        fontWeight: FontWeight.w500,
+        color: Colors.white.withValues(
+          alpha: (baseAlpha * 1.30).clamp(0.36, 0.72),
         ),
+      );
+      final translitLitStyle = TextStyle(
+        fontSize: _translitFontSize,
+        height: 1.32,
+        fontWeight: FontWeight.w600,
+        color: Colors.white.withValues(alpha: 0.95),
+      );
+      final translitGlowStyle = TextStyle(
+        fontSize: _translitFontSize,
+        height: 1.32,
+        fontWeight: FontWeight.w600,
+        color: Colors.white,
+        shadows: enableGlow
+            ? [
+                Shadow(
+                  color: Colors.white.withValues(alpha: 0.28),
+                  blurRadius: 7,
+                ),
+              ]
+            : null,
+      );
+
+      _translitDimPainter = TextPainter(
+        text: TextSpan(text: translitText, style: translitDimStyle),
         textDirection: TextDirection.ltr,
         textAlign: textAlign,
       )..layout(maxWidth: translitMaxWidth);
 
       _translitLitPainter = TextPainter(
-        text: TextSpan(
-          text: translitText,
-          style: TextStyle(
-            fontSize: _translitFontSize,
-            height: 1.32,
-            fontWeight: FontWeight.w600,
-            color: Colors.white.withValues(alpha: 0.95),
-            shadows: enableGlow
-                ? [
-                    Shadow(
-                      color: Colors.white.withValues(alpha: 0.36),
-                      blurRadius: 9,
-                    ),
-                  ]
-                : null,
-          ),
-        ),
+        text: TextSpan(text: translitText, style: translitLitStyle),
+        textDirection: TextDirection.ltr,
+        textAlign: textAlign,
+      )..layout(maxWidth: translitMaxWidth);
+
+      _translitGlowPainter = TextPainter(
+        text: TextSpan(text: translitText, style: translitGlowStyle),
         textDirection: TextDirection.ltr,
         textAlign: textAlign,
       )..layout(maxWidth: translitMaxWidth);
@@ -254,6 +261,8 @@ class LyricsLineLayoutCache {
           _translitDimPainter!,
           translitText,
           line.transliterationSpans,
+          litStyle: translitLitStyle,
+          glowStyle: translitGlowStyle,
         );
       }
 
@@ -310,12 +319,15 @@ class LyricsLineLayoutCache {
   List<_CachedSpanBoxes> _computeSpanBoxes(
     TextPainter painter,
     String fullText,
-    List<LyricsSpan> spans,
-  ) {
+    List<LyricsSpan> spans, {
+    required TextStyle litStyle,
+    required TextStyle glowStyle,
+  }) {
     if (spans.isEmpty || fullText.isEmpty) {
       return const [];
     }
 
+    final lineMetrics = painter.computeLineMetrics();
     final result = <_CachedSpanBoxes>[];
     var searchStart = 0;
 
@@ -340,8 +352,39 @@ class LyricsLineLayoutCache {
         for (final b in boxes) {
           totalWidth += math.max(0.0, b.right - b.left);
         }
+
+        TextPainter? singleLit;
+        TextPainter? singleGlow;
+        var singlePaintY = 0.0;
+
+        if (boxes.length == 1) {
+          singleLit = TextPainter(
+            text: TextSpan(text: token, style: litStyle),
+            textDirection: TextDirection.ltr,
+          )..layout();
+
+          singleGlow = TextPainter(
+            text: TextSpan(text: token, style: glowStyle),
+            textDirection: TextDirection.ltr,
+          )..layout();
+
+          final box = boxes.first;
+          singlePaintY = _resolveBaselinePaintY(
+            box: box,
+            lineMetrics: lineMetrics,
+            singleSpanPainter: singleLit,
+          );
+        }
+
         result.add(
-          _CachedSpanBoxes(span: span, boxes: boxes, totalBoxWidth: totalWidth),
+          _CachedSpanBoxes(
+            span: span,
+            boxes: boxes,
+            totalBoxWidth: totalWidth,
+            spanLitPainter: singleLit,
+            spanGlowPainter: singleGlow,
+            singleBoxPaintY: singlePaintY,
+          ),
         );
       }
       searchStart = endIdx;
@@ -353,6 +396,40 @@ class LyricsLineLayoutCache {
     }
 
     return result;
+  }
+
+  double _resolveBaselinePaintY({
+    required ui.TextBox box,
+    required List<ui.LineMetrics> lineMetrics,
+    required TextPainter singleSpanPainter,
+  }) {
+    if (lineMetrics.isEmpty) {
+      return box.top;
+    }
+
+    final boxCenterY = (box.top + box.bottom) * 0.5;
+    var bestMetric = lineMetrics.first;
+    var bestDistance = double.infinity;
+
+    for (final metric in lineMetrics) {
+      final lineTop = metric.baseline - metric.ascent;
+      final lineBottom = metric.baseline + metric.descent;
+      if (boxCenterY >= lineTop - 1.0 && boxCenterY <= lineBottom + 1.0) {
+        bestMetric = metric;
+        break;
+      }
+      final midY = (lineTop + lineBottom) * 0.5;
+      final dist = (boxCenterY - midY).abs();
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestMetric = metric;
+      }
+    }
+
+    final spanBaseline = singleSpanPainter.computeDistanceToActualBaseline(
+      TextBaseline.alphabetic,
+    );
+    return bestMetric.baseline - spanBaseline;
   }
 
   bool matches({
@@ -375,7 +452,17 @@ class LyricsLineLayoutCache {
         this.enableGlow == enableGlow;
   }
 
+  void _disposeSpanList(List<_CachedSpanBoxes> list) {
+    for (final item in list) {
+      item.spanLitPainter?.dispose();
+      item.spanGlowPainter?.dispose();
+    }
+  }
+
   void dispose() {
+    _disposeSpanList(_mainSpanBoxes);
+    _disposeSpanList(_bgSpanBoxes);
+    _disposeSpanList(_translitSpanBoxes);
     _mainDimPainter.dispose();
     _mainLitPainter.dispose();
     _mainGlowPainter.dispose();
@@ -384,6 +471,7 @@ class LyricsLineLayoutCache {
     _bgGlowPainter?.dispose();
     _translitDimPainter?.dispose();
     _translitLitPainter?.dispose();
+    _translitGlowPainter?.dispose();
     _translationDimPainter?.dispose();
     _translationLitPainter?.dispose();
   }
@@ -394,15 +482,21 @@ class _CachedSpanBoxes {
     required this.span,
     required this.boxes,
     required this.totalBoxWidth,
+    this.spanLitPainter,
+    this.spanGlowPainter,
+    this.singleBoxPaintY = 0.0,
   });
 
   final LyricsSpan span;
   final List<ui.TextBox> boxes;
   final double totalBoxWidth;
+  final TextPainter? spanLitPainter;
+  final TextPainter? spanGlowPainter;
+  final double singleBoxPaintY;
 }
 
 /// 事前レイアウト済みキャッシュを用いて Better Lyrics 3.0.2 準拠の
-/// フェザーグラデーションワイプ・グロウ・浮き上がりを描画する CustomPainter。
+/// 音節単体発光・フェザーグラデーションワイプ・浮き上がりを描画する CustomPainter。
 class LyricsLinePainter extends CustomPainter {
   LyricsLinePainter({
     required this.layoutCache,
@@ -446,12 +540,10 @@ class LyricsLinePainter extends CustomPainter {
       _paintSweptSpans(
         canvas: canvas,
         litPainter: layoutCache._mainLitPainter,
-        glowPainter: layoutCache._mainGlowPainter,
         spanBoxes: layoutCache._mainSpanBoxes,
         origin: Offset(alignOffsetX, 0),
         effectiveMs: currentEffectiveMs,
         fontSizeForLift: layoutCache.effectiveMainFontSize,
-        enableFeather: true,
       );
     }
 
@@ -470,12 +562,10 @@ class LyricsLinePainter extends CustomPainter {
         _paintSweptSpans(
           canvas: canvas,
           litPainter: layoutCache._bgLitPainter!,
-          glowPainter: layoutCache._bgGlowPainter ?? layoutCache._bgLitPainter!,
           spanBoxes: layoutCache._bgSpanBoxes,
           origin: bgOrigin,
           effectiveMs: currentEffectiveMs,
           fontSizeForLift: layoutCache._bgFontSize,
-          enableFeather: true,
         );
       }
     }
@@ -520,15 +610,14 @@ class LyricsLinePainter extends CustomPainter {
         _paintSweptSpans(
           canvas: canvas,
           litPainter: layoutCache._translitLitPainter!,
-          glowPainter: layoutCache._translitLitPainter!,
           spanBoxes: layoutCache._translitSpanBoxes,
           origin: textOrigin,
           effectiveMs: currentEffectiveMs,
           fontSizeForLift: layoutCache._translitFontSize * 0.45,
-          enableFeather: true,
         );
       } else {
-        layoutCache._translitLitPainter!.paint(canvas, textOrigin);
+        (layoutCache._translitGlowPainter ?? layoutCache._translitLitPainter!)
+            .paint(canvas, textOrigin);
       }
     }
 
@@ -575,12 +664,10 @@ class LyricsLinePainter extends CustomPainter {
   void _paintSweptSpans({
     required Canvas canvas,
     required TextPainter litPainter,
-    required TextPainter glowPainter,
     required List<_CachedSpanBoxes> spanBoxes,
     required Offset origin,
     required int effectiveMs,
     required double fontSizeForLift,
-    required bool enableFeather,
   }) {
     for (final entry in spanBoxes) {
       final span = entry.span;
@@ -611,10 +698,57 @@ class LyricsLinePainter extends CustomPainter {
         final settleT = 1.0 - (afterEnd / 450.0).clamp(0.0, 1.0);
         final tailWave = math.sin(math.pi * 0.85);
         liftY = -0.052 * fontSizeForLift * tailWave * settleT;
-        isRecentGlow = afterEnd <= 550;
+        isRecentGlow = afterEnd <= 240;
       }
 
-      final activePainter = isRecentGlow ? glowPainter : litPainter;
+      // 単一ボックス音節はクリップ矩形を一切使わず専用ペインターで直接発光描画する
+      if (entry.boxes.length == 1 &&
+          entry.spanLitPainter != null &&
+          entry.spanGlowPainter != null) {
+        final box = entry.boxes.first;
+        final boxRect = box.toRect().shift(origin);
+        final boxWidth = math.max(0.0, boxRect.width);
+        final spanOrigin = Offset(
+          origin.dx + box.left,
+          origin.dy + entry.singleBoxPaintY + liftY,
+        );
+
+        if (progress >= 1.0 || boxWidth <= 0.0) {
+          final painter = isRecentGlow
+              ? entry.spanGlowPainter!
+              : entry.spanLitPainter!;
+          painter.paint(canvas, spanOrigin);
+          continue;
+        }
+
+        final layerRect = Rect.fromLTRB(
+          boxRect.left - 24.0,
+          boxRect.top - 24.0,
+          boxRect.right + 24.0,
+          boxRect.bottom + 24.0,
+        );
+        canvas.saveLayer(layerRect, Paint());
+        entry.spanGlowPainter!.paint(canvas, spanOrigin);
+
+        final featherWidth = (boxWidth * 0.24).clamp(6.0, 16.0);
+        final halfFeather = featherWidth * 0.5;
+        final sweepCenter = boxRect.left + boxWidth * progress;
+        final gradStart = sweepCenter - halfFeather + (halfFeather * progress);
+        final gradEnd = gradStart + featherWidth;
+
+        final maskPaint = Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = ui.Gradient.linear(
+            Offset(gradStart, boxRect.top),
+            Offset(gradEnd, boxRect.top),
+            const [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+          );
+        canvas.drawRect(layerRect, maskPaint);
+        canvas.restore();
+        continue;
+      }
+
+      // 複数行折り返し時のフォールバック（強影を含まない litPainter 使用）
       final totalWidth = entry.totalBoxWidth > 0 ? entry.totalBoxWidth : 1.0;
       final targetSpanWidth = totalWidth * progress;
       var consumedWidth = 0.0;
@@ -623,9 +757,7 @@ class LyricsLinePainter extends CustomPainter {
         final boxRect = box.toRect().shift(origin);
         final boxWidth = math.max(0.0, boxRect.width);
         final double boxProgress;
-        if (progress >= 1.0) {
-          boxProgress = 1.0;
-        } else if (boxWidth <= 0.0) {
+        if (progress >= 1.0 || boxWidth <= 0.0) {
           boxProgress = 1.0;
         } else {
           boxProgress = ((targetSpanWidth - consumedWidth) / boxWidth).clamp(
@@ -639,57 +771,16 @@ class LyricsLinePainter extends CustomPainter {
           continue;
         }
 
-        if (boxProgress >= 1.0 || !enableFeather) {
-          final padY = isRecentGlow ? 16.0 : 6.0;
-          canvas.save();
-          canvas.clipRect(
-            Rect.fromLTRB(
-              boxRect.left - 1.5,
-              boxRect.top - padY,
-              boxRect.right + 1.5,
-              boxRect.bottom + padY,
-            ),
-          );
-          activePainter.paint(canvas, Offset(origin.dx, origin.dy + liftY));
-          canvas.restore();
-          continue;
-        }
-
-        // 現在歌唱中の音節は左右へ柔らかにフェザーするグラデーションワイプで描画
-        final featherWidth = math.max(14.0, boxWidth * 0.32).clamp(10.0, 28.0);
-        final leadX =
-            (boxRect.left - featherWidth * 0.25) +
-            (boxWidth + featherWidth * 1.25) * boxProgress;
-        final gradStart = leadX - featherWidth;
-        final gradEnd = leadX;
-
-        final layerRect = Rect.fromLTRB(
-          boxRect.left - 12.0,
-          boxRect.top - 18.0,
-          boxRect.right + 12.0,
-          boxRect.bottom + 18.0,
-        );
-        final charClip = Rect.fromLTRB(
-          boxRect.left - 1.5,
-          boxRect.top - 18.0,
-          boxRect.right + 1.5,
-          boxRect.bottom + 18.0,
-        );
-
-        canvas.saveLayer(layerRect, Paint());
         canvas.save();
-        canvas.clipRect(charClip);
-        activePainter.paint(canvas, Offset(origin.dx, origin.dy + liftY));
-        canvas.restore();
-
-        final maskPaint = Paint()
-          ..blendMode = BlendMode.dstIn
-          ..shader = ui.Gradient.linear(
-            Offset(gradStart, boxRect.top),
-            Offset(gradEnd, boxRect.top),
-            const [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
-          );
-        canvas.drawRect(layerRect, maskPaint);
+        canvas.clipRect(
+          Rect.fromLTRB(
+            boxRect.left - 1.5,
+            boxRect.top - 6.0,
+            boxRect.left + boxWidth * boxProgress + 1.5,
+            boxRect.bottom + 6.0,
+          ),
+        );
+        litPainter.paint(canvas, Offset(origin.dx, origin.dy + liftY));
         canvas.restore();
       }
     }

@@ -42,6 +42,7 @@ class LyricsView extends StatefulWidget {
 
 class _LyricsViewState extends State<LyricsView> {
   static const int _scrollLookaheadMs = 340;
+  static const int _richSyncLeadMs = 150;
   static const Curve _scrollCurve = Cubic(0.86, 0.0, 0.2, 1.0);
 
   final ScrollController _scrollController = ScrollController();
@@ -62,10 +63,18 @@ class _LyricsViewState extends State<LyricsView> {
   double _lastFontSize = -1;
   int _lastScrollTargetIndex = -1;
 
+  int get _syncLeadMs => widget.document.syncLevel == LyricsSyncLevel.syllable
+      ? _richSyncLeadMs
+      : 0;
+
+  int get _effectiveRenderOffsetMs => widget.offsetMs + _syncLeadMs;
+
   @override
   void initState() {
     super.initState();
+    PaintingBinding.instance.systemFonts.addListener(_onSystemFontsChanged);
     widget.positionMsListenable.addListener(_onPositionChanged);
+    _prewarmDocumentGlyphs(widget.document);
     _recomputeSyncState(scrollIfNeeded: false);
   }
 
@@ -89,6 +98,7 @@ class _LyricsViewState extends State<LyricsView> {
       if (_scrollController.hasClients) {
         _scrollController.jumpTo(0);
       }
+      _prewarmDocumentGlyphs(widget.document);
     }
 
     if (oldWidget.showTranslation != widget.showTranslation ||
@@ -102,6 +112,7 @@ class _LyricsViewState extends State<LyricsView> {
 
   @override
   void dispose() {
+    PaintingBinding.instance.systemFonts.removeListener(_onSystemFontsChanged);
     _autoResumeTimer?.cancel();
     widget.positionMsListenable.removeListener(_onPositionChanged);
     _scrollController.dispose();
@@ -111,6 +122,43 @@ class _LyricsViewState extends State<LyricsView> {
     _hoveredIndexNotifier.dispose();
     _clearLayoutCaches();
     super.dispose();
+  }
+
+  void _onSystemFontsChanged() {
+    if (!mounted) return;
+    _clearLayoutCaches();
+    setState(() {});
+  }
+
+  void _prewarmDocumentGlyphs(LyricsDocument doc) {
+    if (doc.lines.isEmpty) return;
+    final uniqueChars = <String>{};
+    void collectChars(String? source) {
+      if (source == null || source.isEmpty) return;
+      for (final rune in source.runes) {
+        uniqueChars.add(String.fromCharCode(rune));
+      }
+    }
+
+    for (final line in doc.lines) {
+      collectChars(line.text);
+      collectChars(line.backgroundText);
+      collectChars(line.transliteration);
+      collectChars(line.translation);
+    }
+
+    if (uniqueChars.isEmpty) return;
+    final combined = uniqueChars.join();
+    for (final weight in const [FontWeight.w700, FontWeight.w600]) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: combined,
+          style: TextStyle(fontSize: 32, fontWeight: weight),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: 400);
+      painter.dispose();
+    }
   }
 
   void _clearLayoutCaches() {
@@ -139,7 +187,7 @@ class _LyricsViewState extends State<LyricsView> {
 
     final effectiveMs = computeEffectivePositionMs(
       widget.positionMsListenable.value,
-      widget.offsetMs,
+      _effectiveRenderOffsetMs,
     );
 
     final activeChanged = _syncTracker.updatePlaybackPosition(
@@ -379,7 +427,7 @@ class _LyricsViewState extends State<LyricsView> {
                         afterLineIndex: -1,
                         activeGapListenable: _activeGapNotifier,
                         positionMsListenable: widget.positionMsListenable,
-                        offsetMs: widget.offsetMs,
+                        offsetMs: _effectiveRenderOffsetMs,
                         lowPowerMode: widget.lowPowerMode,
                       );
                     }
@@ -427,7 +475,7 @@ class _LyricsViewState extends State<LyricsView> {
                           userScrollingListenable: _userScrollingNotifier,
                           hoveredIndexListenable: _hoveredIndexNotifier,
                           positionMsListenable: widget.positionMsListenable,
-                          offsetMs: widget.offsetMs,
+                          offsetMs: _effectiveRenderOffsetMs,
                           showTranslation: widget.showTranslation,
                           showTransliteration: widget.showTransliteration,
                           lowPowerMode: widget.lowPowerMode,
@@ -448,7 +496,7 @@ class _LyricsViewState extends State<LyricsView> {
                               : () {
                                   final targetMs = math.max(
                                     0,
-                                    line.startMs - widget.offsetMs,
+                                    line.startMs - _effectiveRenderOffsetMs,
                                   );
                                   _returnToSync();
                                   widget.onSeekToMs!(targetMs);
@@ -458,7 +506,7 @@ class _LyricsViewState extends State<LyricsView> {
                           afterLineIndex: lineIndex,
                           activeGapListenable: _activeGapNotifier,
                           positionMsListenable: widget.positionMsListenable,
-                          offsetMs: widget.offsetMs,
+                          offsetMs: _effectiveRenderOffsetMs,
                           lowPowerMode: widget.lowPowerMode,
                         ),
                       ],

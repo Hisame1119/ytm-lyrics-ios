@@ -19,29 +19,34 @@ vec2 rotate2d(vec2 p, float angle) {
   return mat2(c, -s, s, c) * p;
 }
 
+// WebGL (GL_NEAREST) 環境でも正方形モザイクを出さない手動バイリニア補間
+vec3 sampleBilinear(vec2 uv) {
+  const float texSize = 256.0;
+  vec2 clamped = clamp(uv, 0.01, 0.99);
+  vec2 texelPos = clamped * texSize - 0.5;
+  vec2 base = floor(texelPos);
+  vec2 f = texelPos - base;
+
+  vec2 uv00 = clamp((base + vec2(0.5, 0.5)) / texSize, 0.005, 0.995);
+  vec2 uv10 = clamp((base + vec2(1.5, 0.5)) / texSize, 0.005, 0.995);
+  vec2 uv01 = clamp((base + vec2(0.5, 1.5)) / texSize, 0.005, 0.995);
+  vec2 uv11 = clamp((base + vec2(1.5, 1.5)) / texSize, 0.005, 0.995);
+
+  vec3 c00 = texture(uArtwork, uv00).rgb;
+  vec3 c10 = texture(uArtwork, uv10).rgb;
+  vec3 c01 = texture(uArtwork, uv01).rgb;
+  vec3 c11 = texture(uArtwork, uv11).rgb;
+
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
 vec3 sampleRichBlur(vec2 uv) {
-  const float r1 = 0.055;
-  const float r2 = 0.135;
-  const float d2 = r2 * 0.70710678;
-  const float r3 = 0.220;
-
-  vec3 sum = texture(uArtwork, clamp(uv, 0.03, 0.97)).rgb * 0.16;
-
-  sum += texture(uArtwork, clamp(uv + vec2( r1, 0.0), 0.03, 0.97)).rgb * 0.10;
-  sum += texture(uArtwork, clamp(uv + vec2(-r1, 0.0), 0.03, 0.97)).rgb * 0.10;
-  sum += texture(uArtwork, clamp(uv + vec2(0.0,  r1), 0.03, 0.97)).rgb * 0.10;
-  sum += texture(uArtwork, clamp(uv + vec2(0.0, -r1), 0.03, 0.97)).rgb * 0.10;
-
-  sum += texture(uArtwork, clamp(uv + vec2( d2,  d2), 0.03, 0.97)).rgb * 0.075;
-  sum += texture(uArtwork, clamp(uv + vec2(-d2,  d2), 0.03, 0.97)).rgb * 0.075;
-  sum += texture(uArtwork, clamp(uv + vec2( d2, -d2), 0.03, 0.97)).rgb * 0.075;
-  sum += texture(uArtwork, clamp(uv + vec2(-d2, -d2), 0.03, 0.97)).rgb * 0.075;
-
-  sum += texture(uArtwork, clamp(uv + vec2( r3, 0.0), 0.03, 0.97)).rgb * 0.035;
-  sum += texture(uArtwork, clamp(uv + vec2(-r3, 0.0), 0.03, 0.97)).rgb * 0.035;
-  sum += texture(uArtwork, clamp(uv + vec2(0.0,  r3), 0.03, 0.97)).rgb * 0.035;
-  sum += texture(uArtwork, clamp(uv + vec2(0.0, -r3), 0.03, 0.97)).rgb * 0.035;
-
+  const float r = 0.09;
+  vec3 sum = sampleBilinear(uv) * 0.36;
+  sum += sampleBilinear(uv + vec2( r,  r)) * 0.16;
+  sum += sampleBilinear(uv + vec2(-r,  r)) * 0.16;
+  sum += sampleBilinear(uv + vec2( r, -r)) * 0.16;
+  sum += sampleBilinear(uv + vec2(-r, -r)) * 0.16;
   return sum;
 }
 
@@ -97,11 +102,11 @@ void main() {
   float vignette = smoothstep(1.35, 0.15, distFromCenter);
   finalColor *= mix(0.74, 1.0, vignette);
 
-  // バンディング防止用の極微ディザリング (kawarpDithering: 0.008)
+  // バンディング防止用の極微ディザリング
   float noise = fract(
     sin(dot(FlutterFragCoord().xy, vec2(12.9898, 78.233))) * 43758.5453
   );
-  finalColor += (noise - 0.5) * 0.008;
+  finalColor += (noise - 0.5) * 0.006;
 
   fragColor = vec4(clamp(finalColor, 0.0, 1.0), 1.0);
 }

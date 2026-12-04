@@ -1,0 +1,316 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart';
+
+/// アルバムアート縮小テクスチャ + 軽量 FragmentShader による動的アンビエント背景。
+///
+/// 毎フレーム `ImageFilter.blur` を生成せず、低解像度テクスチャと軽量シェーダーで
+/// 60/120fps の省電力描画を実現する。`lowPowerMode` 有効時はアニメーションを停止する。
+class AmbientBackgroundWidget extends StatefulWidget {
+  const AmbientBackgroundWidget({
+    super.key,
+    required this.palette,
+    this.artworkProvider,
+    this.lowPowerMode = false,
+  });
+
+  final List<Color> palette;
+  final ImageProvider? artworkProvider;
+  final bool lowPowerMode;
+
+  @override
+  State<AmbientBackgroundWidget> createState() =>
+      _AmbientBackgroundWidgetState();
+}
+
+class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
+    with SingleTickerProviderStateMixin {
+  static const String _shaderAsset = 'shaders/ambient_blur.frag';
+
+  ui.FragmentProgram? _program;
+  ui.Image? _dummyTexture;
+  ui.Image? _artworkTexture;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageStreamListener;
+
+  late final Ticker _ticker;
+  final ValueNotifier<double> _timeNotifier = ValueNotifier<double>(0.0);
+  double _accumulatedSec = 0.0;
+  Duration? _lastTickElapsed;
+  bool _disposed = false;
+
+  late List<Color> _currentPalette;
+  late List<Color> _fromPalette;
+  late List<Color> _targetPalette;
+  double _paletteLerp = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentPalette = _normalizePalette(widget.palette);
+    _fromPalette = _currentPalette;
+    _targetPalette = _currentPalette;
+
+    _ticker = createTicker(_onTick);
+    if (!widget.lowPowerMode) {
+      _ticker.start();
+    }
+
+    _initResources();
+    _resolveArtwork(widget.artworkProvider);
+  }
+
+  Future<void> _initResources() async {
+    try {
+      final dummy = await _createDummyTexture();
+      if (_disposed) {
+        dummy.dispose();
+        return;
+      }
+      _dummyTexture = dummy;
+
+      final program = await ui.FragmentProgram.fromAsset(_shaderAsset);
+      if (_disposed) {
+        return;
+      }
+      setState(() {
+        _program = program;
+      });
+    } catch (_) {
+      // シェーダー未ロード環境（ヘッドレステスト等）ではフォールバックグラデーションを描画する
+    }
+  }
+
+  Future<ui.Image> _createDummyTexture() {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, 1, 1),
+      Paint()..color = const Color(0xFF0A0A0F),
+    );
+    final picture = recorder.endRecording();
+    return picture.toImage(1, 1);
+  }
+
+  void _resolveArtwork(ImageProvider? provider) {
+    _clearArtworkStream();
+    if (provider == null) {
+      if (_artworkTexture != null) {
+        _artworkTexture = null;
+        if (mounted) setState(() {});
+      }
+      return;
+    }
+
+    final resized = ResizeImage.resizeIfNeeded(64, 64, provider);
+    final stream = resized.resolve(const ImageConfiguration());
+    final listener = ImageStreamListener(
+      (ImageInfo info, bool synchronousCall) {
+        if (_disposed) {
+          info.image.dispose();
+          return;
+        }
+        _artworkTexture?.dispose();
+        _artworkTexture = info.image.clone();
+        if (mounted) {
+          setState(() {});
+        }
+      },
+      onError: (_, _) {
+        if (!_disposed && _artworkTexture != null) {
+          _artworkTexture?.dispose();
+          _artworkTexture = null;
+          if (mounted) setState(() {});
+        }
+      },
+    );
+    _imageStream = stream;
+    _imageStreamListener = listener;
+    stream.addListener(listener);
+  }
+
+  void _clearArtworkStream() {
+    if (_imageStream != null && _imageStreamListener != null) {
+      _imageStream!.removeListener(_imageStreamListener!);
+    }
+    _imageStream = null;
+    _imageStreamListener = null;
+  }
+
+  void _onTick(Duration elapsed) {
+    final prev = _lastTickElapsed;
+    _lastTickElapsed = elapsed;
+    final dtSec = prev == null
+        ? 0.016
+        : ((elapsed - prev).inMicroseconds / 1000000.0).clamp(0.0, 0.05);
+
+    _accumulatedSec += dtSec;
+
+    if (_paletteLerp < 1.0) {
+      _paletteLerp = (_paletteLerp + dtSec / 0.6).clamp(0.0, 1.0);
+      _currentPalette = [
+        Color.lerp(_fromPalette[0], _targetPalette[0], _paletteLerp)!,
+        Color.lerp(_fromPalette[1], _targetPalette[1], _paletteLerp)!,
+        Color.lerp(_fromPalette[2], _targetPalette[2], _paletteLerp)!,
+      ];
+    }
+
+    _timeNotifier.value = _accumulatedSec;
+  }
+
+  @override
+  void didUpdateWidget(covariant AmbientBackgroundWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_listColorEquals(oldWidget.palette, widget.palette)) {
+      _fromPalette = List<Color>.from(_currentPalette);
+      _targetPalette = _normalizePalette(widget.palette);
+      if (widget.lowPowerMode) {
+        _paletteLerp = 1.0;
+        _currentPalette = _targetPalette;
+      } else {
+        _paletteLerp = 0.0;
+      }
+    }
+
+    if (oldWidget.artworkProvider != widget.artworkProvider) {
+      _resolveArtwork(widget.artworkProvider);
+    }
+
+    if (oldWidget.lowPowerMode != widget.lowPowerMode) {
+      if (widget.lowPowerMode) {
+        _ticker.stop();
+        _lastTickElapsed = null;
+        _paletteLerp = 1.0;
+        _currentPalette = _targetPalette;
+        _timeNotifier.value = _accumulatedSec;
+      } else if (!_ticker.isActive) {
+        _lastTickElapsed = null;
+        _ticker.start();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _ticker.dispose();
+    _clearArtworkStream();
+    _dummyTexture?.dispose();
+    _artworkTexture?.dispose();
+    _timeNotifier.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final program = _program;
+    final dummy = _dummyTexture;
+    if (program == null || dummy == null) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              _currentPalette[0].withValues(alpha: 0.72),
+              _currentPalette[1].withValues(alpha: 0.56),
+              const Color(0xFF0A0A0F),
+            ],
+          ),
+        ),
+        child: const SizedBox.expand(),
+      );
+    }
+
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _AmbientShaderPainter(
+          program: program,
+          timeNotifier: _timeNotifier,
+          paletteProvider: () => _currentPalette,
+          dummyTexture: dummy,
+          artworkTexture: _artworkTexture,
+          lowPowerMode: widget.lowPowerMode,
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+
+  List<Color> _normalizePalette(List<Color> raw) {
+    if (raw.isEmpty) {
+      return const [Color(0xFF1E3A8A), Color(0xFF6D28D9), Color(0xFF0F766E)];
+    }
+    if (raw.length == 1) {
+      return [raw[0], raw[0], raw[0]];
+    }
+    if (raw.length == 2) {
+      return [raw[0], raw[1], raw[0]];
+    }
+    return raw.take(3).toList();
+  }
+
+  bool _listColorEquals(List<Color> a, List<Color> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+}
+
+class _AmbientShaderPainter extends CustomPainter {
+  _AmbientShaderPainter({
+    required this.program,
+    required this.timeNotifier,
+    required this.paletteProvider,
+    required this.dummyTexture,
+    required this.artworkTexture,
+    required this.lowPowerMode,
+  }) : super(repaint: timeNotifier);
+
+  final ui.FragmentProgram program;
+  final ValueNotifier<double> timeNotifier;
+  final List<Color> Function() paletteProvider;
+  final ui.Image dummyTexture;
+  final ui.Image? artworkTexture;
+  final bool lowPowerMode;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final shader = program.fragmentShader();
+    final palette = paletteProvider();
+    final cA = palette[0];
+    final cB = palette[1];
+    final cC = palette[2];
+
+    shader.setFloat(0, size.width);
+    shader.setFloat(1, size.height);
+    shader.setFloat(2, timeNotifier.value);
+    shader.setFloat(3, lowPowerMode ? 0.0 : 1.0);
+    shader.setFloat(4, cA.r);
+    shader.setFloat(5, cA.g);
+    shader.setFloat(6, cA.b);
+    shader.setFloat(7, cB.r);
+    shader.setFloat(8, cB.g);
+    shader.setFloat(9, cB.b);
+    shader.setFloat(10, cC.r);
+    shader.setFloat(11, cC.g);
+    shader.setFloat(12, cC.b);
+    shader.setFloat(13, artworkTexture != null ? 1.0 : 0.0);
+
+    shader.setImageSampler(0, artworkTexture ?? dummyTexture);
+
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AmbientShaderPainter oldDelegate) {
+    return oldDelegate.program != program ||
+        oldDelegate.artworkTexture != artworkTexture ||
+        oldDelegate.lowPowerMode != lowPowerMode;
+  }
+}

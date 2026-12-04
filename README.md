@@ -29,7 +29,7 @@ YouTube Music 公式 iOS アプリの歌詞体験を刷新するために設計�
 
 | フェーズ | 主なマイルストーン | ステータス |
 | :--- | :--- | :--- |
-| **Phase 1** | Flutter 雛形 + GitHub Actions 未署名 `.ipa` パイプライン + TTML/LRC パーサー + 軽量シェーダー背景＆同期歌詞ビューア MVP | 準備中（仕様策定完了） |
+| **Phase 1** | Flutter 雛形 + GitHub Actions 未署名 `.ipa` パイプライン + TTML/LRC パーサー + 軽量シェーダー背景＆同期歌詞ビューア MVP | 完了（MVP 実装・検証済み） |
 | **Phase 2** | InnerTube API（検索・ホーム・探索・関連・AAC/HLS ストリーム解決）+ `just_audio` / `audio_service` 実再生＆バックグラウンド・Now Playing | 未着手 |
 | **Phase 3** | Google ログイン（`WKWebView` Cookie / `SAPISIDHASH`）+ 翻訳／ローマ字併記 + 曲別オフセット永続化 + iOS 実機プロファイリング | 未着手 |
 
@@ -39,18 +39,24 @@ YouTube Music 公式 iOS アプリの歌詞体験を刷新するために設計�
 
 本プロジェクトは Windows 環境で UI・歌詞描画・API 通信をホットリロードで開発し、iOS `.ipa` ビルドは GitHub Actions（`macos-latest`）で自動化する構成です。
 
-### 1. Flutter SDK のインストール
+### 1. Flutter SDK のインストール（Git クローン方式）
 
-**方法 A: `winget` でインストール（推奨）**
+公式の Windows 向け Git クローン手順に従って、`stable` ブランチをユーザーディレクトリ配下へ配置します。
+
 ```powershell
-winget install --id=Google.Flutter -e
+New-Item -ItemType Directory -Path "$env:USERPROFILE\develop" -Force | Out-Null
+git clone --branch stable --single-branch https://github.com/flutter/flutter.git "$env:USERPROFILE\develop\flutter"
 ```
 
-**方法 B: Git で手動クローン**
+クローン後、`%USERPROFILE%\develop\flutter\bin` をユーザー環境変数 `PATH` に追加してください（PowerShell 例）。
+
 ```powershell
-git clone https://github.com/flutter/flutter.git -b stable C:\src\flutter
+$bin = "$env:USERPROFILE\develop\flutter\bin"
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (($userPath -split ';') -notcontains $bin) {
+  [Environment]::SetEnvironmentVariable("Path", "$userPath;$bin", "User")
+}
 ```
-その後、`C:\src\flutter\bin` をユーザー環境変数 `PATH` に追加してください。
 
 ### 2. 環境確認
 新しいターミナルを開き、以下を実行してセットアップ状態を確認します。
@@ -83,7 +89,7 @@ flutter run -d windows   # または flutter run -d chrome
 ## クレジット & ライセンス方針
 
 ### ライセンス方針
-- 本プロジェクトは Phase 1 実装開始前に OSI 承認のオープンソースライセンス（MIT License 等）で公開し、すべての歌詞機能を無償で提供する方針です。
+- 本プロジェクトのソースコードは **MIT License**（[LICENSE](LICENSE)）の下で公開されており、すべての歌詞機能を無償で提供します。
 - **Unison Community License に関する注意**:
   - 本アプリが第一優先プロバイダとして利用する [Unison](https://unison.betterlyrics.org/) API のデータには **Unison Community License** が適用されます。
   - 利用は個人（個人利用・非営利プロジェクト）、非営利団体、教育・公共機関、およびソースコードを OSI 承認ライセンスで公開し歌詞を無料提供するオープンソースプロジェクトに限られます。**企業・営利団体による商用利用（無料アプリを含む）は禁止されています。**

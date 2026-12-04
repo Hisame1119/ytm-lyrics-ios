@@ -22,7 +22,7 @@
 ## 2. ライセンスおよび Unison Community License 遵守事項
 
 ### 2.1 本プロジェクトの OSS ライセンス方針
-- 本プロジェクトは Phase 1 実装開始前に **OSI 承認 OSS ライセンス**（MIT License 等）を確定し、`LICENSE` ファイルを配置した上で全ソースコードを公開する。
+- 本プロジェクトは **MIT License**（OSI 承認ライセンス、[LICENSE](../LICENSE) 参照）を採用し、全ソースコードを公開する。
 - Unison から取得した歌詞データを含め、アプリの全歌詞機能はすべてのユーザーに **無償** で提供する。
 
 ### 2.2 Unison Community License 遵守事項

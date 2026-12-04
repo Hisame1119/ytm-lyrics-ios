@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/parsers/ttml_parser.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_time_utils.dart';
 
 void main() {
   const parser = TtmlParser();
@@ -143,6 +144,76 @@ void main() {
       expect(doc.lines[0].endMs, 6000);
       expect(doc.lines[1].startMs, 6000);
       expect(doc.lines[1].endMs, 10000);
+    });
+
+    test('parses 1-digit minute timestamps, Japanese phrase spaces, overlap spans, and interlude gap', () {
+      const ttml = '''
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    itunes:timing="Word"
+    xml:lang="ja">
+  <head>
+    <metadata>
+      <ttm:agent type="person" xml:id="v1"/>
+      <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+        <translations>
+          <translation type="replacement" xml:lang="en">
+            <text for="L1">Morning light shines on</text>
+            <text for="L2">Quiet wind blows by</text>
+          </translation>
+        </translations>
+        <transliterations>
+          <transliteration xml:lang="ja-Latn">
+            <text for="L1"><span begin="0:00.829" end="0:01.200">a</span><span begin="0:01.200" end="0:01.800">sa</span> <span begin="0:01.800" end="0:02.400">hi</span><span begin="0:02.350" end="0:03.100">ka</span><span begin="0:03.100" end="0:04.000">ri</span></text>
+          </transliteration>
+        </transliterations>
+      </iTunesMetadata>
+    </metadata>
+  </head>
+  <body dur="1:20.000">
+    <div begin="0:00.829" end="0:59.084">
+      <p begin="0:00.829" end="0:04.000" itunes:key="L1" ttm:agent="v1">
+        <span begin="0:00.829" end="0:01.200">あ</span><span begin="0:01.200" end="0:01.800">さ</span> <span begin="0:01.800" end="0:02.400">ひ</span><span begin="0:02.350" end="0:03.100">か</span><span begin="0:03.100" end="0:04.000">り</span>
+      </p>
+      <p begin="0:19.000" end="0:23.000" itunes:key="L2" ttm:agent="v1">
+        <span begin="0:19.000" end="0:20.500">しずか</span> <span begin="0:20.500" end="0:23.000">な風</span>
+      </p>
+    </div>
+  </body>
+</tt>
+''';
+
+      final doc = parser.parse(
+        ttml,
+        query: baseQuery,
+        source: LyricsProviderType.unison,
+      );
+
+      expect(doc.syncLevel, LyricsSyncLevel.syllable);
+      expect(doc.lines.length, 2);
+
+      final first = doc.lines[0];
+      expect(first.startMs, 829);
+      expect(first.endMs, 4000);
+      expect(first.text, 'あさ ひかり');
+      expect(first.spans.length, 5);
+      expect(first.spans[1].hasTrailingSpace, isTrue);
+      expect(first.spans[2].endMs, 2400);
+      expect(first.spans[3].startMs, 2350);
+      expect(first.translation, 'Morning light shines on');
+      expect(first.transliteration, 'asa hikari');
+
+      final second = doc.lines[1];
+      expect(second.startMs, 19000);
+      expect(second.text, 'しずか な風');
+      expect(second.translation, 'Quiet wind blows by');
+
+      final gap = findActiveGap(doc.lines, 11500);
+      expect(gap, isNotNull);
+      expect(gap!.afterLineIndex, 0);
+      expect(gap.durationMs, 15000);
+      expect(gap.progress, closeTo(0.5, 0.001));
     });
   });
 }

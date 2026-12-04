@@ -1,0 +1,56 @@
+import 'local_audio_player.dart';
+
+class _StubLocalAudioPlayer implements LocalAudioPlayer {
+  @override
+  bool get isSupported => false;
+
+  @override
+  bool get isLoaded => false;
+
+  @override
+  bool get isPlaying => false;
+
+  @override
+  int get currentPositionMs => 0;
+
+  @override
+  int get durationMs => 0;
+
+  @override
+  double get volume => 1.0;
+
+  @override
+  void Function(int durationMs)? onMetadataLoaded;
+
+  @override
+  void Function(bool isPlaying)? onPlaybackStateChanged;
+
+  @override
+  void Function()? onEnded;
+
+  @override
+  void Function(String message)? onError;
+
+  @override
+  Future<void> loadUrl(String url) async {}
+
+  @override
+  Future<bool> play() async => false;
+
+  @override
+  void pause() {}
+
+  @override
+  void seekToMs(int ms) {}
+
+  @override
+  void setLooping(bool looping) {}
+
+  @override
+  void setVolume(double volume) {}
+
+  @override
+  void dispose() {}
+}
+
+LocalAudioPlayer createLocalAudioPlayer() => _StubLocalAudioPlayer();

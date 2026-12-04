@@ -411,15 +411,7 @@ class _LyricsViewState extends State<LyricsView> {
     required double baseAlpha,
     required bool enableGlow,
   }) {
-    final cacheKey = Object.hash(
-      lineIndex,
-      baseAlpha,
-      enableGlow,
-      textAlign,
-      showTranslation,
-      showTransliteration,
-    );
-    final existing = _layoutCaches[cacheKey];
+    final existing = _layoutCaches[lineIndex];
     if (existing != null &&
         existing.matches(
           line: line,
@@ -445,7 +437,7 @@ class _LyricsViewState extends State<LyricsView> {
       baseAlpha: baseAlpha,
       enableGlow: enableGlow,
     );
-    _layoutCaches[cacheKey] = created;
+    _layoutCaches[lineIndex] = created;
     return created;
   }
 

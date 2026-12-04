@@ -83,3 +83,7 @@ xcuserdata/
 *.mobileprovision
 *.key
 *.pem
+
+# Local development demo media (never commit)
+local_demo/
+web/local_demo/

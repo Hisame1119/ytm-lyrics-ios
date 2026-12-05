@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import 'ytm_artwork.dart';
@@ -74,20 +75,27 @@ class YtmShelfSection extends ConsumerWidget {
         if (layout == YtmShelfLayout.list)
           Column(
             children: [
-              for (final item in shelf.items)
-                YtmTrackTile(
-                  track: item,
-                  queueContext: playableItems,
-                  onTap: item.isPlayable
-                      ? () {
-                          unawaited(
-                            ref
-                                .read(playerControllerProvider.notifier)
-                                .playTrack(item, queue: playableItems),
-                          );
-                          onTrackPlayed?.call();
-                        }
-                      : null,
+              for (var i = 0; i < shelf.items.length; i++)
+                StaggeredFadeSlide(
+                  index: i,
+                  beginOffset: const Offset(0, 0.04),
+                  child: YtmTrackTile(
+                    track: shelf.items[i],
+                    queueContext: playableItems,
+                    onTap: shelf.items[i].isPlayable
+                        ? () {
+                            unawaited(
+                              ref
+                                  .read(playerControllerProvider.notifier)
+                                  .playTrack(
+                                    shelf.items[i],
+                                    queue: playableItems,
+                                  ),
+                            );
+                            onTrackPlayed?.call();
+                          }
+                        : null,
+                  ),
                 ),
             ],
           )
@@ -101,10 +109,14 @@ class YtmShelfSection extends ConsumerWidget {
               separatorBuilder: (_, _) => const SizedBox(width: 12),
               itemBuilder: (context, index) {
                 final item = shelf.items[index];
-                return _ShelfCarouselCard(
-                  item: item,
-                  queueContext: playableItems,
-                  onTrackPlayed: onTrackPlayed,
+                return StaggeredFadeSlide(
+                  index: index,
+                  beginOffset: const Offset(0.06, 0),
+                  child: _ShelfCarouselCard(
+                    item: item,
+                    queueContext: playableItems,
+                    onTrackPlayed: onTrackPlayed,
+                  ),
                 );
               },
             ),
@@ -135,84 +147,87 @@ class _ShelfCarouselCard extends ConsumerWidget {
         ? item.artist
         : (item.subtitle?.trim() ?? '');
 
-    return SizedBox(
-      width: 142,
-      child: InkWell(
-        onTap: () {
-          if (item.isCollection && item.browseId != null) {
-            unawaited(
-              showYtmBrowseSheet(
-                context,
-                title: item.title,
-                browseId: item.browseId!,
-              ),
-            );
-            return;
-          }
-          if (item.isPlayable) {
-            unawaited(
-              ref
-                  .read(playerControllerProvider.notifier)
-                  .playTrack(item, queue: queueContext),
-            );
-            onTrackPlayed?.call();
-          }
-        },
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Stack(
-                children: [
-                  YtmArtwork(
-                    artworkUrl: item.artworkUrl,
-                    size: 134,
-                    borderRadius: BorderRadius.circular(12),
-                    fallbackIcon: item.isCollection
-                        ? Icons.album_rounded
-                        : Icons.music_note_rounded,
-                  ),
-                  if (isCurrent)
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.52),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.graphic_eq_rounded,
-                            color: Color(0xFFFF0033),
-                            size: 32,
+    return TactileScaleTap(
+      pressedScale: 0.96,
+      child: SizedBox(
+        width: 142,
+        child: InkWell(
+          onTap: () {
+            if (item.isCollection && item.browseId != null) {
+              unawaited(
+                showYtmBrowseSheet(
+                  context,
+                  title: item.title,
+                  browseId: item.browseId!,
+                ),
+              );
+              return;
+            }
+            if (item.isPlayable) {
+              unawaited(
+                ref
+                    .read(playerControllerProvider.notifier)
+                    .playTrack(item, queue: queueContext),
+              );
+              onTrackPlayed?.call();
+            }
+          },
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Stack(
+                  children: [
+                    YtmArtwork(
+                      artworkUrl: item.artworkUrl,
+                      size: 134,
+                      borderRadius: BorderRadius.circular(12),
+                      fallbackIcon: item.isCollection
+                          ? Icons.album_rounded
+                          : Icons.music_note_rounded,
+                    ),
+                    if (isCurrent)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.52),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Center(
+                            child: Icon(
+                              Icons.graphic_eq_rounded,
+                              color: Color(0xFFFF0033),
+                              size: 32,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
-                  color: isCurrent ? const Color(0xFFFF4D6D) : Colors.white,
+                  ],
                 ),
-              ),
-              if (sub.isNotEmpty) ...[
-                const SizedBox(height: 2),
+                const SizedBox(height: 8),
                 Text(
-                  sub,
+                  item.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.white.withValues(alpha: 0.62)),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
+                    color: isCurrent ? const Color(0xFFFF4D6D) : Colors.white,
+                  ),
                 ),
+                if (sub.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: Colors.white.withValues(alpha: 0.62)),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

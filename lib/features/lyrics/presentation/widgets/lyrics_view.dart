@@ -522,32 +522,56 @@ class _LyricsViewState extends State<LyricsView> {
               child: ValueListenableBuilder<bool>(
                 valueListenable: _userScrollingNotifier,
                 builder: (context, isUserScrolling, _) {
-                  if (!isUserScrolling) {
-                    return const SizedBox.shrink();
-                  }
-                  return Center(
-                    child: FilledButton.tonalIcon(
-                      onPressed: _returnToSync,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.black.withValues(alpha: 0.72),
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.16),
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) {
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 0.35),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
                         ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 10,
-                        ),
-                      ),
-                      icon: const Icon(Icons.my_location_rounded, size: 17),
-                      label: const Text(
-                        '同期に戻る',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
+                      );
+                    },
+                    child: !isUserScrolling
+                        ? const SizedBox.shrink(
+                            key: ValueKey('sync_return_empty'),
+                          )
+                        : Center(
+                            key: const ValueKey('sync_return_btn'),
+                            child: FilledButton.tonalIcon(
+                              onPressed: _returnToSync,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.black.withValues(
+                                  alpha: 0.72,
+                                ),
+                                foregroundColor: Colors.white,
+                                side: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.16),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 10,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.my_location_rounded,
+                                size: 17,
+                              ),
+                              label: const Text(
+                                '同期に戻る',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
                   );
                 },
               ),
@@ -869,8 +893,8 @@ class _SyncedLyricsLineTile extends StatelessWidget {
                     child: AnimatedScale(
                       scale: isActive ? 1.0 : 0.95,
                       alignment: scaleAlignment,
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOut,
+                      duration: const Duration(milliseconds: 340),
+                      curve: Curves.easeOutCubic,
                       child: content,
                     ),
                   );

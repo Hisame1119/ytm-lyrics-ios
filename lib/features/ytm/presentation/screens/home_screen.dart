@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -64,10 +65,14 @@ class HomeScreen extends ConsumerWidget {
             return const <YtmShelf>[];
           });
         },
-        child: shelvesAsync.when(
-          loading: () => _buildLoadingBody(context, recentTracks),
-          error: (err, _) => _buildErrorBody(context, ref, recentTracks, err),
-          data: (shelves) => _buildShelvesList(context, recentTracks, shelves),
+        child: SmoothContentSwitcher(
+          alignment: Alignment.topCenter,
+          child: shelvesAsync.when(
+            loading: () => _buildLoadingBody(context, recentTracks),
+            error: (err, _) => _buildErrorBody(context, ref, recentTracks, err),
+            data: (shelves) =>
+                _buildShelvesList(context, recentTracks, shelves),
+          ),
         ),
       ),
     );
@@ -76,6 +81,7 @@ class HomeScreen extends ConsumerWidget {
   Widget _buildLoadingBody(BuildContext context, List<YtmTrack> recentTracks) {
     if (recentTracks.isNotEmpty) {
       return ListView(
+        key: const ValueKey('home_loading_with_recent'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 24),
         children: [
@@ -92,7 +98,10 @@ class HomeScreen extends ConsumerWidget {
         ],
       );
     }
-    return const Center(child: CircularProgressIndicator());
+    return const Center(
+      key: ValueKey('home_loading'),
+      child: CircularProgressIndicator(),
+    );
   }
 
   Widget _buildErrorBody(
@@ -102,6 +111,7 @@ class HomeScreen extends ConsumerWidget {
     Object error,
   ) {
     return ListView(
+      key: const ValueKey('home_error'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 24),
       children: [
@@ -156,6 +166,7 @@ class HomeScreen extends ConsumerWidget {
   ) {
     if (shelves.isEmpty && recentTracks.isEmpty) {
       return ListView(
+        key: const ValueKey('home_empty'),
         physics: const AlwaysScrollableScrollPhysics(),
         children: const [
           SizedBox(height: 120),
@@ -165,17 +176,25 @@ class HomeScreen extends ConsumerWidget {
     }
 
     return ListView(
+      key: ValueKey<int>(shelves.length + recentTracks.length),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         if (recentTracks.isNotEmpty)
-          YtmShelfSection(
-            shelf: YtmShelf(
-              title: '最近再生した曲',
-              items: recentTracks.take(10).toList(growable: false),
+          StaggeredFadeSlide(
+            index: 0,
+            child: YtmShelfSection(
+              shelf: YtmShelf(
+                title: '最近再生した曲',
+                items: recentTracks.take(10).toList(growable: false),
+              ),
             ),
           ),
-        for (final shelf in shelves) YtmShelfSection(shelf: shelf),
+        for (var i = 0; i < shelves.length; i++)
+          StaggeredFadeSlide(
+            index: recentTracks.isNotEmpty ? i + 1 : i,
+            child: YtmShelfSection(shelf: shelves[i]),
+          ),
       ],
     );
   }

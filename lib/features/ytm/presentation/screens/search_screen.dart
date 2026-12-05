@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../player/presentation/widgets/mini_player.dart';
 import '../../domain/ytm_models.dart';
@@ -120,9 +121,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           _buildFilterChips(),
           const Divider(height: 1),
           Expanded(
-            child: _hasSearched
-                ? _buildSearchResultsBody()
-                : _buildHistoryBody(searchHistory),
+            child: SmoothContentSwitcher(
+              alignment: Alignment.topCenter,
+              child: _hasSearched
+                  ? _buildSearchResultsBody()
+                  : _buildHistoryBody(searchHistory),
+            ),
           ),
           const SafeArea(top: false, child: MiniPlayer()),
         ],
@@ -160,6 +164,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _buildHistoryBody(List<String> history) {
     if (history.isEmpty) {
       return Center(
+        key: const ValueKey('search_history_empty'),
         child: Text(
           'キーワードを入力して YouTube Music を検索します',
           style: Theme.of(context).textTheme.bodyMedium
@@ -169,6 +174,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     return ListView(
+      key: ValueKey<int>(history.length),
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
         Padding(
@@ -217,10 +223,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   Widget _buildSearchResultsBody() {
     if (_isSearching) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        key: ValueKey('search_loading'),
+        child: CircularProgressIndicator(),
+      );
     }
     if (_errorMessage != null) {
       return Center(
+        key: const ValueKey('search_error'),
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -239,7 +249,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     }
     if (_results.isEmpty) {
-      return const Center(child: Text('検索結果が見つかりませんでした'));
+      return const Center(
+        key: ValueKey('search_empty'),
+        child: Text('検索結果が見つかりませんでした'),
+      );
     }
 
     final playableResults = [
@@ -247,12 +260,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         if (r.isPlayable) r,
     ];
     return ListView.builder(
+      key: ValueKey<String>(
+        'search_results_${_filter.name}_${_results.length}',
+      ),
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: _results.length,
       itemBuilder: (context, index) {
-        return YtmTrackTile(
-          track: _results[index],
-          queueContext: playableResults,
+        return StaggeredFadeSlide(
+          index: index.clamp(0, 6),
+          beginOffset: const Offset(0, 0.04),
+          child: YtmTrackTile(
+            track: _results[index],
+            queueContext: playableResults,
+          ),
         );
       },
     );

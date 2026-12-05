@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -144,48 +145,66 @@ class _YtmBrowseSheetBodyState extends ConsumerState<_YtmBrowseSheetBody> {
         ),
         const Divider(height: 1),
         Expanded(
-          child: _isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : _errorMessage != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(_errorMessage!, textAlign: TextAlign.center),
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: _load,
-                          child: const Text('再試行'),
-                        ),
-                      ],
+          child: SmoothContentSwitcher(
+            alignment: Alignment.topCenter,
+            child: _isLoading
+                ? const Center(
+                    key: ValueKey('sheet_loading'),
+                    child: CircularProgressIndicator(),
+                  )
+                : _errorMessage != null
+                ? Center(
+                    key: const ValueKey('sheet_error'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_errorMessage!, textAlign: TextAlign.center),
+                          const SizedBox(height: 12),
+                          OutlinedButton(
+                            onPressed: _load,
+                            child: const Text('再試行'),
+                          ),
+                        ],
+                      ),
                     ),
+                  )
+                : _tracks.isEmpty
+                ? const Center(
+                    key: ValueKey('sheet_empty'),
+                    child: Text('楽曲が見つかりませんでした'),
+                  )
+                : ListView.builder(
+                    key: ValueKey<int>(_tracks.length),
+                    controller: widget.scrollController,
+                    itemCount: _tracks.length,
+                    itemBuilder: (context, index) {
+                      final track = _tracks[index];
+                      return StaggeredFadeSlide(
+                        index: index.clamp(0, 6),
+                        beginOffset: const Offset(0, 0.04),
+                        child: YtmTrackTile(
+                          track: track,
+                          queueContext: playableTracks,
+                          onTap: track.isPlayable
+                              ? () {
+                                  unawaited(
+                                    ref
+                                        .read(playerControllerProvider.notifier)
+                                        .playTrack(
+                                          track,
+                                          queue: playableTracks,
+                                        ),
+                                  );
+                                  Navigator.of(context).pop();
+                                }
+                              : null,
+                        ),
+                      );
+                    },
                   ),
-                )
-              : _tracks.isEmpty
-              ? const Center(child: Text('楽曲が見つかりませんでした'))
-              : ListView.builder(
-                  controller: widget.scrollController,
-                  itemCount: _tracks.length,
-                  itemBuilder: (context, index) {
-                    final track = _tracks[index];
-                    return YtmTrackTile(
-                      track: track,
-                      queueContext: playableTracks,
-                      onTap: track.isPlayable
-                          ? () {
-                              unawaited(
-                                ref
-                                    .read(playerControllerProvider.notifier)
-                                    .playTrack(track, queue: playableTracks),
-                              );
-                              Navigator.of(context).pop();
-                            }
-                          : null,
-                    );
-                  },
-                ),
+          ),
         ),
       ],
     );

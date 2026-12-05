@@ -39,20 +39,20 @@ class LyricsLineLayoutCache {
   late final TextPainter _mainDimPainter;
   late final TextPainter _mainLitPainter;
   late final TextPainter _mainGlowPainter;
-  late final List<_CachedSpanBoxes> _mainSpanBoxes;
+  late final _TimedTrackLayout _mainTrackLayout;
   late final double effectiveMainFontSize;
 
   TextPainter? _bgDimPainter;
   TextPainter? _bgLitPainter;
   TextPainter? _bgGlowPainter;
-  List<_CachedSpanBoxes> _bgSpanBoxes = const [];
+  _TimedTrackLayout _bgTrackLayout = const _TimedTrackLayout.empty();
   double _bgTopOffset = 0;
   double _bgFontSize = 0;
 
   TextPainter? _translitDimPainter;
   TextPainter? _translitLitPainter;
   TextPainter? _translitGlowPainter;
-  List<_CachedSpanBoxes> _translitSpanBoxes = const [];
+  _TimedTrackLayout _translitTrackLayout = const _TimedTrackLayout.empty();
   double _translitTopOffset = 0;
   double _translitFontSize = 0;
   double _translitPillWidth = 0;
@@ -123,10 +123,11 @@ class LyricsLineLayoutCache {
       textAlign: textAlign,
     )..layout(maxWidth: maxWidth);
 
-    _mainSpanBoxes = _computeSpanBoxes(
+    _mainTrackLayout = _buildTimedTrackLayout(
       _mainDimPainter,
       line.text,
       line.spans,
+      dimStyle: dimStyle,
       litStyle: litStyle,
       glowStyle: glowStyle,
     );
@@ -189,10 +190,11 @@ class LyricsLineLayoutCache {
         textAlign: textAlign,
       )..layout(maxWidth: maxWidth);
 
-      _bgSpanBoxes = _computeSpanBoxes(
+      _bgTrackLayout = _buildTimedTrackLayout(
         _bgDimPainter!,
         bgText,
         line.backgroundVocals,
+        dimStyle: bgDimStyle,
         litStyle: bgLitStyle,
         glowStyle: bgGlowStyle,
       );
@@ -257,10 +259,11 @@ class LyricsLineLayoutCache {
       )..layout(maxWidth: translitMaxWidth);
 
       if (line.hasTransliterationTiming) {
-        _translitSpanBoxes = _computeSpanBoxes(
+        _translitTrackLayout = _buildTimedTrackLayout(
           _translitDimPainter!,
           translitText,
           line.transliterationSpans,
+          dimStyle: translitDimStyle,
           litStyle: translitLitStyle,
           glowStyle: translitGlowStyle,
         );
@@ -316,20 +319,35 @@ class LyricsLineLayoutCache {
     totalHeight = cursorY;
   }
 
-  List<_CachedSpanBoxes> _computeSpanBoxes(
+  _TimedTrackLayout _buildTimedTrackLayout(
     TextPainter painter,
     String fullText,
     List<LyricsSpan> spans, {
+    required TextStyle dimStyle,
     required TextStyle litStyle,
     required TextStyle glowStyle,
   }) {
     if (spans.isEmpty || fullText.isEmpty) {
-      return const [];
+      return const _TimedTrackLayout.empty();
     }
 
     final lineMetrics = painter.computeLineMetrics();
     final result = <_CachedSpanBoxes>[];
+    final gaps = <_StaticGapSegment>[];
     var searchStart = 0;
+    var uncoveredCursor = 0;
+
+    void addGapIfVisible(int start, int end) {
+      if (start >= end) return;
+      final segment = fullText.substring(start, end);
+      if (segment.trim().isEmpty) return;
+      final boxes = painter.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: end),
+      );
+      if (boxes.isNotEmpty) {
+        gaps.add(_StaticGapSegment(boxes: boxes));
+      }
+    }
 
     for (final span in spans) {
       final token = span.text;
@@ -348,16 +366,27 @@ class LyricsLineLayoutCache {
         TextSelection(baseOffset: idx, extentOffset: endIdx),
       );
       if (boxes.isNotEmpty) {
+        if (idx >= uncoveredCursor) {
+          addGapIfVisible(uncoveredCursor, idx);
+          uncoveredCursor = endIdx;
+        }
+
         var totalWidth = 0.0;
         for (final b in boxes) {
           totalWidth += math.max(0.0, b.right - b.left);
         }
 
+        TextPainter? singleDim;
         TextPainter? singleLit;
         TextPainter? singleGlow;
         var singlePaintY = 0.0;
 
         if (boxes.length == 1) {
+          singleDim = TextPainter(
+            text: TextSpan(text: token, style: dimStyle),
+            textDirection: TextDirection.ltr,
+          )..layout();
+
           singleLit = TextPainter(
             text: TextSpan(text: token, style: litStyle),
             textDirection: TextDirection.ltr,
@@ -381,6 +410,7 @@ class LyricsLineLayoutCache {
             span: span,
             boxes: boxes,
             totalBoxWidth: totalWidth,
+            spanDimPainter: singleDim,
             spanLitPainter: singleLit,
             spanGlowPainter: singleGlow,
             singleBoxPaintY: singlePaintY,
@@ -395,7 +425,12 @@ class LyricsLineLayoutCache {
       }
     }
 
-    return result;
+    addGapIfVisible(uncoveredCursor, fullText.length);
+
+    return _TimedTrackLayout(
+      spanBoxes: List.unmodifiable(result),
+      gapSegments: List.unmodifiable(gaps),
+    );
   }
 
   double _resolveBaselinePaintY({
@@ -454,15 +489,16 @@ class LyricsLineLayoutCache {
 
   void _disposeSpanList(List<_CachedSpanBoxes> list) {
     for (final item in list) {
+      item.spanDimPainter?.dispose();
       item.spanLitPainter?.dispose();
       item.spanGlowPainter?.dispose();
     }
   }
 
   void dispose() {
-    _disposeSpanList(_mainSpanBoxes);
-    _disposeSpanList(_bgSpanBoxes);
-    _disposeSpanList(_translitSpanBoxes);
+    _disposeSpanList(_mainTrackLayout.spanBoxes);
+    _disposeSpanList(_bgTrackLayout.spanBoxes);
+    _disposeSpanList(_translitTrackLayout.spanBoxes);
     _mainDimPainter.dispose();
     _mainLitPainter.dispose();
     _mainGlowPainter.dispose();
@@ -477,11 +513,31 @@ class LyricsLineLayoutCache {
   }
 }
 
+class _TimedTrackLayout {
+  const _TimedTrackLayout({required this.spanBoxes, required this.gapSegments});
+
+  const _TimedTrackLayout.empty()
+    : spanBoxes = const [],
+      gapSegments = const [];
+
+  final List<_CachedSpanBoxes> spanBoxes;
+  final List<_StaticGapSegment> gapSegments;
+
+  bool get isNotEmpty => spanBoxes.isNotEmpty;
+}
+
+class _StaticGapSegment {
+  const _StaticGapSegment({required this.boxes});
+
+  final List<ui.TextBox> boxes;
+}
+
 class _CachedSpanBoxes {
   const _CachedSpanBoxes({
     required this.span,
     required this.boxes,
     required this.totalBoxWidth,
+    this.spanDimPainter,
     this.spanLitPainter,
     this.spanGlowPainter,
     this.singleBoxPaintY = 0.0,
@@ -490,6 +546,7 @@ class _CachedSpanBoxes {
   final LyricsSpan span;
   final List<ui.TextBox> boxes;
   final double totalBoxWidth;
+  final TextPainter? spanDimPainter;
   final TextPainter? spanLitPainter;
   final TextPainter? spanGlowPainter;
   final double singleBoxPaintY;
@@ -524,9 +581,20 @@ class LyricsLinePainter extends CustomPainter {
       layoutCache._mainDimPainter.width,
     );
 
-    if (!isActiveLine) {
+    if (layoutCache._mainTrackLayout.isNotEmpty) {
+      _paintTimedTextTrack(
+        canvas: canvas,
+        dimPainter: layoutCache._mainDimPainter,
+        litPainter: layoutCache._mainLitPainter,
+        trackLayout: layoutCache._mainTrackLayout,
+        origin: Offset(alignOffsetX, 0),
+        isActiveLine: isActiveLine,
+        effectiveMs: currentEffectiveMs,
+        fontSizeForLift: layoutCache.effectiveMainFontSize,
+      );
+    } else if (!isActiveLine) {
       layoutCache._mainDimPainter.paint(canvas, Offset(alignOffsetX, 0));
-    } else if (!line.hasWordTiming) {
+    } else {
       _paintLineSyncFade(
         canvas: canvas,
         dimPainter: layoutCache._mainDimPainter,
@@ -535,16 +603,6 @@ class LyricsLinePainter extends CustomPainter {
         lineStartMs: line.startMs,
         effectiveMs: currentEffectiveMs,
       );
-    } else {
-      layoutCache._mainDimPainter.paint(canvas, Offset(alignOffsetX, 0));
-      _paintSweptSpans(
-        canvas: canvas,
-        litPainter: layoutCache._mainLitPainter,
-        spanBoxes: layoutCache._mainSpanBoxes,
-        origin: Offset(alignOffsetX, 0),
-        effectiveMs: currentEffectiveMs,
-        fontSizeForLift: layoutCache.effectiveMainFontSize,
-      );
     }
 
     if (layoutCache._bgDimPainter != null) {
@@ -552,21 +610,22 @@ class LyricsLinePainter extends CustomPainter {
         _alignmentOffsetX(size.width, layoutCache._bgDimPainter!.width),
         layoutCache._bgTopOffset,
       );
-      if (!isActiveLine || layoutCache._bgSpanBoxes.isEmpty) {
+      if (layoutCache._bgTrackLayout.isNotEmpty) {
+        _paintTimedTextTrack(
+          canvas: canvas,
+          dimPainter: layoutCache._bgDimPainter!,
+          litPainter: layoutCache._bgLitPainter!,
+          trackLayout: layoutCache._bgTrackLayout,
+          origin: bgOrigin,
+          isActiveLine: isActiveLine,
+          effectiveMs: currentEffectiveMs,
+          fontSizeForLift: layoutCache._bgFontSize,
+        );
+      } else {
         final painter = isActiveLine && layoutCache._bgLitPainter != null
             ? layoutCache._bgLitPainter!
             : layoutCache._bgDimPainter!;
         painter.paint(canvas, bgOrigin);
-      } else {
-        layoutCache._bgDimPainter!.paint(canvas, bgOrigin);
-        _paintSweptSpans(
-          canvas: canvas,
-          litPainter: layoutCache._bgLitPainter!,
-          spanBoxes: layoutCache._bgSpanBoxes,
-          origin: bgOrigin,
-          effectiveMs: currentEffectiveMs,
-          fontSizeForLift: layoutCache._bgFontSize,
-        );
       }
     }
 
@@ -603,18 +662,19 @@ class LyricsLinePainter extends CustomPainter {
             LyricsLineLayoutCache.translitPillPaddingY,
       );
 
-      if (!isActiveLine) {
-        layoutCache._translitDimPainter!.paint(canvas, textOrigin);
-      } else if (layoutCache._translitSpanBoxes.isNotEmpty) {
-        layoutCache._translitDimPainter!.paint(canvas, textOrigin);
-        _paintSweptSpans(
+      if (layoutCache._translitTrackLayout.isNotEmpty) {
+        _paintTimedTextTrack(
           canvas: canvas,
+          dimPainter: layoutCache._translitDimPainter!,
           litPainter: layoutCache._translitLitPainter!,
-          spanBoxes: layoutCache._translitSpanBoxes,
+          trackLayout: layoutCache._translitTrackLayout,
           origin: textOrigin,
+          isActiveLine: isActiveLine,
           effectiveMs: currentEffectiveMs,
           fontSizeForLift: layoutCache._translitFontSize * 0.45,
         );
+      } else if (!isActiveLine) {
+        layoutCache._translitDimPainter!.paint(canvas, textOrigin);
       } else {
         (layoutCache._translitGlowPainter ?? layoutCache._translitLitPainter!)
             .paint(canvas, textOrigin);
@@ -661,19 +721,32 @@ class LyricsLinePainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _paintSweptSpans({
+  void _paintTimedTextTrack({
     required Canvas canvas,
+    required TextPainter dimPainter,
     required TextPainter litPainter,
-    required List<_CachedSpanBoxes> spanBoxes,
+    required _TimedTrackLayout trackLayout,
     required Offset origin,
+    required bool isActiveLine,
     required int effectiveMs,
     required double fontSizeForLift,
   }) {
-    for (final entry in spanBoxes) {
+    for (final gap in trackLayout.gapSegments) {
+      for (final box in gap.boxes) {
+        canvas.save();
+        canvas.clipRect(box.toRect().shift(origin).inflate(1.5));
+        dimPainter.paint(canvas, origin);
+        canvas.restore();
+      }
+    }
+
+    for (final entry in trackLayout.spanBoxes) {
       final span = entry.span;
       final duration = span.endMs - span.startMs;
       final double progress;
-      if (effectiveMs >= span.endMs ||
+      if (!isActiveLine) {
+        progress = 0.0;
+      } else if (effectiveMs >= span.endMs ||
           (duration <= 0 && effectiveMs >= span.startMs)) {
         progress = 1.0;
       } else if (effectiveMs <= span.startMs || duration <= 0) {
@@ -682,14 +755,13 @@ class LyricsLinePainter extends CustomPainter {
         progress = ((effectiveMs - span.startMs) / duration).clamp(0.0, 1.0);
       }
 
-      if (progress <= 0.0) {
-        continue;
-      }
-
-      // 歌唱中に柔らかく文字を浮き上がらせ、終了後は 450ms かけて定位置へ戻す
+      // 未発光音節は定位置、発光・余韻音節は背景レイヤーと同一の liftY で一体描画する
       final double liftY;
       final bool isRecentGlow;
-      if (progress < 1.0) {
+      if (!isActiveLine || progress <= 0.0) {
+        liftY = 0.0;
+        isRecentGlow = false;
+      } else if (progress < 1.0) {
         final wave = math.sin(progress * math.pi * 0.85).clamp(0.0, 1.0);
         liftY = -0.052 * fontSizeForLift * wave;
         isRecentGlow = true;
@@ -701,8 +773,9 @@ class LyricsLinePainter extends CustomPainter {
         isRecentGlow = afterEnd <= 240;
       }
 
-      // 単一ボックス音節はクリップ矩形を一切使わず専用ペインターで直接発光描画する
+      // 単一ボックス音節はクリップ矩形を一切使わず専用ペインターで直接描画する
       if (entry.boxes.length == 1 &&
+          entry.spanDimPainter != null &&
           entry.spanLitPainter != null &&
           entry.spanGlowPainter != null) {
         final box = entry.boxes.first;
@@ -713,6 +786,11 @@ class LyricsLinePainter extends CustomPainter {
           origin.dy + entry.singleBoxPaintY + liftY,
         );
 
+        if (progress <= 0.0) {
+          entry.spanDimPainter!.paint(canvas, spanOrigin);
+          continue;
+        }
+
         if (progress >= 1.0 || boxWidth <= 0.0) {
           final painter = isRecentGlow
               ? entry.spanGlowPainter!
@@ -721,26 +799,30 @@ class LyricsLinePainter extends CustomPainter {
           continue;
         }
 
+        // 未発光部分と発光ワイプを完全に同じ座標へ描き、二重残像を発生させない
+        entry.spanDimPainter!.paint(canvas, spanOrigin);
+
+        final liftedBoxRect = boxRect.shift(Offset(0, liftY));
         final layerRect = Rect.fromLTRB(
-          boxRect.left - 24.0,
-          boxRect.top - 24.0,
-          boxRect.right + 24.0,
-          boxRect.bottom + 24.0,
+          liftedBoxRect.left - 24.0,
+          liftedBoxRect.top - 24.0,
+          liftedBoxRect.right + 24.0,
+          liftedBoxRect.bottom + 24.0,
         );
         canvas.saveLayer(layerRect, Paint());
         entry.spanGlowPainter!.paint(canvas, spanOrigin);
 
         final featherWidth = (boxWidth * 0.24).clamp(6.0, 16.0);
         final halfFeather = featherWidth * 0.5;
-        final sweepCenter = boxRect.left + boxWidth * progress;
+        final sweepCenter = liftedBoxRect.left + boxWidth * progress;
         final gradStart = sweepCenter - halfFeather + (halfFeather * progress);
         final gradEnd = gradStart + featherWidth;
 
         final maskPaint = Paint()
           ..blendMode = BlendMode.dstIn
           ..shader = ui.Gradient.linear(
-            Offset(gradStart, boxRect.top),
-            Offset(gradEnd, boxRect.top),
+            Offset(gradStart, liftedBoxRect.top),
+            Offset(gradEnd, liftedBoxRect.top),
             const [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
           );
         canvas.drawRect(layerRect, maskPaint);
@@ -748,16 +830,19 @@ class LyricsLinePainter extends CustomPainter {
         continue;
       }
 
-      // 複数行折り返し時のフォールバック（強影を含まない litPainter 使用）
+      // 複数行折り返し時は未発光・発光領域を左右に排他クリップし同一 liftY で描画する
       final totalWidth = entry.totalBoxWidth > 0 ? entry.totalBoxWidth : 1.0;
       final targetSpanWidth = totalWidth * progress;
+      final paintOrigin = Offset(origin.dx, origin.dy + liftY);
       var consumedWidth = 0.0;
 
       for (final box in entry.boxes) {
         final boxRect = box.toRect().shift(origin);
         final boxWidth = math.max(0.0, boxRect.width);
         final double boxProgress;
-        if (progress >= 1.0 || boxWidth <= 0.0) {
+        if (progress <= 0.0) {
+          boxProgress = 0.0;
+        } else if (progress >= 1.0 || boxWidth <= 0.0) {
           boxProgress = 1.0;
         } else {
           boxProgress = ((targetSpanWidth - consumedWidth) / boxWidth).clamp(
@@ -767,21 +852,50 @@ class LyricsLinePainter extends CustomPainter {
         }
         consumedWidth += boxWidth;
 
+        final liftedBoxRect = boxRect.shift(Offset(0, liftY));
         if (boxProgress <= 0.0) {
-          continue;
-        }
+          canvas.save();
+          canvas.clipRect(liftedBoxRect.inflate(1.5));
+          dimPainter.paint(canvas, paintOrigin);
+          canvas.restore();
+        } else if (boxProgress >= 1.0) {
+          canvas.save();
+          canvas.clipRect(
+            Rect.fromLTRB(
+              liftedBoxRect.left - 1.5,
+              liftedBoxRect.top - 6.0,
+              liftedBoxRect.right + 1.5,
+              liftedBoxRect.bottom + 6.0,
+            ),
+          );
+          litPainter.paint(canvas, paintOrigin);
+          canvas.restore();
+        } else {
+          final splitX = liftedBoxRect.left + boxWidth * boxProgress;
+          canvas.save();
+          canvas.clipRect(
+            Rect.fromLTRB(
+              liftedBoxRect.left - 1.5,
+              liftedBoxRect.top - 6.0,
+              splitX,
+              liftedBoxRect.bottom + 6.0,
+            ),
+          );
+          litPainter.paint(canvas, paintOrigin);
+          canvas.restore();
 
-        canvas.save();
-        canvas.clipRect(
-          Rect.fromLTRB(
-            boxRect.left - 1.5,
-            boxRect.top - 6.0,
-            boxRect.left + boxWidth * boxProgress + 1.5,
-            boxRect.bottom + 6.0,
-          ),
-        );
-        litPainter.paint(canvas, Offset(origin.dx, origin.dy + liftY));
-        canvas.restore();
+          canvas.save();
+          canvas.clipRect(
+            Rect.fromLTRB(
+              splitX,
+              liftedBoxRect.top - 6.0,
+              liftedBoxRect.right + 1.5,
+              liftedBoxRect.bottom + 6.0,
+            ),
+          );
+          dimPainter.paint(canvas, paintOrigin);
+          canvas.restore();
+        }
       }
     }
   }

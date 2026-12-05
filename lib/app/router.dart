@@ -9,6 +9,7 @@ import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/search_screen.dart';
 import 'app_shell.dart';
+import 'ui_motion.dart';
 
 /// アプリ全体の [GoRouter] 設定プロバイダ。
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -52,7 +53,38 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/search',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const SearchScreen(),
+        pageBuilder: (context, state) {
+          return CustomTransitionPage<void>(
+            key: state.pageKey,
+            transitionDuration: const Duration(milliseconds: 240),
+            reverseTransitionDuration: const Duration(milliseconds: 200),
+            child: const SearchScreen(),
+            transitionsBuilder:
+                (context, animation, secondaryAnimation, child) {
+                  final curved = CurvedAnimation(
+                    parent: animation,
+                    curve: AppMotion.standard,
+                    reverseCurve: AppMotion.exit,
+                  );
+                  return FadeTransition(
+                    opacity: curved,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.04),
+                        end: Offset.zero,
+                      ).animate(curved),
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 0.985,
+                          end: 1.0,
+                        ).animate(curved),
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+          );
+        },
       ),
       GoRoute(
         path: '/player',
@@ -60,20 +92,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) {
           return CustomTransitionPage<void>(
             key: state.pageKey,
+            transitionDuration: const Duration(milliseconds: 340),
+            reverseTransitionDuration: const Duration(milliseconds: 250),
             child: const FullScreenPlayerScreen(),
             transitionsBuilder:
                 (context, animation, secondaryAnimation, child) {
                   final curved = CurvedAnimation(
                     parent: animation,
-                    curve: Curves.easeOutCubic,
-                    reverseCurve: Curves.easeInCubic,
+                    curve: AppMotion.standard,
+                    reverseCurve: AppMotion.exit,
                   );
-                  return SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 1),
-                      end: Offset.zero,
+                  return FadeTransition(
+                    opacity: Tween<double>(
+                      begin: 0.65,
+                      end: 1.0,
                     ).animate(curved),
-                    child: child,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.92),
+                        end: Offset.zero,
+                      ).animate(curved),
+                      child: child,
+                    ),
                   );
                 },
           );
@@ -82,7 +122,32 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/playground',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const _PlaygroundRouteScreen(),
+        pageBuilder: (context, state) {
+          return CustomTransitionPage<void>(
+            key: state.pageKey,
+            transitionDuration: const Duration(milliseconds: 260),
+            reverseTransitionDuration: const Duration(milliseconds: 200),
+            child: const _PlaygroundRouteScreen(),
+            transitionsBuilder:
+                (context, animation, secondaryAnimation, child) {
+                  final curved = CurvedAnimation(
+                    parent: animation,
+                    curve: AppMotion.standard,
+                    reverseCurve: AppMotion.exit,
+                  );
+                  return FadeTransition(
+                    opacity: curved,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.04),
+                        end: Offset.zero,
+                      ).animate(curved),
+                      child: child,
+                    ),
+                  );
+                },
+          );
+        },
       ),
     ],
   );

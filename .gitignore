@@ -72,7 +72,6 @@ DerivedData/
 *.dSYM.zip
 *.dSYM
 *.xcuserstate
-**/xcshareddata/xcschemes/*
 xcuserdata/
 
 # Signing & Secrets

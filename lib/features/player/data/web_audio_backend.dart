@@ -118,7 +118,12 @@ class WebAudioBackend implements AudioBackend {
     final started = await _player.play();
     if (started || _player.isPlaying) {
       _status = PlayerPlaybackStatus.playing;
+      _errorMessage = null;
       _startPositionTicker();
+      _emitState();
+    } else if ((_player.lastErrorMessage ?? '').isNotEmpty) {
+      _status = PlayerPlaybackStatus.paused;
+      _errorMessage = _player.lastErrorMessage;
       _emitState();
     }
   }

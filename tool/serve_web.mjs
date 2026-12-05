@@ -164,8 +164,8 @@ const ALLOWED_STREAM_HOST_SUFFIXES = [
   'ytimg.com',
 ];
 
-const DEFAULT_IOS_UA =
-  'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+const DEFAULT_STREAM_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
 const DEFAULT_WEB_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 
@@ -492,7 +492,7 @@ async function handleStreamProxy(req, res, parsedUrl) {
   }
 
   const upstreamHeaders = {
-    'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_IOS_UA,
+    'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_STREAM_UA,
     Accept: '*/*',
   };
   if (typeof req.headers.range === 'string' && req.headers.range.length > 0) {
@@ -505,7 +505,6 @@ async function handleStreamProxy(req, res, parsedUrl) {
       controller.abort();
     }
   };
-  req.on('close', abortUpstream);
   res.on('close', abortUpstream);
 
   try {

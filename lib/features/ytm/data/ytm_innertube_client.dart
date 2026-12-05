@@ -75,6 +75,10 @@ class YtmInnerTubeClient implements YtmApiClient {
   static const String iosUserAgent =
       'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
 
+  static const String visionOsClientVersion = '0.1';
+  static const String visionOsUserAgent =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+
   final Dio _dio;
   final bool _isWeb;
   final YtmAuthCredentials? Function()? _credentialsProvider;
@@ -248,16 +252,59 @@ class YtmInnerTubeClient implements YtmApiClient {
     }
     await _ensureVisitorData(cancelToken: cancelToken);
 
+    final visionOs = await _requestPlayerStream(
+      videoId: videoId,
+      clientName: 'VISIONOS',
+      clientVersion: visionOsClientVersion,
+      clientId: '101',
+      userAgent: visionOsUserAgent,
+      extraClientContext: const {
+        'deviceMake': 'Apple',
+        'deviceModel': 'RealityDevice14,1',
+        'osName': 'visionOS',
+        'osVersion': '1.3.21O771',
+      },
+      swallowNonCancelErrors: true,
+      cancelToken: cancelToken,
+    );
+    if (visionOs != null) {
+      return visionOs;
+    }
+
+    return _requestPlayerStream(
+      videoId: videoId,
+      clientName: 'IOS',
+      clientVersion: iosClientVersion,
+      clientId: '5',
+      userAgent: iosUserAgent,
+      extraClientContext: const {
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+      },
+      swallowNonCancelErrors: false,
+      cancelToken: cancelToken,
+    );
+  }
+
+  Future<YtmStreamInfo?> _requestPlayerStream({
+    required String videoId,
+    required String clientName,
+    required String clientVersion,
+    required String clientId,
+    required String userAgent,
+    required Map<String, dynamic> extraClientContext,
+    required bool swallowNonCancelErrors,
+    CancelToken? cancelToken,
+  }) async {
     final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'player');
     final payload = <String, dynamic>{
       'context': {
         'client': {
-          'clientName': 'IOS',
-          'clientVersion': iosClientVersion,
-          'deviceMake': 'Apple',
-          'deviceModel': 'iPhone16,2',
-          'osName': 'iPhone',
-          'osVersion': '18.3.2.22D82',
+          'clientName': clientName,
+          'clientVersion': clientVersion,
+          ...extraClientContext,
           'hl': 'ja',
           'gl': 'JP',
           'visitorData': ?_visitorData,
@@ -270,34 +317,41 @@ class YtmInnerTubeClient implements YtmApiClient {
 
     final headers = <String, String>{
       'Content-Type': 'application/json',
-      'X-YouTube-Client-Name': '5',
-      'X-YouTube-Client-Version': iosClientVersion,
+      'X-YouTube-Client-Name': clientId,
+      'X-YouTube-Client-Version': clientVersion,
       'X-Goog-Visitor-Id': ?_visitorData,
       if (_isWeb)
-        'X-Ytm-Target-Ua': iosUserAgent
+        'X-Ytm-Target-Ua': userAgent
       else ...{
-        'User-Agent': iosUserAgent,
+        'User-Agent': userAgent,
         'Origin': 'https://www.youtube.com',
         'Referer': 'https://www.youtube.com/',
       },
     };
 
-    final response = await _dio.post<Map<String, dynamic>>(
-      url,
-      data: payload,
-      options: Options(headers: headers),
-      cancelToken: cancelToken,
-    );
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        url,
+        data: payload,
+        options: Options(headers: headers),
+        cancelToken: cancelToken,
+      );
 
-    final data = response.data;
-    if (data == null) return null;
-    _captureVisitorData(data);
+      final data = response.data;
+      if (data == null) return null;
+      _captureVisitorData(data);
 
-    return YtmInnerTubeParser.parsePlayerStream(
-      data,
-      requestedVideoId: videoId,
-      headers: _isWeb ? const {} : {'User-Agent': iosUserAgent},
-    );
+      return YtmInnerTubeParser.parsePlayerStream(
+        data,
+        requestedVideoId: videoId,
+        headers: _isWeb ? const {} : {'User-Agent': userAgent},
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel || !swallowNonCancelErrors) {
+        rethrow;
+      }
+      return null;
+    }
   }
 
   Future<void> _ensureVisitorData({CancelToken? cancelToken}) async {

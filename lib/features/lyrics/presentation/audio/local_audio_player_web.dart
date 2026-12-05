@@ -8,6 +8,9 @@ import 'local_audio_player.dart';
 import 'ogg_opus_sanitizer.dart';
 
 class _WebLocalAudioPlayer implements LocalAudioPlayer {
+  static const String _silentUnlockWav =
+      'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
   _WebLocalAudioPlayer() {
     _audio = web.HTMLAudioElement()
       ..preload = 'auto'
@@ -18,35 +21,42 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     web.document.body?.appendChild(_audio);
 
     _onLoadedMetadataJs = ((web.Event _) {
+      if (_unlockInProgress) return;
       _syncDurationFromAudio();
       _completePendingLoad();
     }).toJS;
 
     _onDurationChangeJs = ((web.Event _) {
+      if (_unlockInProgress) return;
       _syncDurationFromAudio();
     }).toJS;
 
     _onCanPlayJs = ((web.Event _) {
+      if (_unlockInProgress) return;
       _syncDurationFromAudio();
       _completePendingLoad();
     }).toJS;
 
     _onPlayJs = ((web.Event _) {
+      if (_unlockInProgress) return;
       _lastRawAudioMs = -1;
       onPlaybackStateChanged?.call(true);
     }).toJS;
 
     _onPauseJs = ((web.Event _) {
+      if (_unlockInProgress) return;
       _lastRawAudioMs = -1;
       onPlaybackStateChanged?.call(false);
     }).toJS;
 
     _onEndedJs = ((web.Event _) {
+      if (_unlockInProgress) return;
       _lastRawAudioMs = -1;
       onEnded?.call();
     }).toJS;
 
     _onErrorJs = ((web.Event _) {
+      if (_unlockInProgress) return;
       final currentSrc = _audio.getAttribute('src');
       if (currentSrc == null || currentSrc.trim().isEmpty) {
         return;
@@ -57,6 +67,10 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       onError?.call(msg);
     }).toJS;
 
+    _onUserGestureUnlockJs = ((web.Event _) {
+      unawaited(_unlockAudioOnGesture());
+    }).toJS;
+
     _audio.addEventListener('loadedmetadata', _onLoadedMetadataJs);
     _audio.addEventListener('durationchange', _onDurationChangeJs);
     _audio.addEventListener('canplay', _onCanPlayJs);
@@ -64,6 +78,9 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _audio.addEventListener('pause', _onPauseJs);
     _audio.addEventListener('ended', _onEndedJs);
     _audio.addEventListener('error', _onErrorJs);
+
+    web.window.addEventListener('pointerdown', _onUserGestureUnlockJs);
+    web.window.addEventListener('touchend', _onUserGestureUnlockJs);
   }
 
   late final web.HTMLAudioElement _audio;
@@ -74,6 +91,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   late final JSFunction _onPauseJs;
   late final JSFunction _onEndedJs;
   late final JSFunction _onErrorJs;
+  late final JSFunction _onUserGestureUnlockJs;
 
   final Stopwatch _clockWatch = Stopwatch()..start();
   int _lastRawAudioMs = -1;
@@ -81,6 +99,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
   bool _isLoaded = false;
   bool _disposed = false;
+  bool _audioUnlocked = false;
+  bool _unlockInProgress = false;
   int _durationMs = 0;
   double _volume = 0.85;
   int _loadGeneration = 0;
@@ -88,6 +108,38 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   String? _lastErrorMessage;
   Completer<void>? _pendingLoadCompleter;
   Timer? _pendingLoadTimer;
+
+  void _removeUnlockListeners() {
+    web.window.removeEventListener('pointerdown', _onUserGestureUnlockJs);
+    web.window.removeEventListener('touchend', _onUserGestureUnlockJs);
+  }
+
+  Future<void> _unlockAudioOnGesture() async {
+    _removeUnlockListeners();
+    if (_disposed || _audioUnlocked || _isLoaded || _loadGeneration > 0) {
+      _audioUnlocked = true;
+      return;
+    }
+
+    final gen = _loadGeneration;
+    _unlockInProgress = true;
+    try {
+      _audio.muted = true;
+      _audio.src = _silentUnlockWav;
+      await _audio.play().toDart;
+      _audioUnlocked = true;
+    } catch (_) {
+      // まだユーザージェスチャ扱いにならない環境では後続の明示再生へ委ねる
+    } finally {
+      _unlockInProgress = false;
+      if (!_disposed && gen == _loadGeneration) {
+        _audio.pause();
+        _audio.removeAttribute('src');
+        _audio.muted = false;
+        _audio.volume = _volume;
+      }
+    }
+  }
 
   @override
   bool get isSupported => true;
@@ -216,6 +268,9 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     if (_disposed) return;
 
     final generation = ++_loadGeneration;
+    _unlockInProgress = false;
+    _audioUnlocked = true;
+    _removeUnlockListeners();
     _completePendingLoad();
     _audio.pause();
     _audio.removeAttribute('src');
@@ -398,6 +453,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     if (_disposed) return;
     _disposed = true;
     _loadGeneration++;
+    _unlockInProgress = false;
+    _removeUnlockListeners();
     _completePendingLoad();
     _isLoaded = false;
     _audio.pause();

@@ -28,7 +28,7 @@ class SapisidHashGenerator {
     required bool isWeb,
     DateTime? now,
   }) {
-    if (!credentials.isValid) {
+    if (!credentials.isValid || credentials.isServerManaged) {
       return const {};
     }
     final authValue = buildAuthorizationHeader(

@@ -9,6 +9,7 @@ class YtmAuthCredentials {
     this.accountName,
     this.accountHandle,
     this.avatarUrl,
+    this.isServerManaged = false,
   });
 
   factory YtmAuthCredentials.fromJson(Map<String, dynamic> json) {
@@ -20,6 +21,7 @@ class YtmAuthCredentials {
       avatarUrl: json['avatarUrl'] as String?,
       savedAt:
           DateTime.tryParse(json['savedAt'] as String? ?? '') ?? DateTime.now(),
+      isServerManaged: json['isServerManaged'] as bool? ?? false,
     );
   }
 
@@ -29,8 +31,10 @@ class YtmAuthCredentials {
   final String? accountHandle;
   final String? avatarUrl;
   final DateTime savedAt;
+  final bool isServerManaged;
 
-  bool get isValid => rawCookie.isNotEmpty && sapisid.isNotEmpty;
+  bool get isValid =>
+      isServerManaged || (rawCookie.isNotEmpty && sapisid.isNotEmpty);
 
   /// 生の Cookie 文字列（または `Cookie: ...` / JS JSON エスケープ文字列）から認証情報を抽出する。
   static YtmAuthCredentials? parseFromCookieHeader(
@@ -97,6 +101,7 @@ class YtmAuthCredentials {
       if (accountName != null) 'accountName': accountName,
       if (accountHandle != null) 'accountHandle': accountHandle,
       if (avatarUrl != null) 'avatarUrl': avatarUrl,
+      if (isServerManaged) 'isServerManaged': true,
     };
   }
 
@@ -107,6 +112,7 @@ class YtmAuthCredentials {
     String? accountHandle,
     String? avatarUrl,
     DateTime? savedAt,
+    bool? isServerManaged,
   }) {
     return YtmAuthCredentials(
       rawCookie: rawCookie ?? this.rawCookie,
@@ -115,6 +121,7 @@ class YtmAuthCredentials {
       accountHandle: accountHandle ?? this.accountHandle,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       savedAt: savedAt ?? this.savedAt,
+      isServerManaged: isServerManaged ?? this.isServerManaged,
     );
   }
 
@@ -128,7 +135,8 @@ class YtmAuthCredentials {
           accountName == other.accountName &&
           accountHandle == other.accountHandle &&
           avatarUrl == other.avatarUrl &&
-          savedAt == other.savedAt;
+          savedAt == other.savedAt &&
+          isServerManaged == other.isServerManaged;
 
   @override
   int get hashCode => Object.hash(
@@ -138,6 +146,7 @@ class YtmAuthCredentials {
     accountHandle,
     avatarUrl,
     savedAt,
+    isServerManaged,
   );
 }
 

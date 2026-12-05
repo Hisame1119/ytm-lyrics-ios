@@ -36,6 +36,8 @@ class _NativeYtmWebViewLoginPageState
   static final Uri _loginUri = Uri.parse(
     'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F',
   );
+  static const String _iosSafariUserAgent =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1';
 
   late final WebViewController _webController;
   double _progress = 0.0;
@@ -61,8 +63,16 @@ class _NativeYtmWebViewLoginPageState
             }
           },
         ),
-      )
-      ..loadRequest(_loginUri);
+      );
+    unawaited(_initializeWebView());
+  }
+
+  Future<void> _initializeWebView() async {
+    if (Platform.isIOS) {
+      await _webController.setUserAgent(_iosSafariUserAgent);
+    }
+    if (!mounted) return;
+    await _webController.loadRequest(_loginUri);
   }
 
   Future<String?> _readCombinedCookies() async {

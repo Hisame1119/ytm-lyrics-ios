@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
+import 'package:ytm_lyrics_ios/features/auth/data/web_server_auth_client.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
@@ -217,9 +218,62 @@ class _MemoryAuthCredentialStore implements AuthCredentialStore {
   }
 }
 
+class _FakeWebServerAuthClient extends WebServerAuthClient {
+  _FakeWebServerAuthClient() : super(dio: Dio(), isWeb: false);
+
+  WebServerAuthStatus _status = const WebServerAuthStatus(
+    available: true,
+    signedIn: false,
+  );
+  int _pollsWhileRunning = 0;
+
+  @override
+  bool get isEnabled => true;
+
+  @override
+  Future<WebServerAuthStatus> fetchSession({CancelToken? cancelToken}) async {
+    if (_status.pcLoginRunning) {
+      _pollsWhileRunning++;
+      if (_pollsWhileRunning >= 1) {
+        _status = const WebServerAuthStatus(
+          available: true,
+          signedIn: true,
+          accountName: 'PC Linked User',
+          accountHandle: '@pclinked',
+          pcLoginRunning: false,
+          pcLoginStatus: 'completed',
+          pcLoginMessage: 'YouTube Music と連携しました',
+        );
+      }
+    }
+    return _status;
+  }
+
+  @override
+  Future<WebServerAuthStatus> startPcBrowserLogin({
+    CancelToken? cancelToken,
+  }) async {
+    _pollsWhileRunning = 0;
+    _status = const WebServerAuthStatus(
+      available: true,
+      signedIn: false,
+      pcLoginRunning: true,
+      pcLoginStatus: 'running',
+      pcLoginMessage: 'PC 上に Google ログインウィンドウを開きました',
+    );
+    return _status;
+  }
+
+  @override
+  Future<void> clearServerSession({CancelToken? cancelToken}) async {
+    _status = const WebServerAuthStatus(available: true, signedIn: false);
+  }
+}
+
 Widget _buildTestApp(
   MockAudioBackend backend, {
   AuthCredentialStore? authStore,
+  WebServerAuthClient? webAuthClient,
 }) {
   return ProviderScope(
     overrides: [
@@ -234,6 +288,8 @@ Widget _buildTestApp(
       authCredentialStoreProvider.overrideWithValue(
         authStore ?? _MemoryAuthCredentialStore(),
       ),
+      if (webAuthClient != null)
+        webServerAuthClientProvider.overrideWithValue(webAuthClient),
     ],
     child: const YtmLyricsApp(),
   );
@@ -489,4 +545,36 @@ void main() {
   ) async {
     await verifyOffsetSheetViewport(tester, const Size(390, 844));
   });
+
+  testWidgets(
+    'starts PC browser login from /auth/login, polls completion, and updates Settings',
+    (tester) async {
+      final backend = MockAudioBackend();
+      final fakeWebAuth = _FakeWebServerAuthClient();
+      await tester.pumpWidget(
+        _buildTestApp(backend, webAuthClient: fakeWebAuth),
+      );
+      await _pumpFrames(tester);
+
+      await tester.tap(find.byTooltip('設定・アカウント').last);
+      await _pumpFrames(tester, count: 8);
+
+      await tester.tap(find.text('Google でログイン'));
+      await _pumpFrames(tester, count: 8);
+
+      expect(find.text('PC ブラウザで Google ログイン（かんたん連携）'), findsOneWidget);
+      await tester.tap(find.text('PC で Google ログイン画面を開く'));
+      await _pumpFrames(tester);
+
+      expect(find.text('ログイン完了を待機中...'), findsOneWidget);
+
+      // ポーリングタイマー（2秒間隔）を進めて完了レスポンスを受け取る
+      await tester.pump(const Duration(seconds: 2));
+      await _pumpFrames(tester, count: 8);
+
+      expect(find.text('PC Linked User'), findsOneWidget);
+      expect(find.text('PC サーバ連携中'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

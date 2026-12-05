@@ -1,5 +1,10 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/sapisid_hash.dart';
+import 'package:ytm_lyrics_ios/features/auth/data/web_server_auth_client.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 
 void main() {
@@ -103,5 +108,118 @@ void main() {
       expect(webHeaders['Authorization'], isNull);
       expect(webHeaders['Cookie'], isNull);
     });
+
+    test('supports server-managed credentials without emitting client Cookie headers', () {
+      final creds = YtmAuthCredentials(
+        rawCookie: '',
+        sapisid: '',
+        savedAt: DateTime.utc(2026, 2, 1),
+        accountName: 'Server User',
+        isServerManaged: true,
+      );
+      expect(creds.isValid, isTrue);
+
+      final roundTripped = YtmAuthCredentials.fromJson(creds.toJson());
+      expect(roundTripped, creds);
+      expect(roundTripped.isServerManaged, isTrue);
+
+      expect(
+        SapisidHashGenerator.buildAuthHeaders(credentials: creds, isWeb: true),
+        isEmpty,
+      );
+    });
   });
+
+  group('WebServerAuthClient', () {
+    test(
+      'returns unavailable without calling Dio when isWeb is false',
+      () async {
+        final adapter = _RecordingAdapter(
+          (_, _) => throw StateError('unexpected network'),
+        );
+        final dio = Dio()..httpClientAdapter = adapter;
+        final client = WebServerAuthClient(dio: dio, isWeb: false);
+
+        final status = await client.fetchSession();
+        expect(status.available, isFalse);
+        expect(status.signedIn, isFalse);
+        expect(adapter.requests, isEmpty);
+      },
+    );
+
+    test('calls /api/auth/* endpoints cleanly when isWeb is true', () async {
+      final adapter = _RecordingAdapter((options, _) {
+        if (options.path == '/api/auth/session' && options.method == 'GET') {
+          return {
+            'available': true,
+            'signedIn': true,
+            'accountName': 'Web Session User',
+            'accountHandle': '@webuser',
+            'pcLoginRunning': false,
+            'pcLoginStatus': 'completed',
+          };
+        }
+        if (options.path == '/api/auth/pc-login' && options.method == 'POST') {
+          return {
+            'available': true,
+            'signedIn': false,
+            'pcLoginRunning': true,
+            'pcLoginStatus': 'running',
+            'pcLoginMessage': 'opened',
+          };
+        }
+        return {
+          'available': true,
+          'signedIn': false,
+          'pcLoginRunning': false,
+          'pcLoginStatus': 'idle',
+        };
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+      final client = WebServerAuthClient(dio: dio, isWeb: true);
+
+      final session = await client.fetchSession();
+      expect(session.available, isTrue);
+      expect(session.signedIn, isTrue);
+      expect(session.accountName, 'Web Session User');
+
+      final started = await client.startPcBrowserLogin();
+      expect(started.pcLoginRunning, isTrue);
+      expect(started.pcLoginStatus, 'running');
+
+      await client.clearServerSession();
+      expect(adapter.requests.map((r) => '${r.method} ${r.path}'), [
+        'GET /api/auth/session',
+        'POST /api/auth/pc-login',
+        'DELETE /api/auth/session',
+      ]);
+    });
+  });
+}
+
+class _RecordingAdapter implements HttpClientAdapter {
+  _RecordingAdapter(this._responder);
+
+  final dynamic Function(RequestOptions options, int index) _responder;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final payload = _responder(options, requests.length - 1);
+    return ResponseBody.fromString(
+      jsonEncode(payload),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

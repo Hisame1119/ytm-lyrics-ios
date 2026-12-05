@@ -5,9 +5,13 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
+import { createServerAuthManager } from './server_auth.mjs';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DEFAULT_WEB_ROOT = path.resolve(__dirname, '..', 'build', 'web');
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DEFAULT_WEB_ROOT = path.resolve(REPO_ROOT, 'build', 'web');
+const authManager = createServerAuthManager({ rootDir: REPO_ROOT });
 
 const webRoot = path.resolve(process.env.WEB_ROOT || DEFAULT_WEB_ROOT);
 const host = process.env.HOST || '127.0.0.1';
@@ -177,7 +181,7 @@ function isAllowedStreamHostname(hostname) {
 function writeApiCorsHeaders(extra = {}) {
   return {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, HEAD, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
       'Content-Type, Range, X-YouTube-Client-Name, X-YouTube-Client-Version, X-Goog-Visitor-Id, X-Ytm-Target-Ua, X-Ytm-Auth-Cookie, X-Ytm-Auth-Header, X-Origin, X-Goog-AuthUser',
     'Access-Control-Expose-Headers':
@@ -185,6 +189,98 @@ function writeApiCorsHeaders(extra = {}) {
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     ...extra,
   };
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8');
+  res.writeHead(
+    statusCode,
+    writeApiCorsHeaders({
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': String(body.length),
+    }),
+  );
+  res.end(body);
+}
+
+async function handleAuthApi(req, res, parsedUrl) {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    res.writeHead(204, writeApiCorsHeaders());
+    res.end();
+    return;
+  }
+
+  if (parsedUrl.pathname === '/api/auth/session') {
+    if (method === 'GET') {
+      sendJson(res, 200, await authManager.getSessionStatus());
+      return;
+    }
+    if (method === 'DELETE') {
+      sendJson(res, 200, await authManager.clearSession());
+      return;
+    }
+    if (method === 'POST') {
+      let body;
+      try {
+        body = await readRequestBody(req);
+      } catch (err) {
+        sendJson(res, err?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400, {
+          error: 'リクエストボディが不正です',
+        });
+        return;
+      }
+      let parsedBody = {};
+      try {
+        parsedBody = body.length > 0 ? JSON.parse(body.toString('utf8')) : {};
+      } catch {
+        sendJson(res, 400, { error: 'JSON 形式が不正です' });
+        return;
+      }
+      const result = await authManager.saveManualCookie(parsedBody?.cookie);
+      if (!result.ok) {
+        sendJson(res, 400, { error: result.error });
+        return;
+      }
+      sendJson(res, 200, result.status);
+      return;
+    }
+    res.writeHead(
+      405,
+      writeApiCorsHeaders({ Allow: 'GET, POST, DELETE, OPTIONS' }),
+    );
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  if (parsedUrl.pathname === '/api/auth/pc-login') {
+    if (method !== 'POST') {
+      res.writeHead(405, writeApiCorsHeaders({ Allow: 'POST, OPTIONS' }));
+      res.end('Method Not Allowed');
+      return;
+    }
+    const result = await authManager.startPcBrowserLogin();
+    sendJson(
+      res,
+      result.ok ? 200 : 500,
+      result.ok
+        ? result.status
+        : { ...result.status, error: result.error },
+    );
+    return;
+  }
+
+  if (parsedUrl.pathname === '/api/auth/pc-login/cancel') {
+    if (method !== 'POST') {
+      res.writeHead(405, writeApiCorsHeaders({ Allow: 'POST, OPTIONS' }));
+      res.end('Method Not Allowed');
+      return;
+    }
+    sendJson(res, 200, await authManager.cancelPcBrowserLogin());
+    return;
+  }
+
+  sendJson(res, 404, { error: 'Not Found' });
 }
 
 function readRequestBody(req, maxBytes = MAX_PROXY_BODY_BYTES) {
@@ -290,12 +386,20 @@ async function handleYtmProxy(req, res, parsedUrl) {
     req.headers['x-ytm-auth-cookie'].length > 0
   ) {
     headers.Cookie = req.headers['x-ytm-auth-cookie'];
-  }
-  if (
-    typeof req.headers['x-ytm-auth-header'] === 'string' &&
-    req.headers['x-ytm-auth-header'].length > 0
-  ) {
-    headers.Authorization = req.headers['x-ytm-auth-header'];
+    if (
+      typeof req.headers['x-ytm-auth-header'] === 'string' &&
+      req.headers['x-ytm-auth-header'].length > 0
+    ) {
+      headers.Authorization = req.headers['x-ytm-auth-header'];
+    }
+  } else if (hostAlias === 'music') {
+    const serverHeaders = await authManager.getInjectionHeaders(targetOrigin);
+    if (serverHeaders) {
+      headers.Cookie = serverHeaders.Cookie;
+      headers.Authorization = serverHeaders.Authorization;
+      headers['x-origin'] = serverHeaders['x-origin'];
+      headers['x-goog-authuser'] = serverHeaders['x-goog-authuser'];
+    }
   }
 
   const controller = new AbortController();
@@ -463,6 +567,10 @@ const server = http.createServer(async (req, res) => {
 
   if (parsedUrl.pathname.startsWith('/api/ytm-proxy/')) {
     await handleYtmProxy(req, res, parsedUrl);
+    return;
+  }
+  if (parsedUrl.pathname.startsWith('/api/auth/')) {
+    await handleAuthApi(req, res, parsedUrl);
     return;
   }
   if (parsedUrl.pathname === '/api/stream-proxy') {

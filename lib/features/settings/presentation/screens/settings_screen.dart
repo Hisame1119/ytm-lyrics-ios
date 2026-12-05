@@ -189,6 +189,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 fontSize: 12,
                               ),
                             ),
+                          if (authState.credentials?.isServerManaged == true)
+                            Container(
+                              margin: const EdgeInsets.only(top: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF4ADE80)
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text(
+                                'PC サーバ連携中',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF4ADE80),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),

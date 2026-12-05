@@ -233,6 +233,15 @@ class YtmOfficialLyricsData {
   final String? sourceFooter;
 }
 
+/// サインイン中の YouTube Music アカウントプロフィール。
+class YtmAccountInfo {
+  const YtmAccountInfo({required this.name, this.handle, this.avatarUrl});
+
+  final String name;
+  final String? handle;
+  final String? avatarUrl;
+}
+
 bool _listEquals<T>(List<T> a, List<T> b) {
   if (identical(a, b)) return true;
   if (a.length != b.length) return false;

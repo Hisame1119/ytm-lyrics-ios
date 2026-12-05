@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/auth/presentation/screens/ytm_webview_login_screen.dart';
 import '../features/lyrics/presentation/screens/lyrics_playground_screen.dart';
 import '../features/player/presentation/screens/full_screen_player_screen.dart';
+import '../features/settings/presentation/screens/settings_screen.dart';
 import '../features/ytm/presentation/screens/explore_screen.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
@@ -122,32 +124,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/playground',
         parentNavigatorKey: rootNavigatorKey,
-        pageBuilder: (context, state) {
-          return CustomTransitionPage<void>(
-            key: state.pageKey,
-            transitionDuration: const Duration(milliseconds: 260),
-            reverseTransitionDuration: const Duration(milliseconds: 200),
-            child: const _PlaygroundRouteScreen(),
-            transitionsBuilder:
-                (context, animation, secondaryAnimation, child) {
-                  final curved = CurvedAnimation(
-                    parent: animation,
-                    curve: AppMotion.standard,
-                    reverseCurve: AppMotion.exit,
-                  );
-                  return FadeTransition(
-                    opacity: curved,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.04),
-                        end: Offset.zero,
-                      ).animate(curved),
-                      child: child,
-                    ),
-                  );
-                },
-          );
-        },
+        pageBuilder: (context, state) => _buildFadeSlidePage(
+          key: state.pageKey,
+          child: const _PlaygroundRouteScreen(),
+          duration: const Duration(milliseconds: 260),
+        ),
+      ),
+      GoRoute(
+        path: '/settings',
+        parentNavigatorKey: rootNavigatorKey,
+        pageBuilder: (context, state) => _buildFadeSlidePage(
+          key: state.pageKey,
+          child: const SettingsScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/auth/login',
+        parentNavigatorKey: rootNavigatorKey,
+        pageBuilder: (context, state) => _buildFadeSlidePage(
+          key: state.pageKey,
+          child: const YtmWebViewLoginScreen(),
+        ),
       ),
     ],
   );
@@ -155,6 +152,36 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(router.dispose);
   return router;
 });
+
+CustomTransitionPage<void> _buildFadeSlidePage({
+  required LocalKey key,
+  required Widget child,
+  Duration duration = const Duration(milliseconds: 240),
+}) {
+  return CustomTransitionPage<void>(
+    key: key,
+    transitionDuration: duration,
+    reverseTransitionDuration: const Duration(milliseconds: 200),
+    child: child,
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: AppMotion.standard,
+        reverseCurve: AppMotion.exit,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.04),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
 
 class _PlaygroundRouteScreen extends StatelessWidget {
   const _PlaygroundRouteScreen();

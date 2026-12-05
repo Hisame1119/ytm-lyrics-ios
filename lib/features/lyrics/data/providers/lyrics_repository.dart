@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 
 import '../../domain/lyrics_models.dart';
 import '../../domain/lyrics_provider.dart';
+import '../cache/lyrics_cache_store.dart';
 
 /// リポジトリ取得結果（採用ドキュメントと試行プロバイダ履歴）。
 class LyricsFetchOutcome {
@@ -17,10 +20,11 @@ class LyricsFetchOutcome {
 }
 
 /// 優先順（Unison → Better Lyrics 互換 / LRCLIB → YTM 公式）に従い
-/// フォールバックとインメモリキャッシュを制御する歌詞リポジトリ。
+/// フォールバックとインメモリ／永続キャッシュを制御する歌詞リポジトリ。
 class LyricsRepository {
   LyricsRepository({
     required List<LyricsProvider> providers,
+    this._persistentCache,
     this.hitCacheTtl = const Duration(days: 7),
     this.missCacheTtl = const Duration(minutes: 15),
     DateTime Function()? clock,
@@ -28,6 +32,7 @@ class LyricsRepository {
        _clock = clock ?? DateTime.now;
 
   final List<LyricsProvider> _providers;
+  final LyricsCacheStore? _persistentCache;
   final Duration hitCacheTtl;
   final Duration missCacheTtl;
   final DateTime Function() _clock;
@@ -50,6 +55,15 @@ class LyricsRepository {
           attemptedProviders: cached.outcome.attemptedProviders,
           fromCache: true,
         );
+      }
+
+      final persisted = await _persistentCache?.load(cacheKey, now: now);
+      if (persisted != null) {
+        _cache[cacheKey] = _CacheEntry(
+          outcome: persisted.outcome,
+          expiresAt: persisted.expiresAt,
+        );
+        return persisted.outcome;
       }
     }
 
@@ -101,12 +115,25 @@ class LyricsRepository {
     final ttl = finalDoc.syncLevel == LyricsSyncLevel.none
         ? missCacheTtl
         : hitCacheTtl;
-    _cache[cacheKey] = _CacheEntry(outcome: outcome, expiresAt: now.add(ttl));
+    final expiresAt = now.add(ttl);
+    _cache[cacheKey] = _CacheEntry(outcome: outcome, expiresAt: expiresAt);
+    await _persistentCache?.save(cacheKey, outcome, expiresAt);
 
     return outcome;
   }
 
-  void clearCache() => _cache.clear();
+  void clearCache() {
+    _cache.clear();
+    final persistent = _persistentCache;
+    if (persistent != null) {
+      unawaited(persistent.clearAll());
+    }
+  }
+
+  Future<void> clearAllCaches() async {
+    _cache.clear();
+    await _persistentCache?.clearAll();
+  }
 }
 
 class _CacheEntry {

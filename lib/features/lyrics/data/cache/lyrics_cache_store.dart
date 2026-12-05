@@ -1,0 +1,149 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../domain/lyrics_models.dart';
+import '../providers/lyrics_repository.dart';
+
+/// 永続キャッシュから読み出された歌詞レコード。
+class LyricsCachedRecord {
+  const LyricsCachedRecord({required this.outcome, required this.expiresAt});
+
+  final LyricsFetchOutcome outcome;
+  final DateTime expiresAt;
+}
+
+/// Unison 帰属情報を含めて歌詞ドキュメントを端末内へ永続キャッシュ（LRU）するストア。
+class LyricsCacheStore {
+  LyricsCacheStore({
+    Future<SharedPreferences>? prefsFuture,
+    this.maxEntries = 60,
+  }) : _prefsFuture = prefsFuture ?? SharedPreferences.getInstance();
+
+  static const String _docPrefix = 'lyrics_doc_cache_v1::';
+  static const String _indexKey = 'lyrics_doc_cache_index_v1';
+
+  final Future<SharedPreferences> _prefsFuture;
+  final int maxEntries;
+
+  Future<LyricsCachedRecord?> load(String cacheKey, {DateTime? now}) async {
+    final normalized = cacheKey.trim();
+    if (normalized.isEmpty) {
+      return null;
+    }
+    try {
+      final prefs = await _prefsFuture;
+      final raw = prefs.getString('$_docPrefix$normalized');
+      if (raw == null || raw.isEmpty) {
+        return null;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        await _removeKey(prefs, normalized);
+        return null;
+      }
+      final map = Map<String, dynamic>.from(decoded);
+      final expiresAt = DateTime.tryParse(map['expiresAt'] as String? ?? '');
+      final rawDoc = map['document'];
+      if (expiresAt == null || rawDoc is! Map) {
+        await _removeKey(prefs, normalized);
+        return null;
+      }
+
+      final checkNow = now ?? DateTime.now();
+      if (!checkNow.isBefore(expiresAt)) {
+        await _removeKey(prefs, normalized);
+        return null;
+      }
+
+      final doc = LyricsDocument.fromJson(Map<String, dynamic>.from(rawDoc));
+      final rawAttempted = map['attemptedProviders'];
+      final attempted = rawAttempted is List
+          ? [
+              for (final p in rawAttempted)
+                if (p is String) p,
+            ]
+          : const <String>[];
+
+      await _touchLruIndex(prefs, normalized);
+      return LyricsCachedRecord(
+        outcome: LyricsFetchOutcome(
+          document: doc,
+          attemptedProviders: List.unmodifiable(attempted),
+          fromCache: true,
+        ),
+        expiresAt: expiresAt,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> save(
+    String cacheKey,
+    LyricsFetchOutcome outcome,
+    DateTime expiresAt,
+  ) async {
+    final normalized = cacheKey.trim();
+    if (normalized.isEmpty) {
+      return;
+    }
+    try {
+      final prefs = await _prefsFuture;
+      final payload = jsonEncode({
+        'expiresAt': expiresAt.toUtc().toIso8601String(),
+        'attemptedProviders': outcome.attemptedProviders,
+        'document': outcome.document.toJson(),
+      });
+      await prefs.setString('$_docPrefix$normalized', payload);
+
+      final index = List<String>.from(prefs.getStringList(_indexKey) ?? []);
+      index.remove(normalized);
+      index.add(normalized);
+
+      while (index.length > maxEntries) {
+        final oldest = index.removeAt(0);
+        await prefs.remove('$_docPrefix$oldest');
+      }
+      await prefs.setStringList(_indexKey, index);
+    } catch (_) {}
+  }
+
+  Future<int> count() async {
+    try {
+      final prefs = await _prefsFuture;
+      return (prefs.getStringList(_indexKey) ?? const <String>[]).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> clearAll() async {
+    try {
+      final prefs = await _prefsFuture;
+      final index = prefs.getStringList(_indexKey) ?? const <String>[];
+      for (final key in index) {
+        await prefs.remove('$_docPrefix$key');
+      }
+      await prefs.remove(_indexKey);
+    } catch (_) {}
+  }
+
+  Future<void> _touchLruIndex(SharedPreferences prefs, String key) async {
+    final index = List<String>.from(prefs.getStringList(_indexKey) ?? []);
+    if (index.isNotEmpty && index.last == key) {
+      return;
+    }
+    index.remove(key);
+    index.add(key);
+    await prefs.setStringList(_indexKey, index);
+  }
+
+  Future<void> _removeKey(SharedPreferences prefs, String key) async {
+    await prefs.remove('$_docPrefix$key');
+    final index = List<String>.from(prefs.getStringList(_indexKey) ?? []);
+    if (index.remove(key)) {
+      await prefs.setStringList(_indexKey, index);
+    }
+  }
+}

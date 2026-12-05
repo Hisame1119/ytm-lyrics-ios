@@ -14,14 +14,18 @@ YouTube Music 公式 iOS アプリの歌詞体験を刷新するために設計�
     2. **Better Lyrics 互換 / LRCLIB**: 行単位同期 LRC・プレーンテキスト
     3. **YouTube Music 公式歌詞**: 最終フォールバック
   - **表現力とインタラクション**: 単語単位カラオケハイライト、バックボーカル（`ttm:role="x-bg"`）・複数ボーカル（`ttm:agent`）識別、前後行の距離減衰ブラー、間奏インジケータ、手動スクロール一時停止＆行タップシーク、翻訳・ローマ字／ふりがな併記、曲別タイミングオフセット（ms）保存。
+  - **翻訳・音訳・永続キャッシュ**:
+    - オンデマンドバッチ翻訳＋ローマ字補完（既存 TTML 対訳／音訳の非上書き、純粋かな行向けローカルヘボン式ローマ字フォールバック、`SharedPreferences` キャッシュ）。
+    - 歌詞ドキュメントの端末内 60 曲 LRU 永続キャッシュ（Unison 帰属情報を完全保持）および曲別タイミングオフセット（ms）保存。
 - **軽量・省電力な Impeller / FragmentShader 描画**
   - 毎フレームの重い `ImageFilter.blur` / `BackdropFilter` 多用を避け、縮小アルバムアート＋軽量 `FragmentShader`（擬似 Kawase blur / メッシュグラデーション）で背景を描画。
-  - `CustomPainter` + 事前レイアウトキャッシュ + ビューポートカリング + `RepaintBoundary` により、発熱を抑えつつ 60/120fps を維持。
-- **YouTube Music 準拠の操作感**
-  - Home / Explore / Library / Search、永続ミニプレイヤー、フルスクリーンプレイヤー（「次の曲」「歌詞」「関連」タブ）を踏襲。
-- **iOS ネイティブ再生 & サイドロード対応**
+  - `CustomPainter` + 事前レイアウトキャッシュ + ビューポートカリング + `RepaintBoundary` により、発熱を抑えつつ 60/120fps を維持。設定画面からリアルタイム フレーム計測オーバーレイ（FPS / UI / GPU）も表示可能。
+- **YouTube Music 準拠の操作感とアカウント連携**
+  - Home / Explore / Library / Search / Settings、永続ミニプレイヤー、フルスクリーンプレイヤー（「次の曲」「歌詞」「関連」タブ）を踏襲。
+  - Google / YouTube Music アカウント連携（iOS `WKWebView` + `WKHTTPCookieStore` / `FlutterSecureStorage` Keychain 保存・`SAPISIDHASH` 認証、Web ガイド付き Cookie 貼り付け）によるライブラリ・いいね済み楽曲・高評価同期。
+- **iOS ネイティブ再生 & サイドロード／署名ビルド対応**
   - `just_audio` + `audio_service` + `audio_session` による `AVPlayer` バックグラウンド再生・Now Playing・ロック画面操作（iOS 再生互換の `audio/mp4` AAC / HLS ストリーム優先）。
-  - GitHub Actions（`macos-latest`）による未署名 `.ipa` の自動生成（SideStore / AltStore 向け。将来的な有償 Apple Developer 署名ビルドへも拡張可能）。
+  - GitHub Actions（`macos-latest`）による未署名 `.ipa` の自動生成（SideStore / AltStore 向け。下記 Apple Developer 署名用 Secrets を設定すれば署名済み `.ipa` ビルドも可能）。
 
 ---
 
@@ -29,9 +33,21 @@ YouTube Music 公式 iOS アプリの歌詞体験を刷新するために設計�
 
 | フェーズ | 主なマイルストーン | ステータス |
 | :--- | :--- | :--- |
-| **Phase 1** | Flutter 雛形 + GitHub Actions 未署名 `.ipa` パイプライン + TTML/LRC パーサー + 軽量シェーダー背景＆同期歌詞ビューア MVP | 完了（MVP 実装・検証済み） |
-| **Phase 2** | InnerTube API（検索・ホーム・探索・関連・AAC/HLS ストリーム解決）+ `just_audio` / `audio_service` 実再生＆バックグラウンド・Now Playing | 未着手 |
-| **Phase 3** | Google ログイン（`WKWebView` Cookie / `SAPISIDHASH`）+ 翻訳／ローマ字併記 + 曲別オフセット永続化 + iOS 実機プロファイリング | 未着手 |
+| **Phase 1** | Flutter 雛形 + GitHub Actions 未署名 `.ipa` パイプライン + TTML/LRC パーサー + 軽量シェーダー背景＆同期歌詞ビューア MVP | 完了（実装・検証済み） |
+| **Phase 2** | InnerTube API（検索・ホーム・探索・関連・AAC/HLS ストリーム解決）+ `just_audio` / `audio_service` 実再生＆バックグラウンド・Now Playing | 完了（実装・検証済み） |
+| **Phase 3** | Google ログイン（`WKWebView` Cookie / Keychain / `SAPISIDHASH`）+ ライブラリ・いいね同期 + 永続歌詞キャッシュ + 翻訳／ローマ字併記 + 設定・オフセット拡張 + フレーム計測オーバーレイ | 完了（実装・検証済み） |
+
+---
+
+## GitHub Actions iOS ビルド＆署名
+
+- デフォルトの GitHub Actions ワークフロー（[`.github/workflows/ios-build.yml`](.github/workflows/ios-build.yml)）は Apple Developer 署名なしで未署名 `.ipa`（SideStore / AltStore 向け）を自動ビルドします。
+- 実機向けに Ad-Hoc / Development 署名済み `.ipa` をビルドする場合は、リポジトリの GitHub Actions Secrets に以下の 5 項目を設定してください。
+  - `BUILD_CERTIFICATE_BASE64`: 配布/開発用 `.p12` 証明書の Base64 文字列
+  - `P12_PASSWORD`: `.p12` 証明書のパスワード
+  - `PROVISIONING_PROFILE_BASE64`: `.mobileprovision` プロファイルの Base64 文字列
+  - `EXPORT_OPTIONS_PLIST`: `ExportOptions.plist` 内容（または Base64）
+  - `KEYCHAIN_PASSWORD`: CI 一時キーチェーン用のパスワード
 
 ---
 

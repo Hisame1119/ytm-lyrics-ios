@@ -1,0 +1,425 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../auth/domain/auth_models.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../player/presentation/providers/player_providers.dart';
+import '../../../translation/domain/translation_models.dart';
+import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+
+/// アカウント連携・翻訳/音訳設定・キャッシュ管理・フレーム計測・ライセンス画面。
+class SettingsScreen extends ConsumerStatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  int _cachedCount = 0;
+  bool _clearingCache = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshCacheCount());
+  }
+
+  Future<void> _refreshCacheCount() async {
+    final count = await ref.read(lyricsCacheStoreProvider).count();
+    if (mounted) {
+      setState(() => _cachedCount = count);
+    }
+  }
+
+  Future<void> _clearCaches() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      await ref.read(lyricsRepositoryProvider).clearAllCaches();
+      await ref.read(lyricsTranslationServiceProvider).clearCache();
+      await _refreshCacheCount();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('歌詞・翻訳キャッシュを消去しました')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _clearingCache = false);
+      }
+    }
+  }
+
+  Future<void> _showCookieDialog() async {
+    final controller = TextEditingController();
+    final messenger = ScaffoldMessenger.of(context);
+    final rawCookie = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF17171F),
+          title: const Text('Cookie ヘッダでサインイン'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'YouTube Music のリクエストに含まれる Cookie 文字列（SAPISID または __Secure-3PAPISID を含む値）を貼り付けてください。端末内のみに保存されます。',
+                style: TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                maxLines: 3,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  hintText: 'SAPISID=...; SID=...;',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('キャンセル'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(controller.text.trim()),
+              child: const Text('サインイン'),
+            ),
+          ],
+        );
+      },
+    );
+    controller.dispose();
+
+    if (rawCookie == null || rawCookie.isEmpty || !mounted) {
+      return;
+    }
+
+    if (YtmAuthCredentials.parseFromCookieHeader(rawCookie) == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('SAPISID / __Secure-3PAPISID が見つかりません')),
+      );
+      return;
+    }
+
+    final ok = await ref
+        .read(authControllerProvider.notifier)
+        .signInWithCookieHeader(rawCookie);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'YouTube Music アカウントと連携しました'
+              : (ref.read(authControllerProvider).errorMessage ??
+                    'サインインに失敗しました'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openUnisonWebsite() async {
+    final uri = Uri.tryParse('https://unison.betterlyrics.org/');
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = ref.watch(authControllerProvider);
+    final settings = ref.watch(lyricsSettingsProvider);
+    final notifier = ref.read(lyricsSettingsProvider.notifier);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          '設定・アカウント',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+        children: [
+          _SectionCard(
+            title: 'YouTube Music アカウント',
+            children: [
+              if (authState.isSignedIn) ...[
+                Row(
+                  children: [
+                    YtmArtwork(
+                      artworkUrl: authState.credentials?.avatarUrl,
+                      size: 44,
+                      borderRadius: BorderRadius.circular(22),
+                      fallbackIcon: Icons.person_rounded,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            authState.credentials?.accountName?.isNotEmpty ==
+                                    true
+                                ? authState.credentials!.accountName!
+                                : 'YouTube Music 連携済み',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                          if (authState
+                                  .credentials
+                                  ?.accountHandle
+                                  ?.isNotEmpty ==
+                              true)
+                            Text(
+                              authState.credentials!.accountHandle!,
+                              style: const TextStyle(
+                                color: Colors.white60,
+                                fontSize: 12,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          ref.read(authControllerProvider.notifier).signOut(),
+                      child: const Text('ログアウト'),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const Text(
+                  'ログインするとライブラリ・いいね済み楽曲・高評価操作を YouTube Music と同期できます。',
+                  style: TextStyle(fontSize: 12.5, color: Colors.white70),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => context.push('/auth/login'),
+                      icon: const Icon(Icons.login_rounded, size: 18),
+                      label: const Text('Google でログイン'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _showCookieDialog,
+                      icon: const Icon(Icons.key_rounded, size: 18),
+                      label: const Text('Cookie を貼り付け'),
+                    ),
+                  ],
+                ),
+              ],
+              if (authState.errorMessage != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  authState.errorMessage!,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFFF87171),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: '歌詞・翻訳・ローマ字設定',
+            children: [
+              const Text(
+                '翻訳先言語',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final lang in TranslationTargetLanguage.values)
+                    ChoiceChip(
+                      label: Text(lang.label),
+                      selected: settings.targetLanguage == lang,
+                      onSelected: (selected) async {
+                        if (!selected) return;
+                        await notifier.setTargetLanguage(lang);
+                        unawaited(
+                          ref
+                              .read(playerControllerProvider.notifier)
+                              .refreshCurrentLyricsEnhancement(),
+                        );
+                      },
+                    ),
+                ],
+              ),
+              const Divider(height: 24, color: Colors.white12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('自動翻訳を有効化'),
+                subtitle: const Text('対訳のない外国語歌詞を自動翻訳します'),
+                value: settings.autoTranslate,
+                onChanged: (_) {
+                  notifier.toggleAutoTranslate();
+                  unawaited(
+                    ref
+                        .read(playerControllerProvider.notifier)
+                        .refreshCurrentLyricsEnhancement(),
+                  );
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('自動ローマ字・音訳を有効化'),
+                subtitle: const Text('日本語かな変換と外国語発音ガイドを補完します'),
+                value: settings.autoTransliterate,
+                onChanged: (_) {
+                  notifier.toggleAutoTransliterate();
+                  unawaited(
+                    ref
+                        .read(playerControllerProvider.notifier)
+                        .refreshCurrentLyricsEnhancement(),
+                  );
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('対訳を表示'),
+                value: settings.showTranslation,
+                onChanged: (_) => notifier.toggleTranslation(),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('読み仮名・ローマ字を表示'),
+                value: settings.showTransliteration,
+                onChanged: (_) => notifier.toggleTransliteration(),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('省電力モード'),
+                subtitle: const Text('背景ぼかし・グロー演出を軽量化します'),
+                value: settings.lowPowerMode,
+                onChanged: (_) => notifier.toggleLowPowerMode(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: 'キャッシュ・パフォーマンス計測',
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '端末内歌詞キャッシュ',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '保存済み: $_cachedCount 曲（最大 60 曲 LRU）',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.white60,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: _clearingCache ? null : _clearCaches,
+                    child: _clearingCache
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('消去'),
+                  ),
+                ],
+              ),
+              const Divider(height: 20, color: Colors.white12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('フレームタイミング計測（FPS / UI / GPU）'),
+                subtitle: const Text('画面右上に直近 30 フレームの描画負荷を表示します'),
+                value: settings.showPerformanceOverlay,
+                onChanged: (_) => notifier.togglePerformanceOverlay(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: 'ライセンス・帰属表示',
+            children: [
+              const Text(
+                'YTM Lyrics は MIT License の下で開発されているオープンソース・クライアントです。',
+                style: TextStyle(fontSize: 12.5, color: Colors.white70),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '最優先歌詞プロバイダとして利用する Unison には Unison Community License が適用されます（個人利用・非営利・OSS 限定）。歌詞表示画面の末尾に Unison および投稿キュレーターのクレジットを表示しています。',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _openUnisonWebsite,
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text('Unison を開く'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionCard extends StatelessWidget {
+  const _SectionCard({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF14141B),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w800, color: Colors.white),
+            ),
+            const SizedBox(height: 12),
+            ...children,
+          ],
+        ),
+      ),
+    );
+  }
+}

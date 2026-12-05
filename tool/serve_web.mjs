@@ -149,6 +149,9 @@ const ALLOWED_INNERTUBE_ENDPOINTS = new Set([
   'search',
   'next',
   'player',
+  'account/account_menu',
+  'like/like',
+  'like/removelike',
 ]);
 
 const ALLOWED_STREAM_HOST_SUFFIXES = [
@@ -176,7 +179,7 @@ function writeApiCorsHeaders(extra = {}) {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS',
     'Access-Control-Allow-Headers':
-      'Content-Type, Range, X-YouTube-Client-Name, X-YouTube-Client-Version, X-Goog-Visitor-Id, X-Ytm-Target-Ua',
+      'Content-Type, Range, X-YouTube-Client-Name, X-YouTube-Client-Version, X-Goog-Visitor-Id, X-Ytm-Target-Ua, X-Ytm-Auth-Cookie, X-Ytm-Auth-Header, X-Origin, X-Goog-AuthUser',
     'Access-Control-Expose-Headers':
       'Content-Length, Content-Range, Accept-Ranges, Content-Type',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -222,7 +225,7 @@ async function handleYtmProxy(req, res, parsedUrl) {
   }
 
   const match = parsedUrl.pathname.match(
-    /^\/api\/ytm-proxy\/(music|www)\/youtubei\/v1\/([a-z]+)$/,
+    /^\/api\/ytm-proxy\/(music|www)\/youtubei\/v1\/([a-z_/]+)$/,
   );
   if (!match) {
     res.writeHead(
@@ -275,10 +278,24 @@ async function handleYtmProxy(req, res, parsedUrl) {
     'x-youtube-client-name',
     'x-youtube-client-version',
     'x-goog-visitor-id',
+    'x-origin',
+    'x-goog-authuser',
   ]) {
     if (typeof req.headers[h] === 'string' && req.headers[h].length > 0) {
       headers[h] = req.headers[h];
     }
+  }
+  if (
+    typeof req.headers['x-ytm-auth-cookie'] === 'string' &&
+    req.headers['x-ytm-auth-cookie'].length > 0
+  ) {
+    headers.Cookie = req.headers['x-ytm-auth-cookie'];
+  }
+  if (
+    typeof req.headers['x-ytm-auth-header'] === 'string' &&
+    req.headers['x-ytm-auth-header'].length > 0
+  ) {
+    headers.Authorization = req.headers['x-ytm-auth-header'];
   }
 
   const controller = new AbortController();

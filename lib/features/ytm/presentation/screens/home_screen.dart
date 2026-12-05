@@ -6,6 +6,7 @@ import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
+import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_shelf_section.dart';
 
 /// YouTube Music ホーム画面。
@@ -39,9 +40,13 @@ class HomeScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 10),
-            const Text(
-              'YTM Music',
-              style: TextStyle(fontWeight: FontWeight.w800),
+            const Flexible(
+              child: Text(
+                'YTM Music',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
             ),
           ],
         ),
@@ -56,6 +61,7 @@ class HomeScreen extends ConsumerWidget {
             onPressed: () => ref.invalidate(ytmHomeShelvesProvider),
             icon: const Icon(Icons.refresh_rounded),
           ),
+          const AccountSettingsButton(),
         ],
       ),
       body: RefreshIndicator(

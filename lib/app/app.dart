@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'frame_timing_overlay.dart';
 import 'router.dart';
 
 ThemeData buildYtmDarkTheme() {
@@ -34,6 +35,9 @@ class YtmLyricsApp extends ConsumerWidget {
       themeMode: ThemeMode.dark,
       darkTheme: buildYtmDarkTheme(),
       routerConfig: router,
+      builder: (context, child) {
+        return Stack(children: [?child, const FrameTimingOverlay()]);
+      },
     );
   }
 }

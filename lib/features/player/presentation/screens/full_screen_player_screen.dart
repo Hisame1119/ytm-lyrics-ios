@@ -9,6 +9,7 @@ import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../lyrics/presentation/widgets/lyrics_view.dart';
+import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
@@ -77,71 +78,222 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Future<void> _showOffsetSheet(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF16161D),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
-      builder: (context) {
+      builder: (sheetContext) {
+        final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
         return Consumer(
           builder: (context, ref, _) {
             final settings = ref.watch(lyricsSettingsProvider);
             final notifier = ref.read(lyricsSettingsProvider.notifier);
+            final playerState = ref.watch(playerControllerProvider);
+            final controller = ref.read(playerControllerProvider.notifier);
+            final outcome = playerState.lyricsOutcome;
+            final sliderValue = settings.offsetMs.clamp(-2000, 2000).toDouble();
+
             return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '歌詞同期・表示設定',
-                      style: Theme.of(context).textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        OutlinedButton(
-                          onPressed: () =>
-                              unawaited(notifier.adjustOffsetMs(-100)),
-                          child: const Text('-100ms'),
-                        ),
-                        const SizedBox(width: 14),
-                        Text(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxHeight),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '歌詞同期・表示設定',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 12),
+                      Center(
+                        child: Text(
                           '${settings.offsetMs >= 0 ? '+' : ''}${settings.offsetMs} ms',
                           style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
+                              ?.copyWith(fontWeight: FontWeight.w800),
                         ),
-                        const SizedBox(width: 14),
-                        OutlinedButton(
-                          onPressed: () =>
-                              unawaited(notifier.adjustOffsetMs(100)),
-                          child: const Text('+100ms'),
-                        ),
-                        const SizedBox(width: 10),
-                        TextButton(
-                          onPressed: () => unawaited(notifier.resetOffsetMs()),
-                          child: const Text('リセット'),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () =>
+                                unawaited(notifier.adjustOffsetMs(-50)),
+                            child: const Text('-50ms'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () =>
+                                unawaited(notifier.adjustOffsetMs(-10)),
+                            child: const Text('-10ms'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () =>
+                                unawaited(notifier.adjustOffsetMs(10)),
+                            child: const Text('+10ms'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () =>
+                                unawaited(notifier.adjustOffsetMs(50)),
+                            child: const Text('+50ms'),
+                          ),
+                          TextButton(
+                            onPressed: () =>
+                                unawaited(notifier.resetOffsetMs()),
+                            child: const Text('リセット'),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        key: const Key('lyrics_offset_slider'),
+                        min: -2000,
+                        max: 2000,
+                        divisions: 80,
+                        value: sliderValue,
+                        label: '${sliderValue.round()} ms',
+                        onChanged: (value) =>
+                            unawaited(notifier.setOffsetMs(value.round())),
+                      ),
+                      if (outcome != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.05),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '取得元: ${outcome.document.source.displayName} (${outcome.document.syncLevel.label})',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: playerState.isLoadingLyrics
+                                        ? null
+                                        : () => unawaited(
+                                            controller.retryCurrentLyrics(),
+                                          ),
+                                    icon: const Icon(
+                                      Icons.refresh_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('再取得'),
+                                  ),
+                                ],
+                              ),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 4,
+                                children: [
+                                  Text(
+                                    outcome.fromCache ? '端末キャッシュ' : 'オンライン取得',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.white70,
+                                    ),
+                                  ),
+                                  if (outcome.document.confidence
+                                      case final conf?
+                                      when conf.trim().isNotEmpty)
+                                    Text(
+                                      '一致度: $conf',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: Colors.white70,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              if (outcome.attemptedProviders.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  '試行経路: ${outcome.attemptedProviders.join(' → ')}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.white60,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 12),
-                    SwitchListTile(
-                      title: const Text('対訳を表示'),
-                      value: settings.showTranslation,
-                      onChanged: (_) => notifier.toggleTranslation(),
-                    ),
-                    SwitchListTile(
-                      title: const Text('読み仮名・ローマ字を表示'),
-                      value: settings.showTransliteration,
-                      onChanged: (_) => notifier.toggleTransliteration(),
-                    ),
-                    SwitchListTile(
-                      title: const Text('省電力モード（簡易背景・軽量アニメーション）'),
-                      value: settings.lowPowerMode,
-                      onChanged: (_) => notifier.toggleLowPowerMode(),
-                    ),
-                  ],
+                      const SizedBox(height: 14),
+                      const Text(
+                        '翻訳先言語',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final lang in TranslationTargetLanguage.values)
+                            ChoiceChip(
+                              label: Text(lang.label),
+                              selected: settings.targetLanguage == lang,
+                              onSelected: (selected) async {
+                                if (!selected) return;
+                                await notifier.setTargetLanguage(lang);
+                                unawaited(
+                                  controller.refreshCurrentLyricsEnhancement(),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                      const Divider(height: 22, color: Colors.white12),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('対訳を表示'),
+                        value: settings.showTranslation,
+                        onChanged: (_) {
+                          notifier.toggleTranslation();
+                          unawaited(
+                            controller.refreshCurrentLyricsEnhancement(),
+                          );
+                        },
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('読み仮名・ローマ字を表示'),
+                        value: settings.showTransliteration,
+                        onChanged: (_) {
+                          notifier.toggleTransliteration();
+                          unawaited(
+                            controller.refreshCurrentLyricsEnhancement(),
+                          );
+                        },
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('省電力モード（簡易背景・軽量アニメーション）'),
+                        value: settings.lowPowerMode,
+                        onChanged: (_) => notifier.toggleLowPowerMode(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );

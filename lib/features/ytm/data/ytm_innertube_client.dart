@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../auth/data/sapisid_hash.dart';
+import '../../auth/domain/auth_models.dart';
 import '../domain/ytm_models.dart';
 import 'ytm_innertube_parser.dart';
 
@@ -42,11 +44,26 @@ abstract interface class YtmApiClient {
     String videoId, {
     CancelToken? cancelToken,
   });
+
+  Future<YtmAccountInfo?> fetchAccountInfo({
+    YtmAuthCredentials? overrideCredentials,
+    CancelToken? cancelToken,
+  });
+
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken});
+
+  Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken});
+
+  Future<void> setTrackLikeStatus(
+    String videoId, {
+    required bool liked,
+    CancelToken? cancelToken,
+  });
 }
 
-/// 匿名ゲストとして動作する YouTube Music InnerTube API クライアント。
+/// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient implements YtmApiClient {
-  YtmInnerTubeClient({Dio? dio, bool? isWeb})
+  YtmInnerTubeClient({Dio? dio, bool? isWeb, this._credentialsProvider})
     : _dio = dio ?? Dio(),
       _isWeb = isWeb ?? kIsWeb;
 
@@ -60,6 +77,7 @@ class YtmInnerTubeClient implements YtmApiClient {
 
   final Dio _dio;
   final bool _isWeb;
+  final YtmAuthCredentials? Function()? _credentialsProvider;
   String? _visitorData;
 
   /// 音声ストリーム URL を Web 実行時のみ同一オリジン Range プロキシへ変換する。
@@ -297,9 +315,60 @@ class YtmInnerTubeClient implements YtmApiClient {
     }
   }
 
+  @override
+  Future<YtmAccountInfo?> fetchAccountInfo({
+    YtmAuthCredentials? overrideCredentials,
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _postWebRemix(
+      'account/account_menu',
+      body: const {'deviceTheme': 'DEVICE_THEME_SUPPORTED'},
+      overrideCredentials: overrideCredentials,
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseAccountInfo(json);
+  }
+
+  @override
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async {
+    final json = await _postWebRemix(
+      'browse',
+      body: const {'browseId': 'FEmusic_library_landing'},
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseBrowseShelves(json);
+  }
+
+  @override
+  Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async {
+    final json = await _postWebRemix(
+      'browse',
+      body: const {'browseId': 'FEmusic_liked_videos'},
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseBrowseTracks(json);
+  }
+
+  @override
+  Future<void> setTrackLikeStatus(
+    String videoId, {
+    required bool liked,
+    CancelToken? cancelToken,
+  }) async {
+    if (videoId.trim().isEmpty) return;
+    await _postWebRemix(
+      liked ? 'like/like' : 'like/removelike',
+      body: {
+        'target': {'videoId': videoId},
+      },
+      cancelToken: cancelToken,
+    );
+  }
+
   Future<Map<String, dynamic>> _postWebRemix(
     String endpoint, {
     required Map<String, dynamic> body,
+    YtmAuthCredentials? overrideCredentials,
     CancelToken? cancelToken,
   }) async {
     final url = _buildEndpointUrl(hostAlias: 'music', endpoint: endpoint);
@@ -316,11 +385,20 @@ class YtmInnerTubeClient implements YtmApiClient {
       ...body,
     };
 
+    final creds = overrideCredentials ?? _credentialsProvider?.call();
+    final authHeaders = (creds != null && creds.isValid)
+        ? SapisidHashGenerator.buildAuthHeaders(
+            credentials: creds,
+            isWeb: _isWeb,
+          )
+        : const <String, String>{};
+
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'X-YouTube-Client-Name': '67',
       'X-YouTube-Client-Version': webRemixClientVersion,
       'X-Goog-Visitor-Id': ?_visitorData,
+      ...authHeaders,
       if (_isWeb)
         'X-Ytm-Target-Ua': webRemixUserAgent
       else ...{

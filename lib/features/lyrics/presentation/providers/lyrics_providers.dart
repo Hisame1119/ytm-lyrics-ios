@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/dio_provider.dart';
+import '../../../translation/data/lyrics_translation_service.dart';
+import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
+import '../../data/cache/lyrics_cache_store.dart';
 import '../../data/cache/lyrics_offset_store.dart';
 import '../../data/providers/lrclib_lyrics_provider.dart';
 import '../../data/providers/lyrics_repository.dart';
@@ -17,6 +23,10 @@ class LyricsSettingsState {
     this.lowPowerMode = false,
     this.offsetMs = 0,
     this.activeTrackKey = '',
+    this.targetLanguage = TranslationTargetLanguage.ja,
+    this.autoTranslate = true,
+    this.autoTransliterate = true,
+    this.showPerformanceOverlay = false,
   });
 
   final bool showTranslation;
@@ -24,6 +34,10 @@ class LyricsSettingsState {
   final bool lowPowerMode;
   final int offsetMs;
   final String activeTrackKey;
+  final TranslationTargetLanguage targetLanguage;
+  final bool autoTranslate;
+  final bool autoTransliterate;
+  final bool showPerformanceOverlay;
 
   LyricsSettingsState copyWith({
     bool? showTranslation,
@@ -31,6 +45,10 @@ class LyricsSettingsState {
     bool? lowPowerMode,
     int? offsetMs,
     String? activeTrackKey,
+    TranslationTargetLanguage? targetLanguage,
+    bool? autoTranslate,
+    bool? autoTransliterate,
+    bool? showPerformanceOverlay,
   }) {
     return LyricsSettingsState(
       showTranslation: showTranslation ?? this.showTranslation,
@@ -38,6 +56,11 @@ class LyricsSettingsState {
       lowPowerMode: lowPowerMode ?? this.lowPowerMode,
       offsetMs: offsetMs ?? this.offsetMs,
       activeTrackKey: activeTrackKey ?? this.activeTrackKey,
+      targetLanguage: targetLanguage ?? this.targetLanguage,
+      autoTranslate: autoTranslate ?? this.autoTranslate,
+      autoTransliterate: autoTransliterate ?? this.autoTransliterate,
+      showPerformanceOverlay:
+          showPerformanceOverlay ?? this.showPerformanceOverlay,
     );
   }
 
@@ -50,7 +73,11 @@ class LyricsSettingsState {
           showTransliteration == other.showTransliteration &&
           lowPowerMode == other.lowPowerMode &&
           offsetMs == other.offsetMs &&
-          activeTrackKey == other.activeTrackKey;
+          activeTrackKey == other.activeTrackKey &&
+          targetLanguage == other.targetLanguage &&
+          autoTranslate == other.autoTranslate &&
+          autoTransliterate == other.autoTransliterate &&
+          showPerformanceOverlay == other.showPerformanceOverlay;
 
   @override
   int get hashCode => Object.hash(
@@ -59,23 +86,102 @@ class LyricsSettingsState {
     lowPowerMode,
     offsetMs,
     activeTrackKey,
+    targetLanguage,
+    autoTranslate,
+    autoTransliterate,
+    showPerformanceOverlay,
   );
 }
 
 class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
+  static const String _showTranslationKey = 'lyrics_pref_show_translation_v1';
+  static const String _showTranslitKey = 'lyrics_pref_show_translit_v1';
+  static const String _lowPowerKey = 'lyrics_pref_low_power_v1';
+  static const String _targetLangKey = 'lyrics_pref_target_lang_v1';
+  static const String _autoTranslateKey = 'lyrics_pref_auto_translate_v1';
+  static const String _autoTranslitKey = 'lyrics_pref_auto_translit_v1';
+  static const String _perfOverlayKey = 'lyrics_pref_perf_overlay_v1';
+
   @override
-  LyricsSettingsState build() => const LyricsSettingsState();
+  LyricsSettingsState build() {
+    unawaited(_loadPrefs());
+    return const LyricsSettingsState();
+  }
+
+  Future<void> _loadPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        showTranslation:
+            prefs.getBool(_showTranslationKey) ?? state.showTranslation,
+        showTransliteration:
+            prefs.getBool(_showTranslitKey) ?? state.showTransliteration,
+        lowPowerMode: prefs.getBool(_lowPowerKey) ?? state.lowPowerMode,
+        targetLanguage: prefs.getString(_targetLangKey) != null
+            ? TranslationTargetLanguage.fromCode(
+                prefs.getString(_targetLangKey),
+              )
+            : state.targetLanguage,
+        autoTranslate: prefs.getBool(_autoTranslateKey) ?? state.autoTranslate,
+        autoTransliterate:
+            prefs.getBool(_autoTranslitKey) ?? state.autoTransliterate,
+        showPerformanceOverlay:
+            prefs.getBool(_perfOverlayKey) ?? state.showPerformanceOverlay,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _saveBool(String key, bool value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(key, value);
+    } catch (_) {}
+  }
 
   void toggleTranslation() {
-    state = state.copyWith(showTranslation: !state.showTranslation);
+    final next = !state.showTranslation;
+    state = state.copyWith(showTranslation: next);
+    unawaited(_saveBool(_showTranslationKey, next));
   }
 
   void toggleTransliteration() {
-    state = state.copyWith(showTransliteration: !state.showTransliteration);
+    final next = !state.showTransliteration;
+    state = state.copyWith(showTransliteration: next);
+    unawaited(_saveBool(_showTranslitKey, next));
   }
 
   void toggleLowPowerMode() {
-    state = state.copyWith(lowPowerMode: !state.lowPowerMode);
+    final next = !state.lowPowerMode;
+    state = state.copyWith(lowPowerMode: next);
+    unawaited(_saveBool(_lowPowerKey, next));
+  }
+
+  Future<void> setTargetLanguage(TranslationTargetLanguage language) async {
+    if (state.targetLanguage == language) return;
+    state = state.copyWith(targetLanguage: language);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_targetLangKey, language.code);
+    } catch (_) {}
+  }
+
+  void toggleAutoTranslate() {
+    final next = !state.autoTranslate;
+    state = state.copyWith(autoTranslate: next);
+    unawaited(_saveBool(_autoTranslateKey, next));
+  }
+
+  void toggleAutoTransliterate() {
+    final next = !state.autoTransliterate;
+    state = state.copyWith(autoTransliterate: next);
+    unawaited(_saveBool(_autoTranslitKey, next));
+  }
+
+  void togglePerformanceOverlay() {
+    final next = !state.showPerformanceOverlay;
+    state = state.copyWith(showPerformanceOverlay: next);
+    unawaited(_saveBool(_perfOverlayKey, next));
   }
 
   Future<void> loadOffsetForTrack(String trackKey) async {
@@ -86,19 +192,14 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     }
     final store = ref.read(lyricsOffsetStoreProvider);
     final saved = await store.loadOffsetMs(normalized);
-    if (state.activeTrackKey == normalized) {
+    if (ref.mounted && state.activeTrackKey == normalized) {
       state = state.copyWith(offsetMs: saved);
     }
   }
 
   Future<void> adjustOffsetMs(int deltaMs) async {
     final next = (state.offsetMs + deltaMs).clamp(-10000, 10000);
-    state = state.copyWith(offsetMs: next);
-    if (state.activeTrackKey.isNotEmpty) {
-      await ref
-          .read(lyricsOffsetStoreProvider)
-          .saveOffsetMs(state.activeTrackKey, next);
-    }
+    await setOffsetMs(next);
   }
 
   Future<void> setOffsetMs(int offsetMs) async {
@@ -118,10 +219,22 @@ final lyricsOffsetStoreProvider = Provider<LyricsOffsetStore>((ref) {
   return LyricsOffsetStore();
 });
 
+final lyricsCacheStoreProvider = Provider<LyricsCacheStore>((ref) {
+  return LyricsCacheStore();
+});
+
+final lyricsTranslationServiceProvider = Provider<LyricsTranslationService>((
+  ref,
+) {
+  return LyricsTranslationService(dio: ref.watch(dioProvider));
+});
+
 final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
   final dio = ref.watch(dioProvider);
   final ytmClient = ref.watch(ytmInnerTubeClientProvider);
+  final cacheStore = ref.watch(lyricsCacheStoreProvider);
   return LyricsRepository(
+    persistentCache: cacheStore,
     providers: [
       UnisonLyricsProvider(dio: dio),
       LrclibLyricsProvider(dio: dio),

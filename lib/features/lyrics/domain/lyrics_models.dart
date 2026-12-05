@@ -77,6 +77,27 @@ class LyricsAttribution {
     submitterDisplayName,
     submitterKeyId,
   );
+
+  Map<String, dynamic> toJson() {
+    return {
+      'providerName': providerName,
+      'providerUrl': providerUrl,
+      if (songPageUrl != null) 'songPageUrl': songPageUrl,
+      if (submitterDisplayName != null)
+        'submitterDisplayName': submitterDisplayName,
+      if (submitterKeyId != null) 'submitterKeyId': submitterKeyId,
+    };
+  }
+
+  factory LyricsAttribution.fromJson(Map<String, dynamic> json) {
+    return LyricsAttribution(
+      providerName: json['providerName'] as String? ?? '',
+      providerUrl: json['providerUrl'] as String? ?? '',
+      songPageUrl: json['songPageUrl'] as String?,
+      submitterDisplayName: json['submitterDisplayName'] as String?,
+      submitterKeyId: json['submitterKeyId'] as String?,
+    );
+  }
 }
 
 /// 単語または音節単位の同期スパン。
@@ -127,6 +148,26 @@ class LyricsSpan {
   @override
   int get hashCode =>
       Object.hash(text, startMs, endMs, hasTrailingSpace, isBackgroundVocal);
+
+  Map<String, dynamic> toJson() {
+    return {
+      'text': text,
+      'startMs': startMs,
+      'endMs': endMs,
+      'hasTrailingSpace': hasTrailingSpace,
+      'isBackgroundVocal': isBackgroundVocal,
+    };
+  }
+
+  factory LyricsSpan.fromJson(Map<String, dynamic> json) {
+    return LyricsSpan(
+      text: json['text'] as String? ?? '',
+      startMs: (json['startMs'] as num?)?.toInt() ?? 0,
+      endMs: (json['endMs'] as num?)?.toInt() ?? 0,
+      hasTrailingSpace: json['hasTrailingSpace'] as bool? ?? false,
+      isBackgroundVocal: json['isBackgroundVocal'] as bool? ?? false,
+    );
+  }
 }
 
 /// 正規化された 1 行分の歌詞モデル。
@@ -227,6 +268,50 @@ class LyricsLine {
     transliteration,
     Object.hashAll(transliterationSpans),
   );
+
+  Map<String, dynamic> toJson() {
+    return {
+      'index': index,
+      'startMs': startMs,
+      'endMs': endMs,
+      'spans': [for (final s in spans) s.toJson()],
+      'text': text,
+      if (agentId != null) 'agentId': agentId,
+      'isBackgroundVocal': isBackgroundVocal,
+      if (backgroundVocals.isNotEmpty)
+        'backgroundVocals': [for (final b in backgroundVocals) b.toJson()],
+      if (translation != null) 'translation': translation,
+      if (transliteration != null) 'transliteration': transliteration,
+      if (transliterationSpans.isNotEmpty)
+        'transliterationSpans': [
+          for (final t in transliterationSpans) t.toJson(),
+        ],
+    };
+  }
+
+  factory LyricsLine.fromJson(Map<String, dynamic> json) {
+    return LyricsLine(
+      index: (json['index'] as num?)?.toInt() ?? 0,
+      startMs: (json['startMs'] as num?)?.toInt() ?? 0,
+      endMs: (json['endMs'] as num?)?.toInt() ?? 0,
+      spans: _parseSpanList(json['spans']),
+      text: json['text'] as String? ?? '',
+      agentId: json['agentId'] as String?,
+      isBackgroundVocal: json['isBackgroundVocal'] as bool? ?? false,
+      backgroundVocals: _parseSpanList(json['backgroundVocals']),
+      translation: json['translation'] as String?,
+      transliteration: json['transliteration'] as String?,
+      transliterationSpans: _parseSpanList(json['transliterationSpans']),
+    );
+  }
+
+  static List<LyricsSpan> _parseSpanList(dynamic raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map) LyricsSpan.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }
 }
 
 /// プロバイダ非依存の正規化歌詞ドキュメント。
@@ -334,6 +419,63 @@ class LyricsDocument {
     confidence,
     defaultOffsetMs,
   );
+
+  Map<String, dynamic> toJson() {
+    return {
+      'videoId': videoId,
+      'title': title,
+      'artist': artist,
+      if (album != null) 'album': album,
+      'syncLevel': syncLevel.name,
+      'lines': [for (final line in lines) line.toJson()],
+      if (agents.isNotEmpty) 'agents': agents,
+      'source': source.name,
+      if (attribution != null) 'attribution': attribution!.toJson(),
+      if (confidence != null) 'confidence': confidence,
+      if (defaultOffsetMs != 0) 'defaultOffsetMs': defaultOffsetMs,
+    };
+  }
+
+  factory LyricsDocument.fromJson(Map<String, dynamic> json) {
+    final syncName = json['syncLevel'] as String?;
+    final sourceName = json['source'] as String?;
+    final rawLines = json['lines'];
+    final rawAgents = json['agents'];
+    final rawAttr = json['attribution'];
+
+    return LyricsDocument(
+      videoId: json['videoId'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      artist: json['artist'] as String? ?? '',
+      album: json['album'] as String?,
+      syncLevel: LyricsSyncLevel.values.firstWhere(
+        (v) => v.name == syncName,
+        orElse: () => LyricsSyncLevel.none,
+      ),
+      lines: rawLines is List
+          ? [
+              for (final item in rawLines)
+                if (item is Map)
+                  LyricsLine.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+      agents: rawAgents is List
+          ? [
+              for (final item in rawAgents)
+                if (item is String) item,
+            ]
+          : const [],
+      source: LyricsProviderType.values.firstWhere(
+        (v) => v.name == sourceName,
+        orElse: () => LyricsProviderType.ytmOfficial,
+      ),
+      attribution: rawAttr is Map
+          ? LyricsAttribution.fromJson(Map<String, dynamic>.from(rawAttr))
+          : null,
+      confidence: json['confidence'] as String?,
+      defaultOffsetMs: (json['defaultOffsetMs'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
 
 /// 歌詞取得リクエスト用クエリ。

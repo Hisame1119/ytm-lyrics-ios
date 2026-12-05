@@ -267,6 +267,21 @@ class YtmInnerTubeParser {
     );
   }
 
+  /// `account/account_menu` レスポンスからサインイン中アカウント情報を抽出する。
+  static YtmAccountInfo? parseAccountInfo(Map<String, dynamic> json) {
+    final header = _findRendererRecursive(json, 'activeAccountHeaderRenderer');
+    if (header == null) return null;
+    final name = _extractText(header['accountName'])?.trim();
+    if (name == null || name.isEmpty) return null;
+    final handle = _extractText(header['channelHandle'])?.trim();
+    final avatarUrl = extractBestThumbnailUrl(header['accountPhoto']);
+    return YtmAccountInfo(
+      name: name,
+      handle: (handle == null || handle.isEmpty) ? null : handle,
+      avatarUrl: avatarUrl,
+    );
+  }
+
   /// `browse(MPLYt_...)` レスポンスから YouTube Music 公式歌詞テキストを抽出する。
   static YtmOfficialLyricsData? parseOfficialLyrics(Map<String, dynamic> json) {
     final sections = _extractSectionContents(json);
@@ -805,17 +820,24 @@ class YtmInnerTubeParser {
   }
 
   static Map<String, dynamic>? _findDescriptionShelfRecursive(dynamic node) {
+    return _findRendererRecursive(node, 'musicDescriptionShelfRenderer');
+  }
+
+  static Map<String, dynamic>? _findRendererRecursive(
+    dynamic node,
+    String rendererKey,
+  ) {
     if (node is Map<String, dynamic>) {
-      final shelf = _asMap(node['musicDescriptionShelfRenderer']);
-      if (shelf != null) return shelf;
+      final found = _asMap(node[rendererKey]);
+      if (found != null) return found;
       for (final value in node.values) {
-        final found = _findDescriptionShelfRecursive(value);
-        if (found != null) return found;
+        final nested = _findRendererRecursive(value, rendererKey);
+        if (nested != null) return nested;
       }
     } else if (node is List) {
       for (final item in node) {
-        final found = _findDescriptionShelfRecursive(item);
-        if (found != null) return found;
+        final nested = _findRendererRecursive(item, rendererKey);
+        if (nested != null) return nested;
       }
     }
     return null;

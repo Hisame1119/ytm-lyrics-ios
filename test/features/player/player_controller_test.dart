@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
@@ -11,6 +12,8 @@ import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_pro
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
+import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
@@ -89,6 +92,27 @@ class _FakeYtmApiClient implements YtmApiClient {
   }) async => null;
 
   @override
+  Future<YtmAccountInfo?> fetchAccountInfo({
+    YtmAuthCredentials? overrideCredentials,
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<void> setTrackLikeStatus(
+    String videoId, {
+    required bool liked,
+    CancelToken? cancelToken,
+  }) async {}
+
+  @override
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
@@ -144,6 +168,21 @@ class _FakeLyricsProvider implements LyricsProvider {
   }
 }
 
+class _NoOpLyricsTranslationService extends LyricsTranslationService {
+  _NoOpLyricsTranslationService() : super(dio: Dio());
+
+  @override
+  Future<LyricsDocument> enhanceDocument(
+    LyricsDocument doc, {
+    required TranslationTargetLanguage targetLanguage,
+    bool generateTranslation = true,
+    bool generateTransliteration = true,
+    CancelToken? cancelToken,
+  }) async {
+    return doc;
+  }
+}
+
 Future<void> _flushMicrotasks() async {
   await Future<void>.delayed(const Duration(milliseconds: 20));
 }
@@ -165,6 +204,9 @@ void main() {
         audioBackendProvider.overrideWithValue(mockBackend),
         lyricsRepositoryProvider.overrideWithValue(
           LyricsRepository(providers: [fakeLyrics]),
+        ),
+        lyricsTranslationServiceProvider.overrideWithValue(
+          _NoOpLyricsTranslationService(),
         ),
       ],
     );

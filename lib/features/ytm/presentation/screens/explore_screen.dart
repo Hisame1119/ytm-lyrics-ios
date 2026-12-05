@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/ui_motion.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
+import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_shelf_section.dart';
 
 /// YouTube Music 探索画面（新着リリース・チャート・ムード＆ジャンル）。
@@ -30,6 +31,7 @@ class ExploreScreen extends ConsumerWidget {
             onPressed: () => ref.invalidate(ytmExploreShelvesProvider),
             icon: const Icon(Icons.refresh_rounded),
           ),
+          const AccountSettingsButton(),
         ],
       ),
       body: RefreshIndicator(

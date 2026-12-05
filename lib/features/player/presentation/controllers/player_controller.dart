@@ -6,11 +6,13 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/data/parsers/lyrics_parser_dispatcher.dart';
 import '../../../lyrics/data/providers/lyrics_repository.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/audio/local_demo_loader.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../translation/data/lyrics_translation_service.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
@@ -31,6 +33,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   late YtmApiClient _api;
   late AudioBackend _backend;
   late LyricsRepository _lyricsRepository;
+  late LyricsTranslationService _translationService;
 
   StreamSubscription<AudioBackendState>? _stateSub;
   StreamSubscription<int>? _positionSub;
@@ -43,15 +46,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
   int _streamRecoveryAttempts = 0;
   int _lastStatePositionSyncMs = -1000;
   YtmStreamInfo? _activeStreamInfo;
+  LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
   String? _activeFallbackUrl;
   bool _recoveringStream = false;
+  bool _hasMutatedLikes = false;
+  bool _hasMutatedRecent = false;
+  bool _hasMutatedSearchHistory = false;
 
   @override
   PlayerQueueState build() {
     _api = ref.watch(ytmInnerTubeClientProvider);
     _backend = ref.watch(audioBackendProvider);
     _lyricsRepository = ref.watch(lyricsRepositoryProvider);
+    _translationService = ref.watch(lyricsTranslationServiceProvider);
 
     _bindBackendListeners();
     ref.onDispose(_disposeResources);
@@ -145,10 +153,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       if (!ref.mounted) return;
+      final mergedRecent = _hasMutatedRecent
+          ? [
+              ...state.recentTracks,
+              for (final item in recent)
+                if (!state.recentTracks.any((e) => e.videoId == item.videoId))
+                  item,
+            ].take(_maxRecentTracks).toList(growable: false)
+          : recent;
+      final mergedHistory = _hasMutatedSearchHistory
+          ? [
+              ...state.searchHistory,
+              for (final q in history)
+                if (!state.searchHistory.contains(q)) q,
+            ].take(_maxSearchHistory).toList(growable: false)
+          : history;
       state = state.copyWith(
-        likedVideoIds: liked.toSet(),
-        searchHistory: history,
-        recentTracks: recent,
+        likedVideoIds: _hasMutatedLikes ? state.likedVideoIds : liked.toSet(),
+        searchHistory: mergedHistory,
+        recentTracks: mergedRecent,
       );
     } catch (_) {
       // 永続化ストレージが使えない環境ではメモリ状態のみで継続する
@@ -199,6 +222,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _streamRecoveryAttempts = 0;
     _recoveringStream = false;
     _activeStreamInfo = null;
+    _rawLyricsOutcome = null;
     _activeOverrideUrl = overrideStreamUrl;
     _activeFallbackUrl = fallbackStreamUrl;
     _lastStatePositionSyncMs = 0;
@@ -206,6 +230,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     final nextQueue = _buildInitialQueue(track, explicitQueue: queue);
     final nextIndex = nextQueue.indexWhere((t) => t.videoId == track.videoId);
+    _hasMutatedRecent = true;
     final updatedRecent = _prependRecentTrack(track);
 
     state = state.copyWith(
@@ -279,6 +304,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _lastStatePositionSyncMs = 0;
     ref.read(playerPositionNotifierProvider).value = 0;
 
+    final localOutcome = LyricsFetchOutcome(
+      document: lyricsDoc,
+      attemptedProviders: const ['LocalDemo'],
+      fromCache: false,
+    );
+    _rawLyricsOutcome = localOutcome;
+    _hasMutatedRecent = true;
+
     state = state.copyWith(
       queue: [track],
       currentIndex: 0,
@@ -287,11 +320,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       positionMs: 0,
       durationMs: lyricsDoc.totalDurationMs,
       clearErrorMessage: true,
-      lyricsOutcome: LyricsFetchOutcome(
-        document: lyricsDoc,
-        attemptedProviders: const ['LocalDemo'],
-        fromCache: false,
-      ),
+      lyricsOutcome: localOutcome,
       isLoadingLyrics: false,
       relatedShelves: const [],
       isLoadingRelated: false,
@@ -302,6 +331,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ref
           .read(lyricsSettingsProvider.notifier)
           .loadOffsetForTrack(track.videoId),
+    );
+    unawaited(
+      _applyLyricsEnhancement(
+        generation: generation,
+        rawOutcome: localOutcome,
+        cancelToken: _activeCancelToken!,
+      ),
     );
 
     await _resolveAndStartAudio(
@@ -453,17 +489,28 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   Future<void> toggleLike(YtmTrack track) async {
     if (track.videoId.isEmpty) return;
+    _hasMutatedLikes = true;
     final nextLikes = Set<String>.from(state.likedVideoIds);
-    if (!nextLikes.add(track.videoId)) {
+    final nowLiked = nextLikes.add(track.videoId);
+    if (!nowLiked) {
       nextLikes.remove(track.videoId);
     }
     state = state.copyWith(likedVideoIds: nextLikes);
     await _saveLikes();
+
+    if (ref.mounted && ref.read(authControllerProvider).isSignedIn) {
+      unawaited(
+        _api
+            .setTrackLikeStatus(track.videoId, liked: nowLiked)
+            .catchError((_) {}),
+      );
+    }
   }
 
   Future<void> addSearchQuery(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
+    _hasMutatedSearchHistory = true;
     final next = [
       trimmed,
       for (final existing in state.searchHistory)
@@ -474,6 +521,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> removeSearchQuery(String query) async {
+    _hasMutatedSearchHistory = true;
     final next = [
       for (final item in state.searchHistory)
         if (item != query) item,
@@ -483,6 +531,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> clearSearchHistory() async {
+    _hasMutatedSearchHistory = true;
     state = state.copyWith(searchHistory: const []);
     await _saveSearchHistory();
   }
@@ -493,6 +542,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final token = CancelToken();
     _activeCancelToken = token;
     final generation = _playbackGeneration;
+    _rawLyricsOutcome = null;
     state = state.copyWith(isLoadingLyrics: true);
 
     try {
@@ -502,13 +552,33 @@ class PlayerController extends Notifier<PlayerQueueState> {
         cancelToken: token,
       );
       if (ref.mounted && generation == _playbackGeneration) {
+        _rawLyricsOutcome = outcome;
         state = state.copyWith(lyricsOutcome: outcome, isLoadingLyrics: false);
+        unawaited(
+          _applyLyricsEnhancement(
+            generation: generation,
+            rawOutcome: outcome,
+            cancelToken: token,
+          ),
+        );
       }
     } catch (_) {
       if (ref.mounted && generation == _playbackGeneration) {
         state = state.copyWith(isLoadingLyrics: false);
       }
     }
+  }
+
+  /// 現在の歌詞に対して設定中の翻訳・ローマ字設定を再適用する。
+  Future<void> refreshCurrentLyricsEnhancement() async {
+    final raw = _rawLyricsOutcome ?? state.lyricsOutcome;
+    if (raw == null) return;
+    final token = _activeCancelToken ?? CancelToken();
+    await _applyLyricsEnhancement(
+      generation: _playbackGeneration,
+      rawOutcome: raw,
+      cancelToken: token,
+    );
   }
 
   Future<void> _resolveAndStartAudio({
@@ -594,7 +664,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
         cancelToken: cancelToken,
       );
       if (!ref.mounted || generation != _playbackGeneration) return;
+      _rawLyricsOutcome = outcome;
       state = state.copyWith(lyricsOutcome: outcome, isLoadingLyrics: false);
+      unawaited(
+        _applyLyricsEnhancement(
+          generation: generation,
+          rawOutcome: outcome,
+          cancelToken: cancelToken,
+        ),
+      );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel ||
           !ref.mounted ||
@@ -606,6 +684,51 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (ref.mounted && generation == _playbackGeneration) {
         state = state.copyWith(isLoadingLyrics: false);
       }
+    }
+  }
+
+  Future<void> _applyLyricsEnhancement({
+    required int generation,
+    required LyricsFetchOutcome rawOutcome,
+    required CancelToken cancelToken,
+  }) async {
+    if (!ref.mounted || generation != _playbackGeneration) return;
+    final settings = ref.read(lyricsSettingsProvider);
+    final wantTrans = settings.showTranslation && settings.autoTranslate;
+    final wantRomaji =
+        settings.showTransliteration && settings.autoTransliterate;
+
+    if (!wantTrans && !wantRomaji) {
+      if (state.lyricsOutcome?.document != rawOutcome.document) {
+        state = state.copyWith(lyricsOutcome: rawOutcome);
+      }
+      return;
+    }
+
+    try {
+      final enhancedDoc = await _translationService.enhanceDocument(
+        rawOutcome.document,
+        targetLanguage: settings.targetLanguage,
+        generateTranslation: wantTrans,
+        generateTransliteration: wantRomaji,
+        cancelToken: cancelToken,
+      );
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          cancelToken.isCancelled) {
+        return;
+      }
+      if (enhancedDoc != state.lyricsOutcome?.document) {
+        state = state.copyWith(
+          lyricsOutcome: LyricsFetchOutcome(
+            document: enhancedDoc,
+            attemptedProviders: rawOutcome.attemptedProviders,
+            fromCache: rawOutcome.fromCache,
+          ),
+        );
+      }
+    } catch (_) {
+      // 翻訳・音訳の補完失敗は元歌詞の表示を妨げない
     }
   }
 

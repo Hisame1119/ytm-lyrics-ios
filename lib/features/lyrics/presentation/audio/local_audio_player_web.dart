@@ -37,6 +37,21 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       _completePendingLoad();
     }).toJS;
 
+    _onPlayingJs = ((web.Event _) {
+      if (_unlockInProgress) return;
+      _syncDurationFromAudio();
+    }).toJS;
+
+    _onSeekedJs = ((web.Event _) {
+      if (_unlockInProgress) return;
+      _isSeeking = false;
+      final t = _audio.currentTime;
+      if (!t.isNaN && t.isFinite && t >= 0) {
+        _lastRawAudioMs = (t * 1000).round();
+        _lastRawSyncWallMs = _clockWatch.elapsedMilliseconds;
+      }
+    }).toJS;
+
     _onPlayJs = ((web.Event _) {
       if (_unlockInProgress) return;
       _lastRawAudioMs = -1;
@@ -51,6 +66,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
     _onEndedJs = ((web.Event _) {
       if (_unlockInProgress) return;
+      _isSeeking = false;
       _lastRawAudioMs = -1;
       onEnded?.call();
     }).toJS;
@@ -61,10 +77,13 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       if (currentSrc == null || currentSrc.trim().isEmpty) {
         return;
       }
+      _isSeeking = false;
       final msg = _formatMediaError(_audio.error);
       _lastErrorMessage = msg;
       _completePendingLoad();
-      onError?.call(msg);
+      if (!_suppressErrorCallback) {
+        onError?.call(msg);
+      }
     }).toJS;
 
     _onUserGestureUnlockJs = ((web.Event _) {
@@ -74,6 +93,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _audio.addEventListener('loadedmetadata', _onLoadedMetadataJs);
     _audio.addEventListener('durationchange', _onDurationChangeJs);
     _audio.addEventListener('canplay', _onCanPlayJs);
+    _audio.addEventListener('playing', _onPlayingJs);
+    _audio.addEventListener('seeked', _onSeekedJs);
     _audio.addEventListener('play', _onPlayJs);
     _audio.addEventListener('pause', _onPauseJs);
     _audio.addEventListener('ended', _onEndedJs);
@@ -87,6 +108,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   late final JSFunction _onLoadedMetadataJs;
   late final JSFunction _onDurationChangeJs;
   late final JSFunction _onCanPlayJs;
+  late final JSFunction _onPlayingJs;
+  late final JSFunction _onSeekedJs;
   late final JSFunction _onPlayJs;
   late final JSFunction _onPauseJs;
   late final JSFunction _onEndedJs;
@@ -96,11 +119,14 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   final Stopwatch _clockWatch = Stopwatch()..start();
   int _lastRawAudioMs = -1;
   int _lastRawSyncWallMs = 0;
+  int _seekStartedWallMs = 0;
 
   bool _isLoaded = false;
   bool _disposed = false;
   bool _audioUnlocked = false;
   bool _unlockInProgress = false;
+  bool _suppressErrorCallback = false;
+  bool _isSeeking = false;
   int _durationMs = 0;
   double _volume = 0.85;
   int _loadGeneration = 0;
@@ -153,6 +179,14 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   @override
   int get currentPositionMs {
     if (!_isLoaded) return 0;
+    final nowWallMs = _clockWatch.elapsedMilliseconds;
+    if ((_audio.seeking ||
+            (_isSeeking && (nowWallMs - _seekStartedWallMs) < 1500)) &&
+        _lastRawAudioMs >= 0) {
+      return _lastRawAudioMs;
+    }
+    _isSeeking = false;
+
     final t = _audio.currentTime;
     if (t.isNaN || !t.isFinite || t < 0) {
       return 0;
@@ -160,11 +194,10 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     final rawMs = (t * 1000).round();
     if (!isPlaying) {
       _lastRawAudioMs = rawMs;
-      _lastRawSyncWallMs = _clockWatch.elapsedMilliseconds;
+      _lastRawSyncWallMs = nowWallMs;
       return rawMs;
     }
 
-    final nowWallMs = _clockWatch.elapsedMilliseconds;
     if (_lastRawAudioMs < 0 || (rawMs - _lastRawAudioMs).abs() > 2) {
       _lastRawAudioMs = rawMs;
       _lastRawSyncWallMs = nowWallMs;
@@ -269,6 +302,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
     final generation = ++_loadGeneration;
     _unlockInProgress = false;
+    _suppressErrorCallback = false;
+    _isSeeking = false;
     _audioUnlocked = true;
     _removeUnlockListeners();
     _completePendingLoad();
@@ -289,6 +324,41 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     final trimmedFallback = fallbackUrl?.trim();
     final lowerUrl = trimmed.toLowerCase();
     final basePath = lowerUrl.split('?').first;
+    final isHlsUrl = basePath.endsWith('.m3u8');
+    final canPlayNativeHls =
+        _isAppleWebKit() &&
+        _audio.canPlayType('application/vnd.apple.mpegurl').isNotEmpty;
+
+    if (isHlsUrl && !canPlayNativeHls) {
+      if (trimmedFallback != null && trimmedFallback.isNotEmpty) {
+        await _loadDirectSource(trimmedFallback, generation);
+        return;
+      }
+    }
+
+    if (isHlsUrl && canPlayNativeHls) {
+      if (trimmedFallback != null && trimmedFallback.isNotEmpty) {
+        _suppressErrorCallback = true;
+        await _loadDirectSource(trimmed, generation);
+        _suppressErrorCallback = false;
+        if (_lastErrorMessage != null &&
+            !_disposed &&
+            generation == _loadGeneration) {
+          _lastErrorMessage = null;
+          _completePendingLoad();
+          _audio.pause();
+          _audio.removeAttribute('src');
+          _lastRawAudioMs = -1;
+          _durationMs = 0;
+          _isLoaded = false;
+          await _loadDirectSource(trimmedFallback, generation);
+        }
+        return;
+      }
+      await _loadDirectSource(trimmed, generation);
+      return;
+    }
+
     final isOggOpusUrl =
         basePath.endsWith('.opus') || basePath.endsWith('.ogg');
     final isBlobUrl = lowerUrl.startsWith('blob:');
@@ -426,9 +496,18 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   @override
   void seekToMs(int ms) {
     if (_disposed || !_isLoaded) return;
-    final clampedMs = ms < 0 ? 0 : ms;
+    var clampedMs = ms < 0 ? 0 : ms;
+    final rawDur = _audio.duration;
+    if (!rawDur.isNaN && rawDur.isFinite && rawDur > 0.1) {
+      final maxAudioMs = (rawDur * 1000).round();
+      if (clampedMs > maxAudioMs) {
+        clampedMs = maxAudioMs;
+      }
+    }
+    _isSeeking = true;
+    _seekStartedWallMs = _clockWatch.elapsedMilliseconds;
     _lastRawAudioMs = clampedMs;
-    _lastRawSyncWallMs = _clockWatch.elapsedMilliseconds;
+    _lastRawSyncWallMs = _seekStartedWallMs;
     _audio.currentTime = clampedMs / 1000.0;
   }
 
@@ -454,6 +533,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _disposed = true;
     _loadGeneration++;
     _unlockInProgress = false;
+    _suppressErrorCallback = false;
+    _isSeeking = false;
     _removeUnlockListeners();
     _completePendingLoad();
     _isLoaded = false;
@@ -461,6 +542,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _audio.removeEventListener('loadedmetadata', _onLoadedMetadataJs);
     _audio.removeEventListener('durationchange', _onDurationChangeJs);
     _audio.removeEventListener('canplay', _onCanPlayJs);
+    _audio.removeEventListener('playing', _onPlayingJs);
+    _audio.removeEventListener('seeked', _onSeekedJs);
     _audio.removeEventListener('play', _onPlayJs);
     _audio.removeEventListener('pause', _onPauseJs);
     _audio.removeEventListener('ended', _onEndedJs);

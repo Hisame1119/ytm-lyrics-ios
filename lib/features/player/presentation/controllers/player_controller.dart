@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -45,6 +46,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   int _playbackGeneration = 0;
   int _streamRecoveryAttempts = 0;
   int _lastStatePositionSyncMs = -1000;
+  int _expectedDurationMs = 0;
+  bool _suppressBackendEvents = false;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
@@ -76,15 +79,28 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _skipPrevSub?.cancel();
 
     _stateSub = _backend.stateStream.listen((backendState) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || _suppressBackendEvents) return;
       final isError = backendState.status == PlayerPlaybackStatus.error;
       final isLoading = backendState.status == PlayerPlaybackStatus.loading;
+      final trackRoundedMs = (state.currentTrack?.durationSeconds ?? 0) * 1000;
+      final isCoarseTrackPlaceholder =
+          trackRoundedMs > 0 &&
+          backendState.durationMs == trackRoundedMs &&
+          _expectedDurationMs > 0 &&
+          _expectedDurationMs != trackRoundedMs &&
+          (_expectedDurationMs - trackRoundedMs).abs() < 1000;
+      final reconciledDurationMs = isCoarseTrackPlaceholder
+          ? _expectedDurationMs
+          : reconcileDurationMs(
+              expectedMs: _expectedDurationMs,
+              reportedMs: backendState.durationMs,
+            );
 
       state = state.copyWith(
         status: backendState.status,
         isLoadingStream: isLoading,
-        durationMs: backendState.durationMs > 0
-            ? backendState.durationMs
+        durationMs: reconciledDurationMs > 0
+            ? reconciledDurationMs
             : state.durationMs,
         errorMessage: isError ? backendState.errorMessage : null,
         clearErrorMessage: !isError,
@@ -100,7 +116,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
 
     _positionSub = _backend.positionMsStream.listen((posMs) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || _suppressBackendEvents) return;
       ref.read(playerPositionNotifierProvider).value = posMs;
       if ((posMs - _lastStatePositionSyncMs).abs() >= 250 || posMs == 0) {
         _lastStatePositionSyncMs = posMs;
@@ -109,7 +125,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
 
     _completedSub = _backend.completedStream.listen((_) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || _suppressBackendEvents) return;
       unawaited(_handleTrackCompleted());
     });
 
@@ -221,12 +237,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     _streamRecoveryAttempts = 0;
     _recoveringStream = false;
+    _suppressBackendEvents = true;
+    _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _activeStreamInfo = null;
     _rawLyricsOutcome = null;
     _activeOverrideUrl = overrideStreamUrl;
     _activeFallbackUrl = fallbackStreamUrl;
     _lastStatePositionSyncMs = 0;
     ref.read(playerPositionNotifierProvider).value = 0;
+    if (state.isPlaying) {
+      unawaited(_backend.pause());
+    }
 
     final nextQueue = _buildInitialQueue(track, explicitQueue: queue);
     final nextIndex = nextQueue.indexWhere((t) => t.videoId == track.videoId);
@@ -298,11 +319,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeCancelToken = CancelToken();
     _streamRecoveryAttempts = 0;
     _recoveringStream = false;
+    _suppressBackendEvents = true;
+    _expectedDurationMs = 0;
     _activeStreamInfo = null;
     _activeOverrideUrl = demo.manifest.audioPath;
     _activeFallbackUrl = demo.manifest.fallbackAudioPath;
     _lastStatePositionSyncMs = 0;
     ref.read(playerPositionNotifierProvider).value = 0;
+    if (state.isPlaying) {
+      unawaited(_backend.pause());
+    }
 
     final localOutcome = LyricsFetchOutcome(
       document: lyricsDoc,
@@ -581,6 +607,51 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
   }
 
+  YtmTrack _applyResolvedStreamDuration(
+    YtmTrack track,
+    YtmStreamInfo streamInfo,
+  ) {
+    final streamDurMs = streamInfo.effectiveDurationMs;
+    if (streamDurMs <= 0) {
+      return track;
+    }
+    _expectedDurationMs = streamDurMs;
+    var effectiveTrack = track;
+    var nextQueue = state.queue;
+    if (effectiveTrack.durationSeconds == null ||
+        effectiveTrack.durationSeconds! <= 0) {
+      effectiveTrack = effectiveTrack.copyWith(
+        durationSeconds: (streamDurMs / 1000).round(),
+      );
+      final idx = state.currentIndex;
+      if (idx >= 0 &&
+          idx < nextQueue.length &&
+          nextQueue[idx].videoId == effectiveTrack.videoId) {
+        nextQueue = [...nextQueue]..[idx] = effectiveTrack;
+      }
+    }
+    state = state.copyWith(queue: nextQueue, durationMs: streamDurMs);
+    return effectiveTrack;
+  }
+
+  ({String url, String? fallbackUrl}) _selectPlaybackUrls(
+    YtmStreamInfo streamInfo, {
+    String? explicitFallback,
+  }) {
+    if (kIsWeb && streamInfo.hlsUrl != null && streamInfo.hlsUrl!.isNotEmpty) {
+      return (
+        url: YtmInnerTubeClient.resolveHlsPlaybackUrl(streamInfo.hlsUrl!),
+        fallbackUrl:
+            explicitFallback ??
+            YtmInnerTubeClient.resolvePlaybackUrl(streamInfo.url),
+      );
+    }
+    return (
+      url: YtmInnerTubeClient.resolvePlaybackUrl(streamInfo.url),
+      fallbackUrl: explicitFallback,
+    );
+  }
+
   Future<void> _resolveAndStartAudio({
     required int generation,
     required YtmTrack track,
@@ -591,6 +662,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     try {
       String urlToPlay;
       Map<String, String> headers = const {};
+      var effectiveTrack = track;
+      var effectiveFallback = fallbackStreamUrl;
 
       if (overrideStreamUrl != null && overrideStreamUrl.isNotEmpty) {
         urlToPlay = overrideStreamUrl;
@@ -601,6 +674,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
         if (!ref.mounted || generation != _playbackGeneration) return;
         if (streamInfo == null) {
+          _suppressBackendEvents = false;
           state = state.copyWith(
             status: PlayerPlaybackStatus.error,
             isLoadingStream: false,
@@ -609,17 +683,24 @@ class PlayerController extends Notifier<PlayerQueueState> {
           return;
         }
         _activeStreamInfo = streamInfo;
-        urlToPlay = YtmInnerTubeClient.resolvePlaybackUrl(streamInfo.url);
+        effectiveTrack = _applyResolvedStreamDuration(track, streamInfo);
+        final selected = _selectPlaybackUrls(
+          streamInfo,
+          explicitFallback: fallbackStreamUrl,
+        );
+        urlToPlay = selected.url;
+        effectiveFallback = selected.fallbackUrl;
         headers = streamInfo.headers;
       }
 
       if (!ref.mounted || generation != _playbackGeneration) return;
+      _suppressBackendEvents = false;
       await _backend.setVolume(state.volume);
       await _backend.setAudioSource(
         url: urlToPlay,
-        track: track,
+        track: effectiveTrack,
         headers: headers,
-        fallbackUrl: fallbackStreamUrl,
+        fallbackUrl: effectiveFallback,
       );
       await Future<void>.microtask(() {});
       if (!ref.mounted ||
@@ -630,6 +711,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       await _backend.play();
     } on DioException catch (e) {
+      if (generation == _playbackGeneration) {
+        _suppressBackendEvents = false;
+      }
       if (e.type == DioExceptionType.cancel ||
           !ref.mounted ||
           generation != _playbackGeneration) {
@@ -641,6 +725,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
         errorMessage: '音声ストリームの読み込みに失敗しました: ${e.message ?? e.type.name}',
       );
     } catch (e) {
+      if (generation == _playbackGeneration) {
+        _suppressBackendEvents = false;
+      }
       if (!ref.mounted || generation != _playbackGeneration) return;
       state = state.copyWith(
         status: PlayerPlaybackStatus.error,
@@ -747,8 +834,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!ref.mounted || generation != _playbackGeneration) return;
 
       if (!preserveExplicitQueue && watchNext.queue.isNotEmpty) {
+        final activeTrack = state.currentTrack;
+        final headTrack =
+            (activeTrack != null && activeTrack.videoId == track.videoId)
+            ? activeTrack
+            : track;
         final merged = <YtmTrack>[
-          track,
+          headTrack,
           for (final item in watchNext.queue)
             if (item.videoId.isNotEmpty && item.videoId != track.videoId) item,
         ];
@@ -811,13 +903,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       _activeStreamInfo = refreshed;
-      final resolvedUrl = YtmInnerTubeClient.resolvePlaybackUrl(refreshed.url);
+      final effectiveTrack = _applyResolvedStreamDuration(track, refreshed);
+      final selected = _selectPlaybackUrls(
+        refreshed,
+        explicitFallback: _activeFallbackUrl,
+      );
+      _suppressBackendEvents = false;
       await _backend.setAudioSource(
-        url: resolvedUrl,
-        track: track,
+        url: selected.url,
+        track: effectiveTrack,
         headers: refreshed.headers,
         initialPositionMs: resumePos,
-        fallbackUrl: _activeFallbackUrl,
+        fallbackUrl: selected.fallbackUrl,
       );
       if (ref.mounted && generation == _playbackGeneration) {
         await _backend.play();

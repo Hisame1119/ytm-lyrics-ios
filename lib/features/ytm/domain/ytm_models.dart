@@ -202,6 +202,8 @@ class YtmStreamInfo {
     required this.mimeType,
     required this.bitrate,
     this.durationSeconds,
+    this.durationMs,
+    this.hlsUrl,
     this.expiresAt,
     this.isHls = false,
     this.headers = const {},
@@ -212,9 +214,15 @@ class YtmStreamInfo {
   final String mimeType;
   final int bitrate;
   final int? durationSeconds;
+  final int? durationMs;
+  final String? hlsUrl;
   final DateTime? expiresAt;
   final bool isHls;
   final Map<String, String> headers;
+
+  int get effectiveDurationMs => (durationMs != null && durationMs! > 0)
+      ? durationMs!
+      : ((durationSeconds ?? 0) > 0 ? durationSeconds! * 1000 : 0);
 
   bool get isExpired {
     final exp = expiresAt;

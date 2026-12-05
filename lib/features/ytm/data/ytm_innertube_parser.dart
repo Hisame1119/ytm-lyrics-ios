@@ -342,6 +342,8 @@ class YtmInnerTubeParser {
     final durationSeconds = int.tryParse(
       _asString(videoDetails?['lengthSeconds']) ?? '',
     );
+    final rawHls = _asString(streamingData['hlsManifestUrl'])?.trim();
+    final hlsUrl = (rawHls != null && rawHls.isNotEmpty) ? rawHls : null;
 
     final candidates = <Map<String, dynamic>>[];
     for (final fmt in _asList(streamingData['adaptiveFormats'])) {
@@ -370,26 +372,49 @@ class YtmInnerTubeParser {
 
       final best = candidates.first;
       final url = _asString(best['url'])!;
+      final rawApprox = best['approxDurationMs'];
+      final approxMs = switch (rawApprox) {
+        num n => n.toInt(),
+        String s => int.tryParse(s.trim()),
+        _ => null,
+      };
+      final resolvedDurationMs = (approxMs != null && approxMs > 0)
+          ? approxMs
+          : (durationSeconds != null && durationSeconds > 0
+                ? durationSeconds * 1000
+                : null);
+      final resolvedDurationSeconds =
+          durationSeconds ??
+          (resolvedDurationMs != null
+              ? (resolvedDurationMs / 1000).round()
+              : null);
       return YtmStreamInfo(
         videoId: requestedVideoId,
         url: url,
         mimeType: _asString(best['mimeType']) ?? 'audio/mp4',
         bitrate: (best['bitrate'] as num?)?.toInt() ?? 0,
-        durationSeconds: durationSeconds,
+        durationSeconds: resolvedDurationSeconds,
+        durationMs: resolvedDurationMs,
+        hlsUrl: hlsUrl,
         expiresAt: parseStreamExpiry(url),
         isHls: false,
         headers: headers,
       );
     }
 
-    final hlsUrl = _asString(streamingData['hlsManifestUrl']);
-    if (hlsUrl != null && hlsUrl.isNotEmpty) {
+    if (hlsUrl != null) {
+      final resolvedDurationMs =
+          (durationSeconds != null && durationSeconds > 0)
+          ? durationSeconds * 1000
+          : null;
       return YtmStreamInfo(
         videoId: requestedVideoId,
         url: hlsUrl,
         mimeType: 'application/x-mpegURL',
         bitrate: 0,
         durationSeconds: durationSeconds,
+        durationMs: resolvedDurationMs,
+        hlsUrl: hlsUrl,
         expiresAt: parseStreamExpiry(hlsUrl),
         isHls: true,
         headers: headers,
@@ -399,10 +424,59 @@ class YtmInnerTubeParser {
     return null;
   }
 
-  /// ストリーム URL の `expire` クエリパラメータから失効時刻を復元する。
+  /// HLS マスタープレイリストから音声専用メディアプレイリスト URL を抽出する。
+  static String? extractBestHlsAudioPlaylistUrl(
+    String masterM3u8, {
+    String? baseUrl,
+  }) {
+    String? bestUrl;
+    int? bestGroupRank;
+    final uriRegex = RegExp(r'URI="([^"]+)"');
+    final groupRegex = RegExp(r'GROUP-ID="([^"]+)"');
+
+    for (final rawLine in masterM3u8.split('\n')) {
+      final line = rawLine.trim();
+      if (!line.startsWith('#EXT-X-MEDIA:') || !line.contains('TYPE=AUDIO')) {
+        continue;
+      }
+      final uriMatch = uriRegex.firstMatch(line);
+      if (uriMatch == null) continue;
+      final rawUri = uriMatch.group(1)?.trim() ?? '';
+      if (rawUri.isEmpty) continue;
+
+      String resolved = rawUri;
+      if (baseUrl != null && baseUrl.isNotEmpty) {
+        final base = Uri.tryParse(baseUrl);
+        if (base != null) {
+          resolved = base.resolve(rawUri).toString();
+        }
+      }
+
+      final groupId = groupRegex.firstMatch(line)?.group(1)?.trim();
+      if (groupId == '234') {
+        return resolved;
+      }
+
+      final numericGroup = groupId == null ? null : int.tryParse(groupId);
+      if (numericGroup != null) {
+        if (bestGroupRank == null || numericGroup >= bestGroupRank) {
+          bestGroupRank = numericGroup;
+          bestUrl = resolved;
+        }
+      } else if (bestGroupRank == null) {
+        bestUrl = resolved;
+      }
+    }
+
+    return bestUrl;
+  }
+
+  /// ストリーム URL の `expire` クエリまたは `/expire/<epoch>/` パスから失効時刻を復元する。
   static DateTime? parseStreamExpiry(String url) {
     final uri = Uri.tryParse(url);
-    final rawExpire = uri?.queryParameters['expire'];
+    final rawExpire =
+        uri?.queryParameters['expire'] ??
+        RegExp(r'/expire/(\d+)').firstMatch(url)?.group(1);
     final epochSec = rawExpire == null ? null : int.tryParse(rawExpire);
     if (epochSec == null || epochSec <= 0) {
       return null;

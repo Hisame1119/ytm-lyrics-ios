@@ -124,6 +124,13 @@ class MockAudioBackend implements AudioBackend {
     _positionController.add(_positionMs);
   }
 
+  /// テスト用: メタデータ由来の総再生時間を通知する。
+  void simulateDuration(int durationMs) {
+    if (_disposed) return;
+    _durationMs = durationMs;
+    _emitState();
+  }
+
   void _emitState() {
     if (!_stateController.isClosed) {
       _stateController.add(

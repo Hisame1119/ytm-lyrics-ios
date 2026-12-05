@@ -5,6 +5,11 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
+import {
+  detectSegmentContentType,
+  rewriteHlsMediaPlaylist,
+  selectBestAudioPlaylistUrl,
+} from './hls_proxy.mjs';
 import { createServerAuthManager } from './server_auth.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -176,6 +181,23 @@ function isAllowedStreamHostname(hostname) {
   return ALLOWED_STREAM_HOST_SUFFIXES.some(
     (suffix) => lower === suffix || lower.endsWith('.' + suffix),
   );
+}
+
+function parseAllowedHttpsStreamUrl(rawUrl) {
+  let targetUrl;
+  try {
+    targetUrl = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (
+    targetUrl.protocol !== 'https:' ||
+    !targetUrl.hostname ||
+    !isAllowedStreamHostname(targetUrl.hostname)
+  ) {
+    return { forbidden: true, url: targetUrl };
+  }
+  return { forbidden: false, url: targetUrl };
 }
 
 function writeApiCorsHeaders(extra = {}) {
@@ -437,6 +459,166 @@ async function handleYtmProxy(req, res, parsedUrl) {
   }
 }
 
+async function writeChunkWithBackpressure(res, chunk) {
+  if (res.writableEnded || res.destroyed) {
+    return false;
+  }
+  const canContinue = res.write(Buffer.from(chunk));
+  if (canContinue) {
+    return true;
+  }
+  await new Promise((resolve) => {
+    const cleanup = () => {
+      res.removeListener('drain', cleanup);
+      res.removeListener('close', cleanup);
+      res.removeListener('error', cleanup);
+      resolve();
+    };
+    res.once('drain', cleanup);
+    res.once('close', cleanup);
+    res.once('error', cleanup);
+  });
+  return !res.writableEnded && !res.destroyed;
+}
+
+async function handleHlsProxy(req, res, parsedUrl) {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    res.writeHead(204, writeApiCorsHeaders());
+    res.end();
+    return;
+  }
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(
+      405,
+      writeApiCorsHeaders({
+        Allow: 'GET, HEAD, OPTIONS',
+        'Content-Type': 'text/plain; charset=utf-8',
+      }),
+    );
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  const targetRaw = parsedUrl.searchParams.get('url');
+  if (!targetRaw) {
+    res.writeHead(
+      400,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Missing url query parameter');
+    return;
+  }
+
+  const parsedTarget = parseAllowedHttpsStreamUrl(targetRaw);
+  if (!parsedTarget) {
+    res.writeHead(
+      400,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Invalid url query parameter');
+    return;
+  }
+  if (parsedTarget.forbidden) {
+    res.writeHead(
+      403,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Forbidden stream host');
+    return;
+  }
+
+  const controller = new AbortController();
+  const abortUpstream = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  res.on('close', abortUpstream);
+
+  const upstreamHeaders = {
+    'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_STREAM_UA,
+    Accept: '*/*',
+  };
+
+  try {
+    const masterResp = await fetch(parsedTarget.url.toString(), {
+      method: 'GET',
+      headers: upstreamHeaders,
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!masterResp.ok) {
+      res.writeHead(
+        masterResp.status,
+        writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+      );
+      res.end('Upstream HLS master fetch failed');
+      return;
+    }
+
+    const masterText = await masterResp.text();
+    let mediaBaseUrl = parsedTarget.url.toString();
+    let mediaText = masterText;
+
+    const audioPlaylistUrl = selectBestAudioPlaylistUrl(masterText, mediaBaseUrl);
+    if (audioPlaylistUrl) {
+      const parsedAudio = parseAllowedHttpsStreamUrl(audioPlaylistUrl);
+      if (!parsedAudio || parsedAudio.forbidden) {
+        res.writeHead(
+          403,
+          writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+        );
+        res.end('Forbidden HLS playlist host');
+        return;
+      }
+      const mediaResp = await fetch(parsedAudio.url.toString(), {
+        method: 'GET',
+        headers: upstreamHeaders,
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!mediaResp.ok) {
+        res.writeHead(
+          mediaResp.status,
+          writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+        );
+        res.end('Upstream HLS audio playlist fetch failed');
+        return;
+      }
+      mediaBaseUrl = parsedAudio.url.toString();
+      mediaText = await mediaResp.text();
+    }
+
+    const rewritten = rewriteHlsMediaPlaylist(mediaText, mediaBaseUrl, {
+      isAllowedUrl: (candidate) => {
+        const check = parseAllowedHttpsStreamUrl(candidate);
+        return Boolean(check && !check.forbidden);
+      },
+    });
+    const body = Buffer.from(rewritten, 'utf8');
+    res.writeHead(
+      200,
+      writeApiCorsHeaders({
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Content-Length': String(body.length),
+      }),
+    );
+    if (method === 'HEAD') {
+      res.end();
+      return;
+    }
+    res.end(body);
+  } catch (err) {
+    if (res.writableEnded || err?.name === 'AbortError') return;
+    res.writeHead(
+      502,
+      writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    );
+    res.end('Upstream HLS request failed');
+  }
+}
+
 async function handleStreamProxy(req, res, parsedUrl) {
   const method = (req.method || 'GET').toUpperCase();
   if (method === 'OPTIONS') {
@@ -466,10 +648,8 @@ async function handleStreamProxy(req, res, parsedUrl) {
     return;
   }
 
-  let targetUrl;
-  try {
-    targetUrl = new URL(targetRaw);
-  } catch {
+  const parsedTarget = parseAllowedHttpsStreamUrl(targetRaw);
+  if (!parsedTarget) {
     res.writeHead(
       400,
       writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
@@ -477,12 +657,7 @@ async function handleStreamProxy(req, res, parsedUrl) {
     res.end('Invalid url query parameter');
     return;
   }
-
-  if (
-    targetUrl.protocol !== 'https:' ||
-    !targetUrl.hostname ||
-    !isAllowedStreamHostname(targetUrl.hostname)
-  ) {
+  if (parsedTarget.forbidden) {
     res.writeHead(
       403,
       writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
@@ -490,6 +665,9 @@ async function handleStreamProxy(req, res, parsedUrl) {
     res.end('Forbidden stream host');
     return;
   }
+
+  const targetUrl = parsedTarget.url;
+  const isSegmentRoute = parsedUrl.pathname === '/api/stream-proxy/seg.aac';
 
   const upstreamHeaders = {
     'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_STREAM_UA,
@@ -522,9 +700,15 @@ async function handleStreamProxy(req, res, parsedUrl) {
       targetHostLower === 'googleusercontent.com' ||
       targetHostLower.endsWith('.googleusercontent.com');
 
+    const upstreamCt = upstream.headers.get('content-type');
+    const cleanedUpstreamCt = (upstreamCt || '').split(';')[0].trim().toLowerCase();
+    const needsSegmentSniff =
+      isSegmentRoute && (!cleanedUpstreamCt || cleanedUpstreamCt === 'application/octet-stream');
+
     const responseHeaders = writeApiCorsHeaders({
-      'Content-Type':
-        upstream.headers.get('content-type') || 'application/octet-stream',
+      'Content-Type': isSegmentRoute
+        ? detectSegmentContentType(null, upstreamCt, 'audio/aac')
+        : upstreamCt || 'application/octet-stream',
       'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
       'Cache-Control': isImageHost
         ? 'private, max-age=600'
@@ -537,12 +721,64 @@ async function handleStreamProxy(req, res, parsedUrl) {
       }
     }
 
-    res.writeHead(upstream.status, responseHeaders);
     if (method === 'HEAD' || !upstream.body) {
+      res.writeHead(upstream.status, responseHeaders);
       res.end();
       return;
     }
 
+    if (needsSegmentSniff) {
+      const reader = upstream.body.getReader();
+      try {
+        const firstRead = await reader.read();
+        const firstChunk = firstRead.done ? null : firstRead.value;
+        responseHeaders['Content-Type'] = detectSegmentContentType(
+          firstChunk,
+          upstreamCt,
+          'audio/aac',
+        );
+        res.writeHead(upstream.status, responseHeaders);
+
+        if (firstChunk && firstChunk.length > 0) {
+          const ok = await writeChunkWithBackpressure(res, firstChunk);
+          if (!ok) {
+            await reader.cancel();
+            return;
+          }
+        }
+
+        while (!firstRead.done) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.length > 0) {
+            const ok = await writeChunkWithBackpressure(res, value);
+            if (!ok) {
+              await reader.cancel();
+              return;
+            }
+          }
+        }
+        if (!res.writableEnded) {
+          res.end();
+        }
+      } catch (streamErr) {
+        try {
+          await reader.cancel();
+        } catch {}
+        if (!res.headersSent && streamErr?.name !== 'AbortError') {
+          res.writeHead(
+            502,
+            writeApiCorsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+          );
+          res.end('Upstream segment stream failed');
+        } else if (!res.writableEnded) {
+          res.destroy();
+        }
+      }
+      return;
+    }
+
+    res.writeHead(upstream.status, responseHeaders);
     const nodeStream = Readable.fromWeb(upstream.body);
     nodeStream.on('error', () => {
       if (!res.writableEnded) {
@@ -572,7 +808,17 @@ const server = http.createServer(async (req, res) => {
     await handleAuthApi(req, res, parsedUrl);
     return;
   }
-  if (parsedUrl.pathname === '/api/stream-proxy') {
+  if (
+    parsedUrl.pathname === '/api/hls-proxy' ||
+    parsedUrl.pathname === '/api/hls-proxy/audio.m3u8'
+  ) {
+    await handleHlsProxy(req, res, parsedUrl);
+    return;
+  }
+  if (
+    parsedUrl.pathname === '/api/stream-proxy' ||
+    parsedUrl.pathname === '/api/stream-proxy/seg.aac'
+  ) {
     await handleStreamProxy(req, res, parsedUrl);
     return;
   }

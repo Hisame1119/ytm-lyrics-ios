@@ -27,6 +27,15 @@ class _PlayerTestAdapter implements HttpClientAdapter {
     if (result is DioException) {
       throw result;
     }
+    if (result is String) {
+      return ResponseBody.fromString(
+        result,
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/vnd.apple.mpegurl'],
+        },
+      );
+    }
 
     return ResponseBody.fromString(
       jsonEncode(result),
@@ -178,5 +187,104 @@ void main() {
 
     expect(seenClients, ['VISIONOS', 'IOS']);
     expect(info?.url, contains('tag=ios_recovered'));
+  });
+
+  test('preferNativeHls resolves GROUP-ID="234" audio playlist and falls back to itag 140 on error', () async {
+    final okAdapter = _PlayerTestAdapter((options, body) {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_hls'},
+        };
+      }
+      if (options.path.contains('master.m3u8')) {
+        return '''
+#EXTM3U
+#EXT-X-MEDIA:URI="https://manifest.googlevideo.com/audio_233.m3u8",TYPE=AUDIO,GROUP-ID="233",DEFAULT=YES
+#EXT-X-MEDIA:URI="https://manifest.googlevideo.com/expire/1900000999/audio_234.m3u8",TYPE=AUDIO,GROUP-ID="234",DEFAULT=NO
+''';
+      }
+      return {
+        'playabilityStatus': {'status': 'OK'},
+        'videoDetails': {'lengthSeconds': '239'},
+        'streamingData': {
+          'hlsManifestUrl':
+              'https://manifest.googlevideo.com/expire/1900000888/master.m3u8',
+          'adaptiveFormats': [
+            {
+              'itag': 140,
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 131072,
+              'approxDurationMs': '239373',
+              'url': 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=140',
+            },
+          ],
+        },
+      };
+    });
+
+    final hlsClient = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = okAdapter,
+      isWeb: false,
+      preferNativeHls: true,
+    );
+    final hlsInfo = await hlsClient.resolveAudioStream('vid_hls_native');
+    expect(hlsInfo, isNotNull);
+    expect(hlsInfo!.isHls, isTrue);
+    expect(
+      hlsInfo.url,
+      'https://manifest.googlevideo.com/expire/1900000999/audio_234.m3u8',
+    );
+    expect(hlsInfo.durationMs, 239373);
+    expect(hlsInfo.durationSeconds, 239);
+
+    // Master playlist fetch fails -> gracefully falls back to itag 140
+    final failAdapter = _PlayerTestAdapter((options, body) {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_hls_fb'},
+        };
+      }
+      if (options.path.contains('master.m3u8')) {
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+        );
+      }
+      return {
+        'playabilityStatus': {'status': 'OK'},
+        'videoDetails': {'lengthSeconds': '239'},
+        'streamingData': {
+          'hlsManifestUrl':
+              'https://manifest.googlevideo.com/expire/1900000888/master.m3u8',
+          'adaptiveFormats': [
+            {
+              'itag': 140,
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 131072,
+              'approxDurationMs': '239373',
+              'url': 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=140',
+            },
+          ],
+        },
+      };
+    });
+    final fbClient = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = failAdapter,
+      isWeb: false,
+      preferNativeHls: true,
+    );
+    final fbInfo = await fbClient.resolveAudioStream('vid_hls_fb');
+    expect(fbInfo, isNotNull);
+    expect(fbInfo!.isHls, isFalse);
+    expect(fbInfo.url, contains('itag=140'));
+    expect(fbInfo.durationMs, 239373);
+
+    expect(
+      YtmInnerTubeClient.resolveHlsPlaybackUrl(
+        'https://manifest.googlevideo.com/master.m3u8?a=1',
+        isWeb: true,
+      ),
+      '/api/hls-proxy/audio.m3u8?url=https%3A%2F%2Fmanifest.googlevideo.com%2Fmaster.m3u8%3Fa%3D1',
+    );
   });
 }

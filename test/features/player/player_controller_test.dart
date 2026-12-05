@@ -366,4 +366,80 @@ void main() {
       'cyberpunk synth',
     ]);
   });
+
+  test('reconcileDurationMs rejects bogus fragment or 2x container durations', () {
+    // Expect ~239s (239373ms) -> reject 10s fragment & 2x 478s double duration
+    expect(reconcileDurationMs(expectedMs: 239373, reportedMs: 10000), 239373);
+    expect(reconcileDurationMs(expectedMs: 239373, reportedMs: 478746), 239373);
+    expect(reconcileDurationMs(expectedMs: 239373, reportedMs: 0), 239373);
+    // Accept close container duration within +-5s / +-15%
+    expect(reconcileDurationMs(expectedMs: 239373, reportedMs: 239360), 239360);
+    // When no API expectation (e.g. local demo), accept reported container duration
+    expect(reconcileDurationMs(expectedMs: 0, reportedMs: 194500), 194500);
+  });
+
+  test('playTrack backfills Home track duration from streamInfo and ignores bogus backend durations', () async {
+    final homeFakeApi = _HomeDurationFakeYtmApiClient();
+    final homeMockBackend = MockAudioBackend();
+    final homeContainer = ProviderContainer(
+      overrides: [
+        ytmInnerTubeClientProvider.overrideWithValue(homeFakeApi),
+        audioBackendProvider.overrideWithValue(homeMockBackend),
+        lyricsRepositoryProvider.overrideWithValue(
+          LyricsRepository(providers: [fakeLyrics]),
+        ),
+        lyricsTranslationServiceProvider.overrideWithValue(
+          _NoOpLyricsTranslationService(),
+        ),
+      ],
+    );
+    addTearDown(homeContainer.dispose);
+
+    const homeTrack = YtmTrack(
+      videoId: 'home_vid',
+      title: 'Home Pick',
+      artist: 'Home Artist',
+    );
+    final controller = homeContainer.read(playerControllerProvider.notifier);
+
+    await controller.playTrack(homeTrack, fetchWatchNextContext: false);
+    await _flushMicrotasks();
+
+    var state = homeContainer.read(playerControllerProvider);
+    expect(state.durationMs, 239373);
+    expect(state.currentTrack?.durationSeconds, 239);
+
+    // Bogus 10s fragment and 480s 2x durations must be ignored
+    homeMockBackend.simulateDuration(10000);
+    await _flushMicrotasks();
+    expect(homeContainer.read(playerControllerProvider).durationMs, 239373);
+
+    homeMockBackend.simulateDuration(480000);
+    await _flushMicrotasks();
+    expect(homeContainer.read(playerControllerProvider).durationMs, 239373);
+
+    // Plausible exact VOD duration (239.36s) should refine cleanly
+    homeMockBackend.simulateDuration(239360);
+    await _flushMicrotasks();
+    state = homeContainer.read(playerControllerProvider);
+    expect(state.durationMs, 239360);
+  });
+}
+
+class _HomeDurationFakeYtmApiClient extends _FakeYtmApiClient {
+  @override
+  Future<YtmStreamInfo?> resolveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    return YtmStreamInfo(
+      videoId: videoId,
+      url: 'https://rr1.googlevideo.com/videoplayback?v=$videoId',
+      mimeType: 'audio/mp4',
+      bitrate: 131072,
+      durationSeconds: 239,
+      durationMs: 239373,
+      expiresAt: DateTime.now().add(const Duration(hours: 6)),
+    );
+  }
 }

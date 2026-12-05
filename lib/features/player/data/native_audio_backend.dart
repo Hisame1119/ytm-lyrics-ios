@@ -31,6 +31,7 @@ class NativeAudioBackend implements AudioBackend {
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
 
+  int _expectedDurationMs = 0;
   int _durationMs = 0;
   int _positionMs = 0;
   bool _disposed = false;
@@ -116,7 +117,10 @@ class NativeAudioBackend implements AudioBackend {
 
     _durationSub = handler.player.durationStream.listen((dur) {
       if (_disposed || dur == null) return;
-      _durationMs = dur.inMilliseconds;
+      _durationMs = reconcileDurationMs(
+        expectedMs: _expectedDurationMs,
+        reportedMs: dur.inMilliseconds,
+      );
       final processing = handler.player.processingState;
       final status = processing == ProcessingState.ready
           ? (handler.player.playing
@@ -183,7 +187,8 @@ class NativeAudioBackend implements AudioBackend {
   }) async {
     if (_disposed) return;
     _completedEmittedForTrack = false;
-    _durationMs = (track.durationSeconds ?? 0) * 1000;
+    _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
+    _durationMs = _expectedDurationMs;
     _positionMs = initialPositionMs;
     if (!_stateController.isClosed) {
       _stateController.add(
@@ -204,7 +209,10 @@ class NativeAudioBackend implements AudioBackend {
         headers: headers,
         initialPositionMs: initialPositionMs,
       );
-      _durationMs = handler.player.duration?.inMilliseconds ?? _durationMs;
+      _durationMs = reconcileDurationMs(
+        expectedMs: _expectedDurationMs,
+        reportedMs: handler.player.duration?.inMilliseconds ?? 0,
+      );
       if (!_stateController.isClosed) {
         _stateController.add(
           AudioBackendState(
@@ -295,8 +303,17 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     player.playbackEventStream.map(_transformEvent).pipe(playbackState);
     player.durationStream.listen((duration) {
       final current = mediaItem.value;
-      if (current != null && duration != null && current.duration != duration) {
-        mediaItem.add(current.copyWith(duration: duration));
+      if (current != null && duration != null) {
+        final reconciledMs = reconcileDurationMs(
+          expectedMs: _expectedDurationMs,
+          reportedMs: duration.inMilliseconds,
+        );
+        if (reconciledMs > 0) {
+          final reconciledDur = Duration(milliseconds: reconciledMs);
+          if (current.duration != reconciledDur) {
+            mediaItem.add(current.copyWith(duration: reconciledDur));
+          }
+        }
       }
     });
     _bindAudioSessionEvents();
@@ -305,6 +322,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer player = AudioPlayer();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
+  int _expectedDurationMs = 0;
   double _userVolume = 0.85;
   bool _resumeAfterInterruption = false;
 
@@ -353,6 +371,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     required Map<String, String> headers,
     required int initialPositionMs,
   }) async {
+    _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     mediaItem.add(
       MediaItem(
         id: track.videoId.isEmpty ? url : track.videoId,

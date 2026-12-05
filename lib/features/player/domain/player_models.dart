@@ -23,6 +23,22 @@ enum PlayerRepeatMode {
 /// バックエンドの再生状態。
 enum PlayerPlaybackStatus { idle, loading, playing, paused, completed, error }
 
+/// バックエンド報告値と期待値（API メタデータ）から安全な総再生時間（ms）を決定する。
+int reconcileDurationMs({required int expectedMs, required int reportedMs}) {
+  if (reportedMs <= 0) {
+    return expectedMs > 0 ? expectedMs : 0;
+  }
+  if (expectedMs <= 0) {
+    return reportedMs;
+  }
+  final diffMs = (reportedMs - expectedMs).abs();
+  final ratio = reportedMs / expectedMs;
+  if (diffMs <= 5000 || (ratio >= 0.85 && ratio <= 1.15)) {
+    return reportedMs;
+  }
+  return expectedMs;
+}
+
 /// オーディオバックエンドが通知するスナップショット状態。
 class AudioBackendState {
   const AudioBackendState({

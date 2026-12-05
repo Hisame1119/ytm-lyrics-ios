@@ -13,7 +13,10 @@ class WebAudioBackend implements AudioBackend {
   WebAudioBackend({LocalAudioPlayer? player})
     : _player = player ?? createLocalAudioPlayer() {
     _player.onMetadataLoaded = (durationMs) {
-      _durationMs = durationMs;
+      _durationMs = reconcileDurationMs(
+        expectedMs: _expectedDurationMs,
+        reportedMs: durationMs,
+      );
       _emitState();
     };
     _player.onPlaybackStateChanged = (playing) {
@@ -53,6 +56,7 @@ class WebAudioBackend implements AudioBackend {
 
   Timer? _positionTimer;
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
+  int _expectedDurationMs = 0;
   int _durationMs = 0;
   String? _errorMessage;
   bool _disposed = false;
@@ -87,7 +91,8 @@ class WebAudioBackend implements AudioBackend {
     _stopPositionTicker();
     _errorMessage = null;
     _status = PlayerPlaybackStatus.loading;
-    _durationMs = (track.durationSeconds ?? 0) * 1000;
+    _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
+    _durationMs = _expectedDurationMs;
     _emitState();
 
     await _player.loadUrl(url, fallbackUrl: fallbackUrl);
@@ -101,9 +106,10 @@ class WebAudioBackend implements AudioBackend {
       return;
     }
 
-    if (_player.durationMs > 0) {
-      _durationMs = _player.durationMs;
-    }
+    _durationMs = reconcileDurationMs(
+      expectedMs: _expectedDurationMs,
+      reportedMs: _player.durationMs,
+    );
     if (initialPositionMs > 0) {
       _player.seekToMs(initialPositionMs);
     }

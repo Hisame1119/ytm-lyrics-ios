@@ -518,5 +518,58 @@ void main() {
         );
       },
     );
+    test('parsePlayerStream extracts approxDurationMs, hlsUrl, and /expire/ path expiry', () {
+      final json = {
+        'playabilityStatus': {'status': 'OK'},
+        'streamingData': {
+          'hlsManifestUrl': 'https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1900000123/source/youtube/file/index.m3u8',
+          'adaptiveFormats': [
+            {
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 131072,
+              'approxDurationMs': '239373',
+              'url': 'https://rr1.googlevideo.com/videoplayback/expire/1900000456/itag/140',
+            },
+          ],
+        },
+      };
+
+      final stream = YtmInnerTubeParser.parsePlayerStream(
+        json,
+        requestedVideoId: 'vid_dur',
+      );
+      expect(stream, isNotNull);
+      expect(stream!.durationMs, 239373);
+      expect(stream.durationSeconds, 239);
+      expect(stream.effectiveDurationMs, 239373);
+      expect(
+        stream.hlsUrl,
+        'https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1900000123/source/youtube/file/index.m3u8',
+      );
+      expect(
+        stream.expiresAt,
+        DateTime.fromMillisecondsSinceEpoch(1900000456 * 1000, isUtc: true),
+      );
+      expect(
+        YtmInnerTubeParser.parseStreamExpiry(stream.hlsUrl!),
+        DateTime.fromMillisecondsSinceEpoch(1900000123 * 1000, isUtc: true),
+      );
+    });
+
+    test('extractBestHlsAudioPlaylistUrl selects GROUP-ID="234" from master playlist', () {
+      const master = '''
+#EXTM3U
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-MEDIA:URI="/audio_233.m3u8",TYPE=AUDIO,GROUP-ID="233",DEFAULT=YES
+#EXT-X-MEDIA:URI="https://manifest.googlevideo.com/audio_234.m3u8",TYPE=AUDIO,GROUP-ID="234",DEFAULT=NO
+''';
+      expect(
+        YtmInnerTubeParser.extractBestHlsAudioPlaylistUrl(
+          master,
+          baseUrl: 'https://manifest.googlevideo.com/master.m3u8',
+        ),
+        'https://manifest.googlevideo.com/audio_234.m3u8',
+      );
+    });
   });
 }

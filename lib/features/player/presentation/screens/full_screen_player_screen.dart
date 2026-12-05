@@ -38,16 +38,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   int _previousTabIndex = 1;
   int _selectedTabIndex = 1; // デフォルトは「歌詞」
   double? _draggingSliderMs;
+  String? _lastTrackVideoId;
 
   @override
   void initState() {
     super.initState();
     _syncTicker = createTicker((_) {
-      if (!mounted) return;
-      final isPlaying = ref.read(
-        playerControllerProvider.select((s) => s.isPlaying),
-      );
-      if (!isPlaying) return;
+      if (!mounted || _draggingSliderMs != null) return;
+      final playerState = ref.read(playerControllerProvider);
+      if (!playerState.isPlaying || playerState.isLoadingStream) return;
       final backendPos = ref.read(audioBackendProvider).currentPositionMs;
       ref.read(playerPositionNotifierProvider).value = backendPos;
     });
@@ -310,6 +309,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _syncTickerState(playerState.isPlaying);
 
     final track = playerState.currentTrack;
+    if (track?.videoId != _lastTrackVideoId) {
+      _lastTrackVideoId = track?.videoId;
+      _draggingSliderMs = null;
+    }
     if (track == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('プレイヤー')),
@@ -1016,11 +1019,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return ValueListenableBuilder<int>(
       valueListenable: positionNotifier,
       builder: (context, posMs, _) {
-        final maxMs = durationMs > 0 ? durationMs.toDouble() : 1.0;
-        final currentVal = (_draggingSliderMs ?? posMs.toDouble()).clamp(
-          0.0,
-          maxMs,
-        );
+        final hasDuration = durationMs > 0;
+        final maxMs = hasDuration ? durationMs.toDouble() : 1.0;
+        final sliderVal = hasDuration
+            ? (_draggingSliderMs ?? posMs.toDouble()).clamp(0.0, maxMs)
+            : 0.0;
+        final displayPosMs = hasDuration
+            ? sliderVal.round()
+            : (posMs < 0 ? 0 : posMs);
 
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -1035,12 +1041,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 thumbColor: Colors.white,
               ),
               child: Slider(
-                value: currentVal,
+                value: sliderVal,
                 max: maxMs,
-                onChanged: durationMs > 0
+                onChanged: hasDuration
                     ? (val) => setState(() => _draggingSliderMs = val)
                     : null,
-                onChangeEnd: durationMs > 0
+                onChangeEnd: hasDuration
                     ? (val) {
                         setState(() => _draggingSliderMs = null);
                         unawaited(controller.seekToMs(val.round()));
@@ -1054,7 +1060,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    _formatTimeMs(currentVal.round()),
+                    _formatTimeMs(displayPosMs),
                     style: TextStyle(
                       fontSize: 11,
                       color: Colors.white.withValues(alpha: 0.72),

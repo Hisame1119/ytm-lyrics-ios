@@ -63,9 +63,16 @@ abstract interface class YtmApiClient {
 
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient implements YtmApiClient {
-  YtmInnerTubeClient({Dio? dio, bool? isWeb, this._credentialsProvider})
-    : _dio = dio ?? Dio(),
-      _isWeb = isWeb ?? kIsWeb;
+  YtmInnerTubeClient({
+    Dio? dio,
+    bool? isWeb,
+    bool? preferNativeHls,
+    this._credentialsProvider,
+  }) : _dio = dio ?? Dio(),
+       _isWeb = isWeb ?? kIsWeb,
+       _preferNativeHls =
+           preferNativeHls ??
+           (!(isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.iOS);
 
   static const String webRemixClientVersion = '1.20250101.01.00';
   static const String webRemixUserAgent =
@@ -81,6 +88,7 @@ class YtmInnerTubeClient implements YtmApiClient {
 
   final Dio _dio;
   final bool _isWeb;
+  final bool _preferNativeHls;
   final YtmAuthCredentials? Function()? _credentialsProvider;
   String? _visitorData;
 
@@ -97,6 +105,23 @@ class YtmInnerTubeClient implements YtmApiClient {
     final host = uri.host.toLowerCase();
     if (host == 'googlevideo.com' || host.endsWith('.googlevideo.com')) {
       return '/api/stream-proxy?url=${Uri.encodeQueryComponent(trimmed)}';
+    }
+    return trimmed;
+  }
+
+  /// HLS マスタープレイリスト URL を Web 実行時のみ音声専用 HLS プロキシへ変換する。
+  static String resolveHlsPlaybackUrl(String rawUrl, {bool isWeb = kIsWeb}) {
+    final trimmed = rawUrl.trim();
+    if (!isWeb || trimmed.isEmpty) {
+      return trimmed;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.scheme != 'https') {
+      return trimmed;
+    }
+    final host = uri.host.toLowerCase();
+    if (host == 'googlevideo.com' || host.endsWith('.googlevideo.com')) {
+      return '/api/hls-proxy/audio.m3u8?url=${Uri.encodeQueryComponent(trimmed)}';
     }
     return trimmed;
   }
@@ -268,6 +293,15 @@ class YtmInnerTubeClient implements YtmApiClient {
       cancelToken: cancelToken,
     );
     if (visionOs != null) {
+      if (_preferNativeHls && !visionOs.isHls && visionOs.hlsUrl != null) {
+        final hlsAudio = await _resolveNativeHlsAudioStream(
+          visionOs,
+          cancelToken: cancelToken,
+        );
+        if (hlsAudio != null) {
+          return hlsAudio;
+        }
+      }
       return visionOs;
     }
 
@@ -286,6 +320,56 @@ class YtmInnerTubeClient implements YtmApiClient {
       swallowNonCancelErrors: false,
       cancelToken: cancelToken,
     );
+  }
+
+  Future<YtmStreamInfo?> _resolveNativeHlsAudioStream(
+    YtmStreamInfo visionOs, {
+    CancelToken? cancelToken,
+  }) async {
+    final masterUrl = visionOs.hlsUrl?.trim();
+    if (masterUrl == null || masterUrl.isEmpty) {
+      return null;
+    }
+    try {
+      final response = await _dio.get<String>(
+        masterUrl,
+        options: Options(
+          headers: const {'User-Agent': visionOsUserAgent},
+          responseType: ResponseType.plain,
+        ),
+        cancelToken: cancelToken,
+      );
+      final body = response.data;
+      if (body == null || body.isEmpty) {
+        return null;
+      }
+      final audioUrl = YtmInnerTubeParser.extractBestHlsAudioPlaylistUrl(
+        body,
+        baseUrl: masterUrl,
+      );
+      if (audioUrl == null || audioUrl.isEmpty) {
+        return null;
+      }
+      return YtmStreamInfo(
+        videoId: visionOs.videoId,
+        url: audioUrl,
+        mimeType: 'application/vnd.apple.mpegurl',
+        bitrate: visionOs.bitrate,
+        durationSeconds: visionOs.durationSeconds,
+        durationMs: visionOs.durationMs,
+        hlsUrl: audioUrl,
+        expiresAt:
+            YtmInnerTubeParser.parseStreamExpiry(audioUrl) ??
+            visionOs.expiresAt,
+        isHls: true,
+        headers: visionOs.headers,
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<YtmStreamInfo?> _requestPlayerStream({

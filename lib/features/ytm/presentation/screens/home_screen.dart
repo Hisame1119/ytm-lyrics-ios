@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
@@ -51,11 +50,6 @@ class HomeScreen extends ConsumerWidget {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: '検索',
-            onPressed: () => context.push('/search'),
-            icon: const Icon(Icons.search_rounded),
-          ),
           IconButton(
             tooltip: '更新',
             onPressed: () => ref.invalidate(ytmHomeShelvesProvider),
@@ -153,10 +147,10 @@ class HomeScreen extends ConsumerWidget {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              FilledButton.icon(
+              IconButton.filledTonal(
+                tooltip: '再読み込み',
                 onPressed: () => ref.invalidate(ytmHomeShelvesProvider),
                 icon: const Icon(Icons.refresh_rounded),
-                label: const Text('再読み込み'),
               ),
             ],
           ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
+import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import 'ytm_artwork.dart';
@@ -13,17 +14,19 @@ import 'ytm_track_tile.dart';
 /// 棚レイアウトの表示スタイル。
 enum YtmShelfLayout { carousel, list }
 
-/// Home / Explore / Related 画面で使用する棚セクションウィジェット。
+/// Home / Search / Related 画面で使用する棚セクションウィジェット。
 class YtmShelfSection extends ConsumerWidget {
   const YtmShelfSection({
     super.key,
     required this.shelf,
     this.layout = YtmShelfLayout.carousel,
+    this.openPlayerOnPlay = true,
     this.onTrackPlayed,
   });
 
   final YtmShelf shelf;
   final YtmShelfLayout layout;
+  final bool openPlayerOnPlay;
   final VoidCallback? onTrackPlayed;
 
   @override
@@ -41,7 +44,7 @@ class YtmShelfSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+          padding: const EdgeInsets.fromLTRB(16, 16, 8, 10),
           child: Row(
             children: [
               Expanded(
@@ -56,7 +59,8 @@ class YtmShelfSection extends ConsumerWidget {
                 ),
               ),
               if (shelf.browseId != null && shelf.browseId!.isNotEmpty)
-                TextButton(
+                IconButton(
+                  tooltip: 'すべて表示',
                   onPressed: () {
                     unawaited(
                       showYtmBrowseSheet(
@@ -67,7 +71,7 @@ class YtmShelfSection extends ConsumerWidget {
                       ),
                     );
                   },
-                  child: const Text('すべて表示'),
+                  icon: const Icon(Icons.chevron_right_rounded),
                 ),
             ],
           ),
@@ -82,7 +86,8 @@ class YtmShelfSection extends ConsumerWidget {
                   child: YtmTrackTile(
                     track: shelf.items[i],
                     queueContext: playableItems,
-                    onTap: shelf.items[i].isPlayable
+                    openPlayerOnPlay: openPlayerOnPlay,
+                    onTap: (shelf.items[i].isPlayable && onTrackPlayed != null)
                         ? () {
                             unawaited(
                               ref
@@ -115,6 +120,7 @@ class YtmShelfSection extends ConsumerWidget {
                   child: _ShelfCarouselCard(
                     item: item,
                     queueContext: playableItems,
+                    openPlayerOnPlay: openPlayerOnPlay,
                     onTrackPlayed: onTrackPlayed,
                   ),
                 );
@@ -126,19 +132,36 @@ class YtmShelfSection extends ConsumerWidget {
   }
 }
 
-class _ShelfCarouselCard extends ConsumerWidget {
+class _ShelfCarouselCard extends ConsumerStatefulWidget {
   const _ShelfCarouselCard({
     required this.item,
     required this.queueContext,
+    required this.openPlayerOnPlay,
     this.onTrackPlayed,
   });
 
   final YtmTrack item;
   final List<YtmTrack> queueContext;
+  final bool openPlayerOnPlay;
   final VoidCallback? onTrackPlayed;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ShelfCarouselCard> createState() => _ShelfCarouselCardState();
+}
+
+class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
+  final Object _heroTag = Object();
+  final GlobalKey _artworkKey = GlobalKey();
+
+  Rect? _measureArtworkRect() {
+    final box = _artworkKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
     final currentVideoId = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack?.videoId),
     );
@@ -146,6 +169,18 @@ class _ShelfCarouselCard extends ConsumerWidget {
     final sub = item.artist.isNotEmpty
         ? item.artist
         : (item.subtitle?.trim() ?? '');
+
+    final artwork = KeyedSubtree(
+      key: _artworkKey,
+      child: YtmArtwork(
+        artworkUrl: item.artworkUrl,
+        size: 134,
+        borderRadius: BorderRadius.circular(12),
+        fallbackIcon: item.isCollection
+            ? Icons.album_rounded
+            : Icons.music_note_rounded,
+      ),
+    );
 
     return TactileScaleTap(
       pressedScale: 0.96,
@@ -159,17 +194,26 @@ class _ShelfCarouselCard extends ConsumerWidget {
                   context,
                   title: item.title,
                   browseId: item.browseId!,
+                  artworkUrl: item.artworkUrl,
+                  subtitle: sub,
+                  heroTag: _heroTag,
                 ),
               );
               return;
             }
             if (item.isPlayable) {
+              final rect = _measureArtworkRect();
               unawaited(
                 ref
                     .read(playerControllerProvider.notifier)
-                    .playTrack(item, queue: queueContext),
+                    .playTrack(item, queue: widget.queueContext),
               );
-              onTrackPlayed?.call();
+              if (widget.openPlayerOnPlay) {
+                ref
+                    .read(playerOverlayControllerProvider)
+                    .expand(fromArtworkRect: rect, fromRadius: 12.0);
+              }
+              widget.onTrackPlayed?.call();
             }
           },
           borderRadius: BorderRadius.circular(12),
@@ -180,14 +224,9 @@ class _ShelfCarouselCard extends ConsumerWidget {
               children: [
                 Stack(
                   children: [
-                    YtmArtwork(
-                      artworkUrl: item.artworkUrl,
-                      size: 134,
-                      borderRadius: BorderRadius.circular(12),
-                      fallbackIcon: item.isCollection
-                          ? Icons.album_rounded
-                          : Icons.music_note_rounded,
-                    ),
+                    item.isCollection
+                        ? Hero(tag: _heroTag, child: artwork)
+                        : artwork,
                     if (isCurrent)
                       Positioned.fill(
                         child: DecoratedBox(

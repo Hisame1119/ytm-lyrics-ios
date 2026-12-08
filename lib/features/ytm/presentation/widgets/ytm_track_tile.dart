@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import 'ytm_artwork.dart';
@@ -10,14 +11,15 @@ import 'ytm_browse_sheet.dart';
 
 enum _TrackMenuAction { playNext, addToQueue, toggleLike }
 
-/// YouTube Music の楽曲・コレクション 1 行表示タイル。
-class YtmTrackTile extends ConsumerWidget {
+/// YouTube Music の楽曲・コレクション 1 行表示タイル（サムネイル飛行遷移対応）。
+class YtmTrackTile extends ConsumerStatefulWidget {
   const YtmTrackTile({
     super.key,
     required this.track,
     this.queueContext,
     this.onTap,
     this.trailingWidget,
+    this.openPlayerOnPlay = true,
     this.contentPadding = const EdgeInsets.symmetric(
       horizontal: 16,
       vertical: 6,
@@ -28,10 +30,26 @@ class YtmTrackTile extends ConsumerWidget {
   final List<YtmTrack>? queueContext;
   final VoidCallback? onTap;
   final Widget? trailingWidget;
+  final bool openPlayerOnPlay;
   final EdgeInsetsGeometry contentPadding;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<YtmTrackTile> createState() => _YtmTrackTileState();
+}
+
+class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
+  final Object _heroTag = Object();
+  final GlobalKey _artworkKey = GlobalKey();
+
+  Rect? _measureArtworkRect() {
+    final box = _artworkKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final track = widget.track;
     final currentVideoId = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack?.videoId),
     );
@@ -41,25 +59,32 @@ class YtmTrackTile extends ConsumerWidget {
       ),
     );
     final isPlaying = track.isPlayable && currentVideoId == track.videoId;
-    final subtitleText = _buildSubtitle();
+    final subtitleText = _buildSubtitle(track);
+
+    final artwork = KeyedSubtree(
+      key: _artworkKey,
+      child: YtmArtwork(
+        artworkUrl: track.artworkUrl,
+        size: 52,
+        fallbackIcon: track.isCollection
+            ? Icons.album_rounded
+            : Icons.music_note_rounded,
+      ),
+    );
 
     return InkWell(
-      onTap: onTap ?? () => _handleDefaultTap(context, ref),
+      onTap: widget.onTap ?? () => _handleDefaultTap(context, subtitleText),
       borderRadius: BorderRadius.circular(10),
       child: Padding(
-        padding: contentPadding,
+        padding: widget.contentPadding,
         child: Row(
           children: [
             Stack(
               alignment: Alignment.center,
               children: [
-                YtmArtwork(
-                  artworkUrl: track.artworkUrl,
-                  size: 52,
-                  fallbackIcon: track.isCollection
-                      ? Icons.album_rounded
-                      : Icons.music_note_rounded,
-                ),
+                track.isCollection
+                    ? Hero(tag: _heroTag, child: artwork)
+                    : artwork,
                 if (isPlaying)
                   Container(
                     width: 52,
@@ -105,8 +130,8 @@ class YtmTrackTile extends ConsumerWidget {
                 ],
               ),
             ),
-            if (trailingWidget != null)
-              trailingWidget!
+            if (widget.trailingWidget != null)
+              widget.trailingWidget!
             else if (track.isPlayable)
               PopupMenuButton<_TrackMenuAction>(
                 icon: Icon(
@@ -114,7 +139,7 @@ class YtmTrackTile extends ConsumerWidget {
                   color: Colors.white.withValues(alpha: 0.68),
                 ),
                 tooltip: 'メニュー',
-                onSelected: (action) => _handleMenuAction(ref, action),
+                onSelected: (action) => _handleMenuAction(action),
                 itemBuilder: (_) => [
                   const PopupMenuItem(
                     value: _TrackMenuAction.playNext,
@@ -165,7 +190,7 @@ class YtmTrackTile extends ConsumerWidget {
     );
   }
 
-  String _buildSubtitle() {
+  String _buildSubtitle(YtmTrack track) {
     final parts = <String>[
       if (track.artist.isNotEmpty) track.artist,
       if (track.album != null && track.album!.isNotEmpty) track.album!,
@@ -177,28 +202,39 @@ class YtmTrackTile extends ConsumerWidget {
     return track.subtitle?.trim() ?? '';
   }
 
-  void _handleDefaultTap(BuildContext context, WidgetRef ref) {
+  void _handleDefaultTap(BuildContext context, String subtitleText) {
+    final track = widget.track;
     if (track.isCollection && track.browseId != null) {
       unawaited(
         showYtmBrowseSheet(
           context,
           title: track.title,
           browseId: track.browseId!,
+          artworkUrl: track.artworkUrl,
+          subtitle: subtitleText,
+          heroTag: _heroTag,
         ),
       );
       return;
     }
     if (track.isPlayable) {
+      final rect = _measureArtworkRect();
       unawaited(
         ref
             .read(playerControllerProvider.notifier)
-            .playTrack(track, queue: queueContext),
+            .playTrack(track, queue: widget.queueContext),
       );
+      if (widget.openPlayerOnPlay) {
+        ref
+            .read(playerOverlayControllerProvider)
+            .expand(fromArtworkRect: rect, fromRadius: 8.0);
+      }
     }
   }
 
-  void _handleMenuAction(WidgetRef ref, _TrackMenuAction action) {
+  void _handleMenuAction(_TrackMenuAction action) {
     final controller = ref.read(playerControllerProvider.notifier);
+    final track = widget.track;
     switch (action) {
       case _TrackMenuAction.playNext:
         controller.enqueueNext(track);

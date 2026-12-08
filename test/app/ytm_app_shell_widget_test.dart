@@ -23,6 +23,7 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
   static const _song1 = YtmTrack(
@@ -39,11 +40,18 @@ class _WidgetTestYtmClient implements YtmApiClient {
     album: 'MorningLP',
     durationSeconds: 210,
   );
+  static const _album1 = YtmTrack(
+    videoId: '',
+    title: 'Neon Album',
+    artist: 'TestWave',
+    browseId: 'MPRE_neon',
+  );
 
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async {
     return const [
       YtmShelf(title: 'クイックピック', items: [_song1, _song2]),
+      YtmShelf(title: 'おすすめアルバム', items: [_album1]),
     ];
   }
 
@@ -311,51 +319,73 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   expect(find.text('クイックピック'), findsOneWidget);
   expect(find.text('Midnight Velocity'), findsOneWidget);
 
-  // Explore タブへ切り替え
-  await tester.tap(find.text('探索'));
-  await _pumpFrames(tester);
+  // 検索タブへ切り替え（空クエリ時は発見棚が表示され、検索欄に直接入力できる）
+  await tester.tap(find.byKey(const Key('nav_tab_search')));
+  await _pumpFrames(tester, count: 8);
   expect(find.text('トップチャート'), findsOneWidget);
 
-  // Library タブへ切り替え
-  await tester.tap(find.text('ライブラリ'));
-  await _pumpFrames(tester);
-  expect(find.text('いいねした曲'), findsOneWidget);
-
-  // Search 画面を開き検索・再生
-  await tester.tap(find.byTooltip('検索').last);
-  await _pumpFrames(tester);
   await tester.enterText(find.byType(TextField), 'velocity');
   await tester.testTextInput.receiveAction(TextInputAction.search);
-  await _pumpFrames(tester);
+  await _pumpFrames(tester, count: 6);
 
   expect(find.text('Midnight Velocity'), findsWidgets);
   await tester.tap(find.text('Midnight Velocity').first);
-  await _pumpFrames(tester);
+  await _pumpFrames(tester, count: 10);
 
-  // MiniPlayer 出現確認 & タップで FullScreenPlayerScreen 展開
-  expect(find.byType(MiniPlayer), findsOneWidget);
-  await tester.tap(find.byType(MiniPlayer));
-  await _pumpFrames(tester, count: 8);
-
+  // サムネイル飛行遷移で全画面プレイヤーが開き、初期状態では歌詞非表示（YTM 風）
   expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+  expect(find.byType(LyricsView), findsNothing);
+
+  // 歌詞アイコンで歌詞を表示（Better Lyrics ビュー + アイコンツールバー）
+  await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+  await _pumpFrames(tester, count: 8);
   expect(find.byType(LyricsView), findsOneWidget);
-  expect(find.text('Unison・単語・音節同期'), findsOneWidget);
+  expect(find.byTooltip('対訳'), findsOneWidget);
+  expect(find.byTooltip('読み・ローマ字'), findsOneWidget);
+  expect(find.byTooltip('省電力モード'), findsOneWidget);
   final lyricsWidget = tester.widget<LyricsView>(find.byType(LyricsView));
   expect(lyricsWidget.document.lines.first.text, 'Racing through neon nights');
   expect(find.text('TestCurator'), findsOneWidget);
 
-  // 3 タブ切替（「次の曲」→「関連」→「歌詞」）
-  await tester.tap(find.text('次の曲'));
-  await _pumpFrames(tester);
+  // 歌詞アイコン再タップで通常プレイヤーへ戻す
+  await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+  await _pumpFrames(tester, count: 8);
+  expect(find.byType(LyricsView), findsNothing);
+
+  // 再生キュー・関連アイコンでドロワーを開き切り替え
+  await tester.tap(find.byKey(const Key('player_queue_btn')));
+  await _pumpFrames(tester, count: 8);
+  expect(find.byKey(const Key('drawer_tab_queue_btn')), findsOneWidget);
   expect(find.text('Dawn Horizon'), findsWidgets);
 
-  await tester.tap(find.text('関連'));
-  await _pumpFrames(tester);
+  await tester.tap(find.byKey(const Key('drawer_tab_related_btn')));
+  await _pumpFrames(tester, count: 8);
   expect(find.text('関連ピックアップ'), findsOneWidget);
 
-  await tester.tap(find.text('歌詞'));
-  await _pumpFrames(tester);
-  expect(find.byType(LyricsView), findsOneWidget);
+  await tester.tap(find.byTooltip('キューを閉じる'));
+  await _pumpFrames(tester, count: 8);
+
+  // 全画面プレイヤーを格納するとミニプレイヤーが常駐する
+  await tester.tap(find.byTooltip('閉じる'));
+  await _pumpFrames(tester, count: 10);
+  expect(find.byType(FullScreenPlayerScreen), findsNothing);
+  expect(find.byType(MiniPlayer), findsOneWidget);
+
+  // ライブラリタブやサブ画面（設定）遷移中でもミニプレイヤーは継続表示される
+  await tester.tap(find.byKey(const Key('nav_tab_library')));
+  await _pumpFrames(tester, count: 8);
+  expect(find.text('いいねした曲'), findsOneWidget);
+  expect(find.byType(MiniPlayer), findsOneWidget);
+
+  await tester.tap(find.byTooltip('設定・アカウント').last);
+  await _pumpFrames(tester, count: 8);
+  expect(find.text('設定・アカウント'), findsOneWidget);
+  expect(find.byType(MiniPlayer), findsOneWidget);
+
+  // ミニプレイヤーをタップで再び全画面展開
+  await tester.tap(find.byType(MiniPlayer));
+  await _pumpFrames(tester, count: 10);
+  expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
 
   expect(tester.takeException(), isNull);
 }
@@ -366,7 +396,7 @@ void main() {
   });
 
   testWidgets(
-    'navigates Home/Explore/Library/Search/MiniPlayer/Player at desktop 800x600',
+    'navigates Home/Search/Library/MiniPlayer/Player at desktop 800x600',
     (tester) async {
       tester.view.physicalSize = const Size(800, 600);
       tester.view.devicePixelRatio = 1.0;
@@ -392,6 +422,87 @@ void main() {
     await _exerciseFullNavigationFlow(tester);
   });
 
+  testWidgets(
+    'supports interactive swipe gestures for tabs, MiniPlayer, artwork track skip, queue drawer, and collection Hero',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      // アルバムカードタップで Hero 付きコレクション詳細へ遷移し戻れる
+      await tester.scrollUntilVisible(
+        find.text('Neon Album'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Neon Album'));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(YtmCollectionScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('戻る'));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(YtmCollectionScreen), findsNothing);
+
+      // 横スワイプで ホーム -> 検索 -> ホーム に追従切替
+      await tester.fling(
+        find.byType(PageView).first,
+        const Offset(-320, 0),
+        900,
+      );
+      await _pumpFrames(tester, count: 10);
+      expect(find.text('トップチャート'), findsOneWidget);
+
+      await tester.fling(
+        find.byType(PageView).first,
+        const Offset(320, 0),
+        900,
+      );
+      await _pumpFrames(tester, count: 10);
+      expect(find.text('クイックピック'), findsOneWidget);
+
+      // 曲再生 -> 閉じる -> ミニプレイヤーから上スワイプで再展開
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+
+      await tester.tap(find.byTooltip('閉じる'));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(MiniPlayer), findsOneWidget);
+
+      await tester.fling(find.byType(MiniPlayer), const Offset(0, -320), 900);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+
+      // サムネイル左スワイプで次の曲へ切り替え
+      final artworkPager = find.byKey(const Key('player_artwork_pageview'));
+      expect(artworkPager, findsOneWidget);
+      await tester.fling(artworkPager, const Offset(-260, 0), 900);
+      await _pumpFrames(tester, count: 10);
+      expect(find.text('Dawn Horizon'), findsWidgets);
+
+      // 上スワイプで再生キューを開き閉じる
+      await tester.fling(artworkPager, const Offset(0, -280), 900);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('drawer_tab_queue_btn')), findsOneWidget);
+      await tester.tap(find.byTooltip('キューを閉じる'));
+      await _pumpFrames(tester, count: 8);
+
+      // 下スワイプでミニプレイヤーへ収納
+      await tester.fling(artworkPager, const Offset(0, 340), 900);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsNothing);
+      expect(find.byType(MiniPlayer), findsOneWidget);
+
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('opens LyricsPlaygroundScreen from Library utility card', (
     tester,
   ) async {
@@ -399,8 +510,8 @@ void main() {
     await tester.pumpWidget(_buildTestApp(backend));
     await _pumpFrames(tester);
 
-    await tester.tap(find.text('ライブラリ'));
-    await _pumpFrames(tester);
+    await tester.tap(find.byKey(const Key('nav_tab_library')));
+    await _pumpFrames(tester, count: 8);
 
     await tester.tap(find.text('歌詞プレイグラウンド'));
     await _pumpFrames(tester, count: 8);
@@ -470,7 +581,7 @@ void main() {
     await tester.pumpWidget(_buildTestApp(backend, authStore: signedInStore));
     await _pumpFrames(tester);
 
-    await tester.tap(find.text('ライブラリ'));
+    await tester.tap(find.byKey(const Key('nav_tab_library')));
     await _pumpFrames(tester, count: 8);
 
     expect(find.text('Test Listener'), findsOneWidget);
@@ -509,9 +620,8 @@ void main() {
     await _pumpFrames(tester);
 
     await tester.tap(find.text('Midnight Velocity').first);
-    await _pumpFrames(tester);
-    await tester.tap(find.byType(MiniPlayer));
-    await _pumpFrames(tester, count: 8);
+    await _pumpFrames(tester, count: 10);
+    expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
 
     await tester.tap(find.byTooltip('歌詞設定'));
     await _pumpFrames(tester, count: 6);
@@ -520,7 +630,7 @@ void main() {
     expect(find.text('-50ms'), findsOneWidget);
     expect(find.text('+10ms'), findsOneWidget);
     expect(find.byKey(const Key('lyrics_offset_slider')), findsOneWidget);
-    expect(find.text('再取得'), findsOneWidget);
+    expect(find.byTooltip('再取得'), findsWidgets);
 
     await tester.tap(find.text('+10ms'));
     await _pumpFrames(tester);

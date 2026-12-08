@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/presentation/audio/local_demo_loader.dart';
+import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -42,7 +43,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       }
       await ref.read(playerControllerProvider.notifier).playLocalDemo(demo);
       if (mounted) {
-        context.push('/player');
+        ref.read(playerOverlayControllerProvider).expand();
       }
     } catch (e) {
       if (mounted) {
@@ -76,14 +77,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           'ライブラリ',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
-        actions: [
-          IconButton(
-            tooltip: '検索',
-            onPressed: () => context.push('/search'),
-            icon: const Icon(Icons.search_rounded),
-          ),
-          const AccountSettingsButton(),
-        ],
+        actions: const [AccountSettingsButton()],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -131,14 +125,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       _buildSectionHeader(
                         context,
                         title: 'YouTube Music の高評価した曲',
-                        trailing: TextButton.icon(
+                        trailing: IconButton(
+                          tooltip: 'すべて再生',
                           onPressed: () => unawaited(
                             ref
                                 .read(playerControllerProvider.notifier)
                                 .playQueue(songs),
                           ),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: const Text('すべて再生'),
+                          icon: const Icon(
+                            Icons.play_circle_filled_rounded,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                       for (final song in songs.take(20))
@@ -153,7 +150,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               context,
               title: 'いいねした曲',
               trailing: likedTracks.isNotEmpty
-                  ? TextButton.icon(
+                  ? IconButton(
+                      tooltip: 'すべて再生',
                       onPressed: () {
                         unawaited(
                           ref
@@ -161,8 +159,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               .playQueue(likedTracks),
                         );
                       },
-                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                      label: const Text('すべて再生'),
+                      icon: const Icon(
+                        Icons.play_circle_filled_rounded,
+                        color: Colors.white,
+                      ),
                     )
                   : null,
             ),

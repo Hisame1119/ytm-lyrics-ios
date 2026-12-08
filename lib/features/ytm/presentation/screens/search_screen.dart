@@ -4,13 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
+import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
-import '../../../player/presentation/widgets/mini_player.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
+import '../widgets/account_settings_button.dart';
+import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 
-/// YouTube Music 検索画面（履歴・フィルタ切替対応）。
+/// 検索タブ画面（検索欄直結・アイコンフィルタ・履歴・未入力時のおすすめ発見棚）。
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
 
@@ -20,6 +22,7 @@ class SearchScreen extends ConsumerStatefulWidget {
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   final TextEditingController _queryController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   YtmSearchFilter _filter = YtmSearchFilter.songs;
   List<YtmTrack> _results = const [];
   bool _hasSearched = false;
@@ -30,6 +33,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void dispose() {
     _queryController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -74,67 +78,128 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
+  IconData _filterIcon(YtmSearchFilter f) {
+    return switch (f) {
+      YtmSearchFilter.all => Icons.grid_view_rounded,
+      YtmSearchFilter.songs => Icons.music_note_rounded,
+      YtmSearchFilter.videos => Icons.smart_display_outlined,
+      YtmSearchFilter.albums => Icons.album_outlined,
+      YtmSearchFilter.playlists => Icons.playlist_play_rounded,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(searchTabFocusTriggerProvider, (prev, next) {
+      if (prev == next) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchFocusNode.canRequestFocus) {
+          _searchFocusNode.requestFocus();
+        }
+      });
+    });
+
     final searchHistory = ref.watch(
       playerControllerProvider.select((s) => s.searchHistory),
     );
+    final exploreAsync = ref.watch(ytmExploreShelvesProvider);
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 4,
-        title: TextField(
-          controller: _queryController,
-          textInputAction: TextInputAction.search,
-          style: const TextStyle(color: Colors.white),
-          decoration: InputDecoration(
-            hintText: '曲、アーティスト、アルバムを検索',
-            hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
-            border: InputBorder.none,
+        titleSpacing: 14,
+        title: Container(
+          height: 42,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1A1A22),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
           ),
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (value) => unawaited(_executeSearch(value)),
+          child: Row(
+            children: [
+              const SizedBox(width: 12),
+              Icon(
+                Icons.search_rounded,
+                size: 20,
+                color: Colors.white.withValues(alpha: 0.65),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _queryController,
+                  focusNode: _searchFocusNode,
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(color: Colors.white, fontSize: 14.5),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    hintText: '曲、アーティスト、アルバムを検索',
+                    hintStyle: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.48),
+                      fontSize: 14,
+                    ),
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (val) {
+                    setState(() {
+                      if (val.trim().isEmpty && _hasSearched) {
+                        _hasSearched = false;
+                        _results = const [];
+                        _errorMessage = null;
+                      }
+                    });
+                  },
+                  onSubmitted: (value) => unawaited(_executeSearch(value)),
+                ),
+              ),
+              if (_queryController.text.isNotEmpty)
+                IconButton(
+                  tooltip: 'クリア',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 34,
+                    minHeight: 34,
+                  ),
+                  onPressed: () {
+                    _queryController.clear();
+                    setState(() {
+                      _hasSearched = false;
+                      _results = const [];
+                      _errorMessage = null;
+                    });
+                  },
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+              IconButton(
+                tooltip: '検索実行',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                onPressed: () =>
+                    unawaited(_executeSearch(_queryController.text)),
+                icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          if (_queryController.text.isNotEmpty)
-            IconButton(
-              tooltip: 'クリア',
-              onPressed: () {
-                _queryController.clear();
-                setState(() {
-                  _hasSearched = false;
-                  _results = const [];
-                  _errorMessage = null;
-                });
-              },
-              icon: const Icon(Icons.close_rounded),
-            ),
-          IconButton(
-            tooltip: '検索実行',
-            onPressed: () => unawaited(_executeSearch(_queryController.text)),
-            icon: const Icon(Icons.search_rounded),
-          ),
-        ],
+        actions: const [AccountSettingsButton()],
       ),
       body: Column(
         children: [
-          _buildFilterChips(),
+          _buildFilterBar(),
           const Divider(height: 1),
           Expanded(
             child: SmoothContentSwitcher(
               alignment: Alignment.topCenter,
               child: _hasSearched
                   ? _buildSearchResultsBody()
-                  : _buildHistoryBody(searchHistory),
+                  : _buildDiscoveryAndHistoryBody(searchHistory, exploreAsync),
             ),
           ),
-          const SafeArea(top: false, child: MiniPlayer()),
         ],
       ),
     );
   }
 
-  Widget _buildFilterChips() {
+  Widget _buildFilterBar() {
     return SizedBox(
       height: 50,
       child: ListView.separated(
@@ -145,79 +210,161 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         itemBuilder: (context, index) {
           final f = YtmSearchFilter.values[index];
           final selected = f == _filter;
-          return ChoiceChip(
-            label: Text(f.label),
+          return Semantics(
+            label: f.label,
+            button: true,
             selected: selected,
-            onSelected: (_) {
-              if (_filter == f) return;
-              setState(() => _filter = f);
-              if (_queryController.text.trim().isNotEmpty) {
-                unawaited(_executeSearch(_queryController.text));
-              }
-            },
+            child: Tooltip(
+              message: f.label,
+              child: Material(
+                color: selected
+                    ? const Color(0xFFFF0033).withValues(alpha: 0.24)
+                    : Colors.white.withValues(alpha: 0.08),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  side: BorderSide(
+                    color: selected
+                        ? const Color(0xFFFF4D6D).withValues(alpha: 0.6)
+                        : Colors.white.withValues(alpha: 0.12),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () {
+                    if (_filter == f) return;
+                    setState(() => _filter = f);
+                    if (_queryController.text.trim().isNotEmpty) {
+                      unawaited(_executeSearch(_queryController.text));
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                    child: Icon(
+                      _filterIcon(f),
+                      size: 18,
+                      color: selected ? Colors.white : Colors.white70,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           );
         },
       ),
     );
   }
 
-  Widget _buildHistoryBody(List<String> history) {
-    if (history.isEmpty) {
-      return Center(
-        key: const ValueKey('search_history_empty'),
-        child: Text(
-          'キーワードを入力して YouTube Music を検索します',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: Colors.white.withValues(alpha: 0.6)),
-        ),
-      );
-    }
-
-    return ListView(
-      key: ValueKey<int>(history.length),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '最近の検索',
-                  style: Theme.of(context).textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
+  Widget _buildDiscoveryAndHistoryBody(
+    List<String> history,
+    AsyncValue<List<YtmShelf>> exploreAsync,
+  ) {
+    return RefreshIndicator(
+      key: ValueKey<String>('search_idle_${history.length}'),
+      onRefresh: () async {
+        ref.invalidate(ytmExploreShelvesProvider);
+        await ref.read(ytmExploreShelvesProvider.future).catchError((_) {
+          return const <YtmShelf>[];
+        });
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          if (history.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 8, 2),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.history_rounded,
+                    size: 18,
+                    color: Colors.white70,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '最近の検索',
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'すべて削除',
+                    onPressed: () => unawaited(
+                      ref
+                          .read(playerControllerProvider.notifier)
+                          .clearSearchHistory(),
+                    ),
+                    icon: const Icon(Icons.delete_sweep_rounded, size: 20),
+                  ),
+                ],
               ),
-              TextButton(
-                onPressed: () => unawaited(
-                  ref
-                      .read(playerControllerProvider.notifier)
-                      .clearSearchHistory(),
-                ),
-                child: const Text('すべて削除'),
-              ),
-            ],
-          ),
-        ),
-        for (final term in history)
-          ListTile(
-            leading: const Icon(Icons.history_rounded),
-            title: Text(term),
-            trailing: IconButton(
-              tooltip: '履歴から削除',
-              onPressed: () => unawaited(
-                ref
-                    .read(playerControllerProvider.notifier)
-                    .removeSearchQuery(term),
-              ),
-              icon: const Icon(Icons.close_rounded, size: 18),
             ),
-            onTap: () {
-              _queryController.text = term;
-              unawaited(_executeSearch(term));
-            },
+            for (final term in history)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.history_rounded, size: 20),
+                title: Text(term),
+                trailing: IconButton(
+                  tooltip: '履歴から削除',
+                  onPressed: () => unawaited(
+                    ref
+                        .read(playerControllerProvider.notifier)
+                        .removeSearchQuery(term),
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+                onTap: () {
+                  _queryController.text = term;
+                  unawaited(_executeSearch(term));
+                },
+              ),
+            const Divider(height: 16, color: Colors.white12),
+          ],
+          exploreAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (err, _) => Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.explore_off_rounded,
+                    size: 40,
+                    color: Colors.white.withValues(alpha: 0.6),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'おすすめ発見棚を読み込めませんでした',
+                    style: Theme.of(context).textTheme.titleSmall,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 10),
+                  IconButton.filledTonal(
+                    tooltip: '再読み込み',
+                    onPressed: () => ref.invalidate(ytmExploreShelvesProvider),
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                ],
+              ),
+            ),
+            data: (shelves) => Column(
+              children: [
+                for (var i = 0; i < shelves.length; i++)
+                  StaggeredFadeSlide(
+                    index: i.clamp(0, 6),
+                    child: YtmShelfSection(shelf: shelves[i]),
+                  ),
+              ],
+            ),
           ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -238,10 +385,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             children: [
               Text(_errorMessage!, textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              FilledButton(
+              IconButton.filledTonal(
+                tooltip: '再試行',
                 onPressed: () =>
                     unawaited(_executeSearch(_queryController.text)),
-                child: const Text('再試行'),
+                icon: const Icon(Icons.refresh_rounded),
               ),
             ],
           ),

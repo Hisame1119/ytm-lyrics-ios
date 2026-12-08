@@ -139,6 +139,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final authState = ref.watch(authControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
+    final hasTrack = ref.watch(
+      playerControllerProvider.select((s) => s.currentTrack != null),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -148,7 +151,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, hasTrack ? 96 : 36),
         children: [
           _SectionCard(
             title: 'YouTube Music アカウント',

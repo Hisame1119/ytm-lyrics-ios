@@ -1,0 +1,273 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../app/ui_motion.dart';
+import '../../../player/presentation/providers/player_overlay_provider.dart';
+import '../../../player/presentation/providers/player_providers.dart';
+import '../../domain/ytm_models.dart';
+import '../providers/ytm_providers.dart';
+import '../widgets/ytm_artwork.dart';
+import '../widgets/ytm_track_tile.dart';
+
+/// `/browse` コレクション詳細画面のルート引数。
+class YtmCollectionRouteArgs {
+  const YtmCollectionRouteArgs({
+    required this.title,
+    required this.browseId,
+    this.browseParams,
+    this.artworkUrl,
+    this.subtitle,
+    this.heroTag,
+  });
+
+  final String title;
+  final String browseId;
+  final String? browseParams;
+  final String? artworkUrl;
+  final String? subtitle;
+  final Object? heroTag;
+}
+
+/// アルバム・プレイリストの収録曲一覧画面（Hero サムネイル飛行遷移対応）。
+class YtmCollectionScreen extends ConsumerStatefulWidget {
+  const YtmCollectionScreen({super.key, required this.args});
+
+  final YtmCollectionRouteArgs args;
+
+  @override
+  ConsumerState<YtmCollectionScreen> createState() =>
+      _YtmCollectionScreenState();
+}
+
+class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
+  List<YtmTrack> _tracks = const [];
+  bool _isLoading = true;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final tracks = await ref
+          .read(ytmInnerTubeClientProvider)
+          .fetchBrowseTracks(
+            widget.args.browseId,
+            params: widget.args.browseParams,
+          );
+      if (!mounted) return;
+      setState(() {
+        _tracks = tracks;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = '読み込みに失敗しました: $e';
+      });
+    }
+  }
+
+  void _playAll(List<YtmTrack> playable, {bool shuffle = false}) {
+    if (playable.isEmpty) return;
+    final queue = shuffle ? ([...playable]..shuffle()) : playable;
+    unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
+    ref.read(playerOverlayControllerProvider).expand();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasTrack = ref.watch(
+      playerControllerProvider.select((s) => s.currentTrack != null),
+    );
+    final playable = [
+      for (final t in _tracks)
+        if (t.isPlayable) t,
+    ];
+    final headerArt =
+        widget.args.artworkUrl ??
+        _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: '戻る',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const BackButtonIcon(),
+        ),
+        title: Text(widget.args.title),
+      ),
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              child: Column(
+                children: [
+                  _buildHeaderArtwork(headerArt),
+                  const SizedBox(height: 16),
+                  Text(
+                    widget.args.title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  if (widget.args.subtitle != null &&
+                      widget.args.subtitle!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.args.subtitle!,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.68),
+                      ),
+                    ),
+                  ],
+                  if (playable.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        TactileScaleTap(
+                          pressedScale: 0.92,
+                          child: SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: Colors.black,
+                                padding: EdgeInsets.zero,
+                                shape: const CircleBorder(),
+                              ),
+                              onPressed: () => _playAll(playable),
+                              child: const Tooltip(
+                                message: 'すべて再生',
+                                child: Icon(Icons.play_arrow_rounded, size: 28),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        TactileScaleTap(
+                          pressedScale: 0.92,
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.12),
+                              shape: BoxShape.circle,
+                            ),
+                            child: IconButton(
+                              tooltip: 'シャッフル再生',
+                              onPressed: () =>
+                                  _playAll(playable, shuffle: true),
+                              icon: const Icon(
+                                Icons.shuffle_rounded,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SliverToBoxAdapter(child: Divider(height: 1)),
+          if (_isLoading)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_errorMessage != null)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_errorMessage!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      IconButton.filledTonal(
+                        tooltip: '再試行',
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (_tracks.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: Text('楽曲が見つかりませんでした')),
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(0, 6, 0, hasTrack ? 96 : 28),
+              sliver: SliverList.builder(
+                itemCount: _tracks.length,
+                itemBuilder: (context, index) {
+                  final track = _tracks[index];
+                  return StaggeredFadeSlide(
+                    index: index.clamp(0, 6),
+                    beginOffset: const Offset(0, 0.04),
+                    child: YtmTrackTile(track: track, queueContext: playable),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeaderArtwork(String? artworkUrl) {
+    final art = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: YtmArtwork(
+        artworkUrl: artworkUrl,
+        size: 164,
+        borderRadius: BorderRadius.circular(14),
+        fallbackIcon: Icons.album_rounded,
+      ),
+    );
+    final heroTag = widget.args.heroTag;
+    if (heroTag == null) {
+      return art;
+    }
+    return Hero(tag: heroTag, child: art);
+  }
+}

@@ -424,6 +424,68 @@ void main() {
     state = homeContainer.read(playerControllerProvider);
     expect(state.durationMs, 239360);
   });
+
+  test(
+    'playTrack forwards native HLS fallbackUrl to audio backend setAudioSource',
+    () async {
+      final hlsApi = _HlsWithFallbackYtmApiClient();
+      final hlsMockBackend = MockAudioBackend();
+      final hlsContainer = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(hlsApi),
+          audioBackendProvider.overrideWithValue(hlsMockBackend),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(hlsContainer.dispose);
+
+      await hlsContainer
+          .read(playerControllerProvider.notifier)
+          .playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+
+      expect(
+        hlsMockBackend.lastLoadedUrl,
+        'https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8',
+      );
+      expect(
+        hlsMockBackend.lastFallbackUrl,
+        'https://rr1---sn-test.googlevideo.com/videoplayback?itag=140',
+      );
+      expect(
+        hlsMockBackend.lastHeaders['User-Agent'],
+        YtmInnerTubeClient.visionOsUserAgent,
+      );
+    },
+  );
+}
+
+class _HlsWithFallbackYtmApiClient extends _FakeYtmApiClient {
+  @override
+  Future<YtmStreamInfo?> resolveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    return YtmStreamInfo(
+      videoId: videoId,
+      url: 'https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8',
+      mimeType: 'application/vnd.apple.mpegurl',
+      bitrate: 131072,
+      durationSeconds: 180,
+      durationMs: 180000,
+      hlsUrl: 'https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8',
+      fallbackUrl:
+          'https://rr1---sn-test.googlevideo.com/videoplayback?itag=140',
+      expiresAt: DateTime.now().add(const Duration(hours: 6)),
+      isHls: true,
+      headers: const {'User-Agent': YtmInnerTubeClient.visionOsUserAgent},
+    );
+  }
 }
 
 class _HomeDurationFakeYtmApiClient extends _FakeYtmApiClient {

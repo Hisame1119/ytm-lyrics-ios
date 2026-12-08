@@ -17,10 +17,12 @@ class MockAudioBackend implements AudioBackend {
   int _durationMs = 0;
   double _volume = 0.85;
   String? _lastLoadedUrl;
+  String? _lastFallbackUrl;
   Map<String, String> _lastHeaders = const {};
   bool _disposed = false;
 
   String? get lastLoadedUrl => _lastLoadedUrl;
+  String? get lastFallbackUrl => _lastFallbackUrl;
   Map<String, String> get lastHeaders => _lastHeaders;
   double get volume => _volume;
   PlayerPlaybackStatus get status => _status;
@@ -53,6 +55,7 @@ class MockAudioBackend implements AudioBackend {
   }) async {
     if (_disposed) return;
     _lastLoadedUrl = url;
+    _lastFallbackUrl = fallbackUrl;
     _lastHeaders = headers;
     _positionMs = initialPositionMs;
     _durationMs = (track.durationSeconds ?? 180) * 1000;

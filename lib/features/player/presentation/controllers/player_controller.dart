@@ -646,9 +646,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
             YtmInnerTubeClient.resolvePlaybackUrl(streamInfo.url),
       );
     }
+    final streamFallback = streamInfo.fallbackUrl;
     return (
       url: YtmInnerTubeClient.resolvePlaybackUrl(streamInfo.url),
-      fallbackUrl: explicitFallback,
+      fallbackUrl:
+          explicitFallback ??
+          (streamFallback != null &&
+                  streamFallback.isNotEmpty &&
+                  streamFallback != streamInfo.url
+              ? YtmInnerTubeClient.resolvePlaybackUrl(streamFallback)
+              : null),
     );
   }
 

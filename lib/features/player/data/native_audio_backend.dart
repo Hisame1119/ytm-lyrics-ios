@@ -2,11 +2,45 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../../ytm/domain/ytm_models.dart';
 import '../domain/player_models.dart';
 import 'audio_backend.dart';
+
+/// ネイティブプレイヤー用の [UriAudioSource] を組み立てる。
+///
+/// Direct HTTP(S) MP4/AAC ストリームは iOS AVPlayer でシーク精度と総再生時間を安定させるため
+/// [DarwinAssetOptions.preferPreciseDurationAndTiming] 付き [ProgressiveAudioSource] を使用する。
+@visibleForTesting
+UriAudioSource buildNativeAudioSource(
+  String url, {
+  Map<String, String> headers = const {},
+}) {
+  final uri = Uri.parse(url);
+  final effectiveHeaders = headers.isEmpty ? null : headers;
+  final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
+  final lowerPath = uri.path.toLowerCase();
+  final lowerFrag = uri.fragment.toLowerCase();
+  final isManifest =
+      lowerPath.endsWith('.m3u8') ||
+      lowerFrag.endsWith('.m3u8') ||
+      lowerPath.endsWith('.mpd') ||
+      lowerFrag.endsWith('.mpd');
+  if (isHttp && !isManifest) {
+    return ProgressiveAudioSource(
+      uri,
+      headers: effectiveHeaders,
+      options: const ProgressiveAudioSourceOptions(
+        darwinAssetOptions: DarwinAssetOptions(
+          preferPreciseDurationAndTiming: true,
+        ),
+      ),
+    );
+  }
+  return AudioSource.uri(uri, headers: effectiveHeaders);
+}
 
 /// iOS / Android ネイティブ再生用の [AudioBackend]。
 ///
@@ -34,6 +68,12 @@ class NativeAudioBackend implements AudioBackend {
   int _expectedDurationMs = 0;
   int _durationMs = 0;
   int _positionMs = 0;
+  int _loadGeneration = 0;
+  String? _fallbackUrl;
+  YtmTrack? _fallbackTrack;
+  Map<String, String> _fallbackHeaders = const {};
+  bool _fallbackAttempted = false;
+  bool _suppressingErrorsForFallback = false;
   bool _disposed = false;
   bool _completedEmittedForTrack = false;
 
@@ -136,6 +176,23 @@ class NativeAudioBackend implements AudioBackend {
 
     _errorSub = handler.player.errorStream.listen((err) {
       if (_disposed || _stateController.isClosed) return;
+      if (_suppressingErrorsForFallback) return;
+      final fallbackUrl = _fallbackUrl;
+      final fallbackTrack = _fallbackTrack;
+      if (!_fallbackAttempted && fallbackUrl != null && fallbackTrack != null) {
+        _fallbackAttempted = true;
+        unawaited(
+          _attemptRuntimeFallback(
+            handler,
+            generation: _loadGeneration,
+            fallbackUrl: fallbackUrl,
+            track: fallbackTrack,
+            headers: _fallbackHeaders,
+            originalError: err,
+          ),
+        );
+        return;
+      }
       _stateController.add(
         AudioBackendState(
           status: PlayerPlaybackStatus.error,
@@ -186,7 +243,18 @@ class NativeAudioBackend implements AudioBackend {
     String? fallbackUrl,
   }) async {
     if (_disposed) return;
+    final generation = ++_loadGeneration;
     _completedEmittedForTrack = false;
+    _fallbackAttempted = false;
+    final hasFallback =
+        fallbackUrl != null && fallbackUrl.isNotEmpty && fallbackUrl != url;
+    _fallbackUrl = hasFallback ? fallbackUrl : null;
+    _fallbackTrack = hasFallback ? track : null;
+    _fallbackHeaders = hasFallback
+        ? Map<String, String>.unmodifiable(headers)
+        : const {};
+    _suppressingErrorsForFallback = hasFallback;
+
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _durationMs = _expectedDurationMs;
     _positionMs = initialPositionMs;
@@ -200,15 +268,30 @@ class NativeAudioBackend implements AudioBackend {
     }
 
     final handler = await _ensureHandler();
-    if (_disposed) return;
+    if (_disposed || generation != _loadGeneration) return;
 
     try {
-      await handler.loadTrack(
-        url: url,
-        track: track,
-        headers: headers,
-        initialPositionMs: initialPositionMs,
-      );
+      try {
+        await handler.loadTrack(
+          url: url,
+          track: track,
+          headers: headers,
+          initialPositionMs: initialPositionMs,
+        );
+      } catch (_) {
+        if (!hasFallback || _disposed || generation != _loadGeneration) {
+          rethrow;
+        }
+        _fallbackAttempted = true;
+        _suppressingErrorsForFallback = false;
+        await handler.loadTrack(
+          url: fallbackUrl,
+          track: track,
+          headers: headers,
+          initialPositionMs: initialPositionMs,
+        );
+      }
+      if (_disposed || generation != _loadGeneration) return;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
         reportedMs: handler.player.duration?.inMilliseconds ?? 0,
@@ -224,6 +307,7 @@ class NativeAudioBackend implements AudioBackend {
         );
       }
     } catch (err) {
+      if (_disposed || generation != _loadGeneration) return;
       if (!_stateController.isClosed) {
         _stateController.add(
           AudioBackendState(
@@ -233,6 +317,70 @@ class NativeAudioBackend implements AudioBackend {
           ),
         );
       }
+    } finally {
+      if (generation == _loadGeneration) {
+        _suppressingErrorsForFallback = false;
+      }
+    }
+  }
+
+  Future<void> _attemptRuntimeFallback(
+    _YtmAudioServiceHandler handler, {
+    required int generation,
+    required String fallbackUrl,
+    required YtmTrack track,
+    required Map<String, String> headers,
+    required PlayerException originalError,
+  }) async {
+    if (_disposed || generation != _loadGeneration) return;
+    final resumeMs = _positionMs;
+    try {
+      if (!_stateController.isClosed) {
+        _stateController.add(
+          AudioBackendState(
+            status: PlayerPlaybackStatus.loading,
+            durationMs: _durationMs,
+          ),
+        );
+      }
+      await handler.loadTrack(
+        url: fallbackUrl,
+        track: track,
+        headers: headers,
+        initialPositionMs: resumeMs,
+      );
+      if (_disposed || generation != _loadGeneration) return;
+      await handler.play();
+      if (_disposed || generation != _loadGeneration) return;
+      _durationMs = reconcileDurationMs(
+        expectedMs: _expectedDurationMs,
+        reportedMs: handler.player.duration?.inMilliseconds ?? 0,
+      );
+      if (!_stateController.isClosed) {
+        _stateController.add(
+          AudioBackendState(
+            status: handler.player.playing
+                ? PlayerPlaybackStatus.playing
+                : PlayerPlaybackStatus.paused,
+            durationMs: _durationMs,
+          ),
+        );
+      }
+    } catch (_) {
+      if (_disposed ||
+          generation != _loadGeneration ||
+          _stateController.isClosed) {
+        return;
+      }
+      _stateController.add(
+        AudioBackendState(
+          status: PlayerPlaybackStatus.error,
+          durationMs: _durationMs,
+          errorMessage:
+              originalError.message ??
+              'ネイティブ再生エラー (code ${originalError.code})',
+        ),
+      );
     }
   }
 
@@ -274,6 +422,12 @@ class NativeAudioBackend implements AudioBackend {
   @override
   Future<void> stop() async {
     if (_disposed) return;
+    _loadGeneration++;
+    _fallbackUrl = null;
+    _fallbackTrack = null;
+    _fallbackHeaders = const {};
+    _fallbackAttempted = true;
+    _suppressingErrorsForFallback = false;
     final handler = _handler;
     if (handler != null) {
       await handler.stop();
@@ -284,6 +438,12 @@ class NativeAudioBackend implements AudioBackend {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _loadGeneration++;
+    _fallbackUrl = null;
+    _fallbackTrack = null;
+    _fallbackHeaders = const {};
+    _fallbackAttempted = true;
+    _suppressingErrorsForFallback = false;
     await _playerStateSub?.cancel();
     await _positionSub?.cancel();
     await _durationSub?.cancel();
@@ -319,7 +479,10 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     _bindAudioSessionEvents();
   }
 
-  final AudioPlayer player = AudioPlayer();
+  // Darwin (iOS 16+) passes User-Agent natively via AVURLAssetHTTPUserAgentKey,
+  // avoiding just_audio's loopback proxy bug where gzipped .m3u8 responses keep
+  // `Content-Encoding: gzip` after HttpClient decompression and trigger -1015.
+  final AudioPlayer player = AudioPlayer(useProxyForRequestHeaders: false);
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
   int _expectedDurationMs = 0;
@@ -387,10 +550,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       ),
     );
 
-    final source = AudioSource.uri(
-      Uri.parse(url),
-      headers: headers.isEmpty ? null : headers,
-    );
+    final source = buildNativeAudioSource(url, headers: headers);
     await player.setAudioSource(
       source,
       initialPosition: initialPositionMs > 0

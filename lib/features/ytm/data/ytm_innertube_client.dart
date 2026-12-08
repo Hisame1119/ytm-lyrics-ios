@@ -358,6 +358,7 @@ class YtmInnerTubeClient implements YtmApiClient {
         durationSeconds: visionOs.durationSeconds,
         durationMs: visionOs.durationMs,
         hlsUrl: audioUrl,
+        fallbackUrl: visionOs.url,
         expiresAt:
             YtmInnerTubeParser.parseStreamExpiry(audioUrl) ??
             visionOs.expiresAt,

@@ -234,6 +234,10 @@ void main() {
       hlsInfo.url,
       'https://manifest.googlevideo.com/expire/1900000999/audio_234.m3u8',
     );
+    expect(
+      hlsInfo.fallbackUrl,
+      'https://rr1---sn-test.googlevideo.com/videoplayback?itag=140',
+    );
     expect(hlsInfo.durationMs, 239373);
     expect(hlsInfo.durationSeconds, 239);
 

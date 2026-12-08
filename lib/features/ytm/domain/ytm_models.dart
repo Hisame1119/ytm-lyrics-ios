@@ -204,6 +204,7 @@ class YtmStreamInfo {
     this.durationSeconds,
     this.durationMs,
     this.hlsUrl,
+    this.fallbackUrl,
     this.expiresAt,
     this.isHls = false,
     this.headers = const {},
@@ -216,6 +217,7 @@ class YtmStreamInfo {
   final int? durationSeconds;
   final int? durationMs;
   final String? hlsUrl;
+  final String? fallbackUrl;
   final DateTime? expiresAt;
   final bool isHls;
   final Map<String, String> headers;

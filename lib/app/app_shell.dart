@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +28,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   late final PageController _pageController;
   bool _isSyncingPage = false;
+  int _pageSyncGen = 0;
 
   @override
   void initState() {
@@ -40,6 +43,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         _pageController.hasClients) {
       final currentPage = _pageController.page?.round();
       if (currentPage == widget.targetTabIndex) return;
+      final gen = ++_pageSyncGen;
       _isSyncingPage = true;
       _pageController
           .animateToPage(
@@ -48,7 +52,9 @@ class _AppShellState extends ConsumerState<AppShell> {
             curve: AppMotion.standard,
           )
           .whenComplete(() {
-            _isSyncingPage = false;
+            if (_pageSyncGen == gen) {
+              _isSyncingPage = false;
+            }
           });
     }
   }
@@ -102,7 +108,9 @@ class _AppShellState extends ConsumerState<AppShell> {
               ],
             ),
           ),
-          Positioned(
+          AnimatedPositioned(
+            duration: AppMotion.medium,
+            curve: AppMotion.standard,
             left: 0,
             right: 0,
             bottom: 0,
@@ -131,6 +139,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 safePadding.bottom +
                 PlayerArtworkLayout.floatingNavBottomMargin,
             child: _FloatingGlassNavBar(
+              pageController: _pageController,
               selectedIndex: selectedIndex,
               lowPowerMode: lowPowerMode,
               onSelectTab: _selectTab,
@@ -144,11 +153,13 @@ class _AppShellState extends ConsumerState<AppShell> {
 
 class _FloatingGlassNavBar extends StatelessWidget {
   const _FloatingGlassNavBar({
+    required this.pageController,
     required this.selectedIndex,
     required this.lowPowerMode,
     required this.onSelectTab,
   });
 
+  final PageController pageController;
   final int selectedIndex;
   final bool lowPowerMode;
   final ValueChanged<int> onSelectTab;
@@ -173,36 +184,78 @@ class _FloatingGlassNavBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
               lowPowerMode: lowPowerMode,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                children: [
-                  _NavPillTabItem(
-                    tabKey: const Key('nav_tab_home'),
-                    icon: Icons.home_outlined,
-                    selectedIcon: Icons.home_rounded,
-                    label: 'ホーム',
-                    selected: selectedIndex == 0,
-                    accentColor: _accentColor,
-                    onTap: () => onSelectTab(0),
-                  ),
-                  _NavPillTabItem(
-                    tabKey: const Key('nav_tab_search'),
-                    icon: Icons.search_outlined,
-                    selectedIcon: Icons.search_rounded,
-                    label: '検索',
-                    selected: selectedIndex == 1,
-                    accentColor: _accentColor,
-                    onTap: () => onSelectTab(1),
-                  ),
-                  _NavPillTabItem(
-                    tabKey: const Key('nav_tab_library'),
-                    icon: Icons.library_music_outlined,
-                    selectedIcon: Icons.library_music_rounded,
-                    label: 'ライブラリ',
-                    selected: selectedIndex == 2,
-                    accentColor: _accentColor,
-                    onTap: () => onSelectTab(2),
-                  ),
-                ],
+              child: AnimatedBuilder(
+                animation: pageController,
+                builder: (context, _) {
+                  var page = selectedIndex.toDouble();
+                  if (pageController.hasClients &&
+                      pageController.position.haveDimensions) {
+                    page = (pageController.page ?? page).clamp(0.0, 2.0);
+                  }
+                  final pillAlignmentX = -1.0 + page;
+
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Align(
+                        alignment: Alignment(pillAlignmentX, 0.0),
+                        child: FractionallySizedBox(
+                          widthFactor: 1.0 / 3.0,
+                          heightFactor: 1.0,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          _NavPillTabItem(
+                            tabKey: const Key('nav_tab_home'),
+                            icon: Icons.home_outlined,
+                            selectedIcon: Icons.home_rounded,
+                            label: 'ホーム',
+                            selected: selectedIndex == 0,
+                            selectionFactor: (1.0 - (page - 0).abs()).clamp(
+                              0.0,
+                              1.0,
+                            ),
+                            accentColor: _accentColor,
+                            onTap: () => onSelectTab(0),
+                          ),
+                          _NavPillTabItem(
+                            tabKey: const Key('nav_tab_search'),
+                            icon: Icons.search_outlined,
+                            selectedIcon: Icons.search_rounded,
+                            label: '検索',
+                            selected: selectedIndex == 1,
+                            selectionFactor: (1.0 - (page - 1).abs()).clamp(
+                              0.0,
+                              1.0,
+                            ),
+                            accentColor: _accentColor,
+                            onTap: () => onSelectTab(1),
+                          ),
+                          _NavPillTabItem(
+                            tabKey: const Key('nav_tab_library'),
+                            icon: Icons.library_music_outlined,
+                            selectedIcon: Icons.library_music_rounded,
+                            label: 'ライブラリ',
+                            selected: selectedIndex == 2,
+                            selectionFactor: (1.0 - (page - 2).abs()).clamp(
+                              0.0,
+                              1.0,
+                            ),
+                            accentColor: _accentColor,
+                            onTap: () => onSelectTab(2),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -219,6 +272,7 @@ class _NavPillTabItem extends StatelessWidget {
     required this.selectedIcon,
     required this.label,
     required this.selected,
+    required this.selectionFactor,
     required this.accentColor,
     required this.onTap,
   });
@@ -228,14 +282,18 @@ class _NavPillTabItem extends StatelessWidget {
   final IconData selectedIcon;
   final String label;
   final bool selected;
+  final double selectionFactor;
   final Color accentColor;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final fgColor = selected
-        ? accentColor
-        : Colors.white.withValues(alpha: 0.72);
+    final fgColor = Color.lerp(
+      Colors.white.withValues(alpha: 0.72),
+      accentColor,
+      selectionFactor,
+    )!;
+    final showSelectedIcon = selectionFactor >= 0.5;
 
     return Expanded(
       child: Semantics(
@@ -248,24 +306,18 @@ class _NavPillTabItem extends StatelessWidget {
             key: tabKey,
             borderRadius: BorderRadius.circular(999),
             onTap: onTap,
-            child: AnimatedContainer(
-              duration: AppMotion.fast,
-              curve: AppMotion.standard,
-              decoration: BoxDecoration(
-                color: selected
-                    ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              alignment: Alignment.center,
+            child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    selected ? selectedIcon : icon,
-                    size: 22,
-                    color: fgColor,
+                  Transform.scale(
+                    scale: lerpDouble(1.0, 1.06, selectionFactor)!,
+                    child: Icon(
+                      showSelectedIcon ? selectedIcon : icon,
+                      size: 22,
+                      color: fgColor,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -275,7 +327,9 @@ class _NavPillTabItem extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 10.5,
                       height: 1.15,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      fontWeight: (selected || showSelectedIcon)
+                          ? FontWeight.w700
+                          : FontWeight.w500,
                       color: fgColor,
                     ),
                   ),

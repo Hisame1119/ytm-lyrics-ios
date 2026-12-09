@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'ui_motion.dart';
 
 /// 設定で有効化された場合のみ画面右上に表示されるリアルタイム フレームタイミング計測オーバーレイ。
 class FrameTimingOverlay extends ConsumerStatefulWidget {
@@ -102,75 +103,87 @@ class _FrameTimingOverlayState extends ConsumerState<FrameTimingOverlay> {
       (_, next) => _setCallbackRegistration(next),
     );
 
-    if (!enabled) {
-      return const SizedBox.shrink();
-    }
-
-    final metrics = _computeMetrics();
-    final Color statusColor;
-    if (metrics.fps >= 55 && metrics.avgBuildMs + metrics.avgRasterMs < 16.7) {
-      statusColor = const Color(0xFF4ADE80);
-    } else if (metrics.fps >= 40) {
-      statusColor = const Color(0xFFFBBF24);
-    } else {
-      statusColor = const Color(0xFFF87171);
-    }
+    final safeTop = MediaQuery.paddingOf(context).top;
+    final topOffset = safeTop >= 44.0 ? safeTop - 9.0 : safeTop + 2.0;
 
     return IgnorePointer(
-      child: SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: DecoratedBox(
-              key: const Key('frame_timing_overlay_pill'),
-              decoration: BoxDecoration(
-                color: const Color(0xBD0D0E14),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: statusColor.withValues(alpha: 0.45),
-                  width: 0.8,
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                child: DefaultTextStyle(
-                  style: const TextStyle(
-                    fontSize: 9.5,
-                    height: 1.15,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    decoration: TextDecoration.none,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 6,
-                        height: 6,
+      child: AnimatedSwitcher(
+        duration: AppMotion.fast,
+        switchInCurve: AppMotion.standard,
+        switchOutCurve: AppMotion.exit,
+        child: !enabled
+            ? const SizedBox.shrink(key: ValueKey('frame_timing_off'))
+            : Builder(
+                key: const ValueKey('frame_timing_on'),
+                builder: (context) {
+                  final metrics = _computeMetrics();
+                  final Color statusColor;
+                  if (metrics.fps >= 55 &&
+                      metrics.avgBuildMs + metrics.avgRasterMs < 16.7) {
+                    statusColor = const Color(0xFF4ADE80);
+                  } else if (metrics.fps >= 40) {
+                    statusColor = const Color(0xFFFBBF24);
+                  } else {
+                    statusColor = const Color(0xFFF87171);
+                  }
+                  return Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: topOffset),
+                      child: DecoratedBox(
+                        key: const Key('frame_timing_overlay_pill'),
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: statusColor,
+                          color: const Color(0xBD0D0E14),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: statusColor.withValues(alpha: 0.45),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          child: DefaultTextStyle(
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              height: 1.15,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              decoration: TextDecoration.none,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: statusColor,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  '${metrics.fps.toStringAsFixed(1)} FPS',
+                                  style: TextStyle(color: statusColor),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${metrics.avgBuildMs.toStringAsFixed(1)}/${metrics.avgRasterMs.toStringAsFixed(1)}ms',
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 5),
-                      Text(
-                        '${metrics.fps.toStringAsFixed(1)} FPS',
-                        style: TextStyle(color: statusColor),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${metrics.avgBuildMs.toStringAsFixed(1)}/${metrics.avgRasterMs.toStringAsFixed(1)}ms',
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
-            ),
-          ),
-        ),
       ),
     );
   }

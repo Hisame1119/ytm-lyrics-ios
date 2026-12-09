@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
@@ -163,96 +164,129 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SectionCard(
             title: 'YouTube Music アカウント',
             children: [
-              if (authState.isSignedIn) ...[
-                Row(
-                  children: [
-                    YtmArtwork(
-                      artworkUrl: authState.credentials?.avatarUrl,
-                      size: 44,
-                      borderRadius: BorderRadius.circular(22),
-                      fallbackIcon: Icons.person_rounded,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            authState.credentials?.accountName?.isNotEmpty ==
-                                    true
-                                ? authState.credentials!.accountName!
-                                : 'YouTube Music 連携済み',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15,
-                            ),
-                          ),
-                          if (authState
-                                  .credentials
-                                  ?.accountHandle
-                                  ?.isNotEmpty ==
-                              true)
-                            Text(
-                              authState.credentials!.accountHandle!,
-                              style: const TextStyle(
-                                color: Colors.white60,
-                                fontSize: 12,
+              AnimatedSize(
+                duration: AppMotion.medium,
+                curve: AppMotion.standard,
+                alignment: Alignment.topCenter,
+                child: SmoothContentSwitcher(
+                  alignment: Alignment.topCenter,
+                  child: KeyedSubtree(
+                    key: ValueKey<bool>(authState.isSignedIn),
+                    child: authState.isSignedIn
+                        ? Row(
+                            children: [
+                              YtmArtwork(
+                                artworkUrl: authState.credentials?.avatarUrl,
+                                size: 44,
+                                borderRadius: BorderRadius.circular(22),
+                                fallbackIcon: Icons.person_rounded,
                               ),
-                            ),
-                          if (authState.credentials?.isServerManaged == true)
-                            Container(
-                              margin: const EdgeInsets.only(top: 4),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF4ADE80)
-                                    .withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: const Text(
-                                'PC サーバ連携中',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF4ADE80),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      authState
+                                                  .credentials
+                                                  ?.accountName
+                                                  ?.isNotEmpty ==
+                                              true
+                                          ? authState.credentials!.accountName!
+                                          : 'YouTube Music 連携済み',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                    if (authState
+                                            .credentials
+                                            ?.accountHandle
+                                            ?.isNotEmpty ==
+                                        true)
+                                      Text(
+                                        authState.credentials!.accountHandle!,
+                                        style: const TextStyle(
+                                          color: Colors.white60,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    if (authState
+                                            .credentials
+                                            ?.isServerManaged ==
+                                        true)
+                                      Container(
+                                        margin: const EdgeInsets.only(top: 4),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF4ADE80)
+                                              .withValues(alpha: 0.16),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'PC サーバ連携中',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF4ADE80),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () =>
-                          ref.read(authControllerProvider.notifier).signOut(),
-                      child: const Text('ログアウト'),
-                    ),
-                  ],
+                              TextButton(
+                                onPressed: () => ref
+                                    .read(authControllerProvider.notifier)
+                                    .signOut(),
+                                child: const Text('ログアウト'),
+                              ),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'ログインするとライブラリ・いいね済み楽曲・高評価操作を YouTube Music と同期できます。',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  FilledButton.icon(
+                                    onPressed: () =>
+                                        context.push('/auth/login'),
+                                    icon: const Icon(
+                                      Icons.login_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Google でログイン'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: _showCookieDialog,
+                                    icon: const Icon(
+                                      Icons.key_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Cookie を貼り付け'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                  ),
                 ),
-              ] else ...[
-                const Text(
-                  'ログインするとライブラリ・いいね済み楽曲・高評価操作を YouTube Music と同期できます。',
-                  style: TextStyle(fontSize: 12.5, color: Colors.white70),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => context.push('/auth/login'),
-                      icon: const Icon(Icons.login_rounded, size: 18),
-                      label: const Text('Google でログイン'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _showCookieDialog,
-                      icon: const Icon(Icons.key_rounded, size: 18),
-                      label: const Text('Cookie を貼り付け'),
-                    ),
-                  ],
-                ),
-              ],
+              ),
               if (authState.errorMessage != null) ...[
                 const SizedBox(height: 8),
                 Text(
@@ -377,7 +411,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('フレームタイミング計測（FPS / UI / GPU）'),
-                subtitle: const Text('画面右上に直近 30 フレームの描画負荷を表示します'),
+                subtitle: const Text('画面上部に直近 30 フレームの描画負荷を表示します'),
                 value: settings.showPerformanceOverlay,
                 onChanged: (_) => notifier.togglePerformanceOverlay(),
               ),

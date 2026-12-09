@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
@@ -85,20 +86,26 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       ? Hero(tag: _heroTag, child: artwork)
                       : artwork,
                 ),
-                if (isPlaying)
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.56),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(
-                      Icons.graphic_eq_rounded,
-                      color: Color(0xFFFF0033),
-                      size: 24,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: isPlaying ? 1.0 : 0.0,
+                      duration: AppMotion.fast,
+                      curve: AppMotion.standard,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.56),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.graphic_eq_rounded,
+                          color: Color(0xFFFF0033),
+                          size: 24,
+                        ),
+                      ),
                     ),
                   ),
+                ),
               ],
             ),
             const SizedBox(width: 12),
@@ -107,13 +114,24 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      fontWeight: isPlaying ? FontWeight.w700 : FontWeight.w500,
-                      color: isPlaying ? const Color(0xFFFF4D6D) : Colors.white,
+                  AnimatedDefaultTextStyle(
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    style:
+                        (Theme.of(context).textTheme.bodyLarge ??
+                                const TextStyle())
+                            .copyWith(
+                              fontWeight: isPlaying
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: isPlaying
+                                  ? const Color(0xFFFF4D6D)
+                                  : Colors.white,
+                            ),
+                    child: Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   if (subtitleText.isNotEmpty) ...[

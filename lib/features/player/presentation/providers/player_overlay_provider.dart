@@ -246,7 +246,7 @@ class PlayerOverlayController extends ChangeNotifier {
     notifyListeners();
     _controller?.animateTo(
       1.0,
-      duration: const Duration(milliseconds: 380),
+      duration: const Duration(milliseconds: 360),
       curve: AppMotion.standard,
     );
   }
@@ -258,7 +258,7 @@ class PlayerOverlayController extends ChangeNotifier {
     notifyListeners();
     _controller?.animateTo(
       0.0,
-      duration: const Duration(milliseconds: 300),
+      duration: const Duration(milliseconds: 280),
       curve: AppMotion.standard,
     );
   }
@@ -297,7 +297,7 @@ class PlayerOverlayController extends ChangeNotifier {
       FocusManager.instance.primaryFocus?.unfocus();
       c.animateTo(
         1.0,
-        duration: const Duration(milliseconds: 260),
+        duration: const Duration(milliseconds: 240),
         curve: AppMotion.standard,
       );
     } else {

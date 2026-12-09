@@ -28,24 +28,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         routes: [
           GoRoute(
             path: '/home',
-            pageBuilder: (context, state) => const NoTransitionPage<void>(
-              key: ValueKey('main_tabs_page'),
-              child: AppShell(targetTabIndex: 0),
-            ),
+            pageBuilder: (context, state) => _buildMainTabsPage(0),
           ),
           GoRoute(
             path: '/search',
-            pageBuilder: (context, state) => const NoTransitionPage<void>(
-              key: ValueKey('main_tabs_page'),
-              child: AppShell(targetTabIndex: 1),
-            ),
+            pageBuilder: (context, state) => _buildMainTabsPage(1),
           ),
           GoRoute(
             path: '/library',
-            pageBuilder: (context, state) => const NoTransitionPage<void>(
-              key: ValueKey('main_tabs_page'),
-              child: AppShell(targetTabIndex: 2),
-            ),
+            pageBuilder: (context, state) => _buildMainTabsPage(2),
           ),
           GoRoute(
             path: '/browse',
@@ -82,6 +73,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: rootNavigatorKey,
         pageBuilder: (context, state) => CupertinoPage<void>(
           key: state.pageKey,
+          fullscreenDialog: true,
           child: const YtmWebViewLoginScreen(),
         ),
       ),
@@ -91,6 +83,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(router.dispose);
   return router;
 });
+
+Page<void> _buildMainTabsPage(int targetTabIndex) {
+  return CustomTransitionPage<void>(
+    key: const ValueKey('main_tabs_page'),
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    child: AppShell(targetTabIndex: targetTabIndex),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      return CupertinoPageTransition(
+        primaryRouteAnimation: kAlwaysCompleteAnimation,
+        secondaryRouteAnimation: secondaryAnimation,
+        linearTransition: ModalRoute.of(context)?.popGestureInProgress ?? false,
+        child: child,
+      );
+    },
+  );
+}
 
 class _PlaygroundRouteScreen extends StatelessWidget {
   const _PlaygroundRouteScreen();

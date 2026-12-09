@@ -370,44 +370,54 @@ class _LyricsViewState extends State<LyricsView> {
 
         return Stack(
           children: [
-            ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (Rect rect) {
-                final h = math.max(rect.height, 1.0);
-                final bottomClearStop = ((h - widget.controlsBottomInset) / h)
-                    .clamp(0.42, 0.995);
-                final fadeBegin = math.max(0.22, bottomClearStop - 0.12);
-                final mid1 = fadeBegin + (bottomClearStop - fadeBegin) * 0.35;
-                final mid2 = fadeBegin + (bottomClearStop - fadeBegin) * 0.70;
-                // Better Lyrics 準拠の上端フェード + 操作バー上端での完全フェードアウト
-                return LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: const [
-                    Color(0x00FFFFFF),
-                    Color(0x1EFFFFFF),
-                    Color(0x6BFFFFFF),
-                    Color(0xC2FFFFFF),
-                    Color(0xFFFFFFFF),
-                    Color(0xFFFFFFFF),
-                    Color(0xA6FFFFFF),
-                    Color(0x38FFFFFF),
-                    Color(0x00FFFFFF),
-                    Color(0x00FFFFFF),
-                  ],
-                  stops: [
-                    0.0,
-                    0.02,
-                    0.05,
-                    0.075,
-                    0.10,
-                    fadeBegin,
-                    mid1,
-                    mid2,
-                    bottomClearStop,
-                    1.0,
-                  ],
-                ).createShader(rect);
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: widget.controlsBottomInset),
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              builder: (context, animatedControlsInset, child) {
+                return ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (Rect rect) {
+                    final h = math.max(rect.height, 1.0);
+                    final bottomClearStop = ((h - animatedControlsInset) / h)
+                        .clamp(0.42, 0.995);
+                    final fadeBegin = math.max(0.22, bottomClearStop - 0.12);
+                    final mid1 =
+                        fadeBegin + (bottomClearStop - fadeBegin) * 0.35;
+                    final mid2 =
+                        fadeBegin + (bottomClearStop - fadeBegin) * 0.70;
+                    // Better Lyrics 準拠の上端フェード + 操作バー上端での完全フェードアウト
+                    return LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: const [
+                        Color(0x00FFFFFF),
+                        Color(0x1EFFFFFF),
+                        Color(0x6BFFFFFF),
+                        Color(0xC2FFFFFF),
+                        Color(0xFFFFFFFF),
+                        Color(0xFFFFFFFF),
+                        Color(0xA6FFFFFF),
+                        Color(0x38FFFFFF),
+                        Color(0x00FFFFFF),
+                        Color(0x00FFFFFF),
+                      ],
+                      stops: [
+                        0.0,
+                        0.02,
+                        0.05,
+                        0.075,
+                        0.10,
+                        fadeBegin,
+                        mid1,
+                        mid2,
+                        bottomClearStop,
+                        1.0,
+                      ],
+                    ).createShader(rect);
+                  },
+                  child: child!,
+                );
               },
               child: NotificationListener<ScrollNotification>(
                 onNotification: (notification) {
@@ -642,7 +652,12 @@ class _LyricsViewState extends State<LyricsView> {
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
-      padding: const EdgeInsets.fromLTRB(28, 36, 28, 64),
+      padding: EdgeInsets.fromLTRB(
+        28,
+        36,
+        28,
+        math.max(64.0, widget.controlsBottomInset + 32.0),
+      ),
       itemCount: doc.lines.length + 1,
       itemBuilder: (context, index) {
         if (index == doc.lines.length) {

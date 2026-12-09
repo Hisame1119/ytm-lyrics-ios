@@ -171,27 +171,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             return const <YtmShelf>[];
           });
         },
-        child: SmoothContentSwitcher(
-          alignment: Alignment.topCenter,
-          child: _selectedMood != null
-              ? _buildMoodBody(context, _selectedMood!, bottomInset)
-              : shelvesAsync.when(
-                  loading: () =>
-                      _buildLoadingBody(context, recentTracks, bottomInset),
-                  error: (err, _) => _buildErrorBody(
-                    context,
-                    ref,
-                    recentTracks,
-                    err,
-                    bottomInset,
-                  ),
-                  data: (shelves) => _buildShelvesList(
-                    context,
-                    recentTracks,
-                    shelves,
-                    bottomInset,
-                  ),
-                ),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.only(bottom: bottomInset),
+          children: [
+            _buildMoodChipBar(),
+            SmoothContentSwitcher(
+              alignment: Alignment.topCenter,
+              child: _selectedMood != null
+                  ? _buildMoodBody(context, _selectedMood!)
+                  : shelvesAsync.when(
+                      loading: () => _buildLoadingBody(context, recentTracks),
+                      error: (err, _) =>
+                          _buildErrorBody(context, ref, recentTracks, err),
+                      data: (shelves) =>
+                          _buildShelvesList(context, recentTracks, shelves),
+                    ),
+            ),
+          ],
         ),
       ),
     );
@@ -210,36 +207,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final selected =
               (label == 'すべて' && _selectedMood == null) ||
               _selectedMood == label;
-          return Material(
-            color: selected
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.10),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(999),
-              side: BorderSide(
+          return TactileScaleTap(
+            pressedScale: 0.94,
+            child: AnimatedContainer(
+              duration: AppMotion.fast,
+              curve: AppMotion.standard,
+              decoration: BoxDecoration(
                 color: selected
                     ? Colors.white
-                    : Colors.white.withValues(alpha: 0.14),
-              ),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: Key('home_mood_chip_$label'),
-              onTap: () => unawaited(_selectMood(label)),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 7,
+                    : Colors.white.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: selected
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.14),
                 ),
-                child: Center(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                      color: selected
-                          ? Colors.black
-                          : Colors.white.withValues(alpha: 0.90),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: Key('home_mood_chip_$label'),
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => unawaited(_selectMood(label)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    child: Center(
+                      child: AnimatedDefaultTextStyle(
+                        duration: AppMotion.fast,
+                        curve: AppMotion.standard,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          color: selected
+                              ? Colors.black
+                              : Colors.white.withValues(alpha: 0.90),
+                        ),
+                        child: Text(label),
+                      ),
                     ),
                   ),
                 ),
@@ -251,82 +261,92 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildMoodBody(BuildContext context, String mood, double bottomInset) {
+  Widget _buildMoodBody(BuildContext context, String mood) {
     final tracks = _moodCache[mood] ?? const <YtmTrack>[];
     final playable = [
       for (final t in tracks)
         if (t.isPlayable) t,
     ];
 
-    return ListView(
-      key: ValueKey<String>('home_mood_$mood'),
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.only(bottom: bottomInset),
-      children: [
-        _buildMoodChipBar(),
-        if (_isLoadingMood)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 64),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_moodError != null)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                Text(_moodError!, textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                IconButton.filledTonal(
-                  tooltip: '再読み込み',
-                  onPressed: () {
-                    _moodCache.remove(mood);
-                    unawaited(_selectMood(mood));
-                  },
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-              ],
+    if (_isLoadingMood) {
+      return Padding(
+        key: ValueKey<String>('home_mood_${mood}_loading'),
+        padding: const EdgeInsets.symmetric(vertical: 64),
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_moodError != null) {
+      return Padding(
+        key: ValueKey<String>('home_mood_${mood}_error'),
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Text(_moodError!, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            IconButton.filledTonal(
+              tooltip: '再読み込み',
+              onPressed: () {
+                _moodCache.remove(mood);
+                unawaited(_selectMood(mood));
+              },
+              icon: const Icon(Icons.refresh_rounded),
             ),
-          )
-        else if (tracks.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 64),
-            child: Center(child: Text('該当する楽曲が見つかりませんでした')),
-          )
-        else ...[
-          if (playable.isNotEmpty)
-            _HomeSpeedDialSection(
+          ],
+        ),
+      );
+    }
+    if (tracks.isEmpty) {
+      return Padding(
+        key: ValueKey<String>('home_mood_${mood}_empty'),
+        padding: const EdgeInsets.symmetric(vertical: 64),
+        child: const Center(child: Text('該当する楽曲が見つかりませんでした')),
+      );
+    }
+
+    final extraTracks = (playable.isNotEmpty ? tracks.skip(9) : tracks).toList(
+      growable: false,
+    );
+    return Column(
+      key: ValueKey<String>('home_mood_${mood}_data_${tracks.length}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (playable.isNotEmpty)
+          StaggeredFadeSlide(
+            index: 0,
+            child: _HomeSpeedDialSection(
               shelf: YtmShelf(
                 title: '$mood のスピードダイヤル',
                 items: playable.take(9).toList(growable: false),
               ),
             ),
-          if (tracks.length > 9 || playable.isEmpty) ...[
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
-              child: Text(
-                'さらにチェック',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+        if (tracks.length > 9 || playable.isEmpty) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
+            child: Text(
+              'さらにチェック',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ),
+          for (var i = 0; i < extraTracks.length; i++)
+            StaggeredFadeSlide(
+              index: i.clamp(0, 6),
+              beginOffset: const Offset(0, 0.04),
+              child: YtmTrackTile(
+                track: extraTracks[i],
+                queueContext: playable,
               ),
             ),
-            for (final t in (playable.isNotEmpty ? tracks.skip(9) : tracks))
-              YtmTrackTile(track: t, queueContext: playable),
-          ],
         ],
       ],
     );
   }
 
-  Widget _buildLoadingBody(
-    BuildContext context,
-    List<YtmTrack> recentTracks,
-    double bottomInset,
-  ) {
-    return ListView(
-      key: const ValueKey('home_loading_with_chips'),
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.only(bottom: bottomInset),
+  Widget _buildLoadingBody(BuildContext context, List<YtmTrack> recentTracks) {
+    return Column(
+      key: const ValueKey('home_loading'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildMoodChipBar(),
         if (recentTracks.isNotEmpty)
           YtmShelfSection(
             shelf: YtmShelf(
@@ -347,14 +367,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     WidgetRef ref,
     List<YtmTrack> recentTracks,
     Object error,
-    double bottomInset,
   ) {
-    return ListView(
+    return Column(
       key: const ValueKey('home_error'),
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.only(bottom: bottomInset),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildMoodChipBar(),
         if (recentTracks.isNotEmpty)
           YtmShelfSection(
             shelf: YtmShelf(
@@ -403,18 +420,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     List<YtmTrack> recentTracks,
     List<YtmShelf> shelves,
-    double bottomInset,
   ) {
     if (shelves.isEmpty && recentTracks.isEmpty) {
-      return ListView(
-        key: const ValueKey('home_empty'),
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.only(bottom: bottomInset),
-        children: [
-          _buildMoodChipBar(),
-          const SizedBox(height: 100),
-          const Center(child: Text('表示できるおすすめ項目がありません')),
-        ],
+      return const Padding(
+        key: ValueKey('home_empty'),
+        padding: EdgeInsets.only(top: 100),
+        child: Center(child: Text('表示できるおすすめ項目がありません')),
       );
     }
 
@@ -422,12 +433,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       (s) => s.items.any((t) => t.isPlayable),
     );
 
-    return ListView(
-      key: ValueKey<int>(shelves.length + recentTracks.length),
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.only(bottom: bottomInset),
+    return Column(
+      key: ValueKey<String>(
+        'home_data_${shelves.length}_${recentTracks.length}',
+      ),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildMoodChipBar(),
         if (recentTracks.isNotEmpty)
           StaggeredFadeSlide(
             index: 0,
@@ -713,21 +724,27 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                           ),
                         ),
                       ),
-                      if (isCurrent)
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.42),
-                            ),
-                            child: const Center(
-                              child: Icon(
-                                Icons.graphic_eq_rounded,
-                                color: Color(0xFFFF2D55),
-                                size: 28,
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedOpacity(
+                            opacity: isCurrent ? 1.0 : 0.0,
+                            duration: AppMotion.fast,
+                            curve: AppMotion.standard,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.42),
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.graphic_eq_rounded,
+                                  color: Color(0xFFFF2D55),
+                                  size: 28,
+                                ),
                               ),
                             ),
                           ),
                         ),
+                      ),
                       Positioned(
                         left: 7,
                         right: 7,

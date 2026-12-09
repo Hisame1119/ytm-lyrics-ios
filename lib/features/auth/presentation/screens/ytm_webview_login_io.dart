@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../domain/auth_models.dart';
 import '../providers/auth_providers.dart';
 import 'ytm_webview_login_screen.dart';
@@ -137,32 +138,35 @@ class _NativeYtmWebViewLoginPageState
 
   @override
   Widget build(BuildContext context) {
-    if (_manualFallback) {
-      return const YtmManualCookieLoginBody();
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Google でログイン'),
-        actions: [
-          TextButton(
-            onPressed: () => setState(() => _manualFallback = true),
-            child: const Text('Cookie手入力'),
-          ),
-          FilledButton(
-            onPressed: () => unawaited(_tryCaptureCookies(silent: false)),
-            child: const Text('完了'),
-          ),
-          const SizedBox(width: 8),
-        ],
-        bottom: _progress > 0 && _progress < 1
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(2),
-                child: LinearProgressIndicator(value: _progress),
-              )
-            : null,
-      ),
-      body: WebViewWidget(controller: _webController),
+    return SmoothContentSwitcher(
+      alignment: Alignment.topCenter,
+      child: _manualFallback
+          ? const YtmManualCookieLoginBody(key: ValueKey('manual_cookie_login'))
+          : Scaffold(
+              key: const ValueKey('webview_login'),
+              appBar: AppBar(
+                title: const Text('Google でログイン'),
+                actions: [
+                  TextButton(
+                    onPressed: () => setState(() => _manualFallback = true),
+                    child: const Text('Cookie手入力'),
+                  ),
+                  FilledButton(
+                    onPressed: () =>
+                        unawaited(_tryCaptureCookies(silent: false)),
+                    child: const Text('完了'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                bottom: _progress > 0 && _progress < 1
+                    ? PreferredSize(
+                        preferredSize: const Size.fromHeight(2),
+                        child: LinearProgressIndicator(value: _progress),
+                      )
+                    : null,
+              ),
+              body: WebViewWidget(controller: _webController),
+            ),
     );
   }
 }

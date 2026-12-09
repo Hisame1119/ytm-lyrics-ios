@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../data/parsers/lyrics_parser_dispatcher.dart';
 import '../../data/providers/lyrics_repository.dart';
 import '../../data/sample/sample_lyrics_data.dart';
@@ -954,10 +955,27 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
                           settings: settings,
                           compact: false,
                         ),
-                        if (_showOffsetControls) ...[
-                          const SizedBox(height: 10),
-                          _buildOffsetPanel(settings, settingsNotifier),
-                        ],
+                        SmoothContentSwitcher(
+                          duration: AppMotion.fast,
+                          beginOffset: const Offset(0, 0.06),
+                          alignment: Alignment.topCenter,
+                          child: _showOffsetControls
+                              ? Padding(
+                                  key: const ValueKey(
+                                    'playground_desktop_offset_on',
+                                  ),
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: _buildOffsetPanel(
+                                    settings,
+                                    settingsNotifier,
+                                  ),
+                                )
+                              : const SizedBox.shrink(
+                                  key: ValueKey(
+                                    'playground_desktop_offset_off',
+                                  ),
+                                ),
+                        ),
                       ],
                     ),
                   ),
@@ -1065,11 +1083,20 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
             child: _buildGlassBanner(_liveFetchError!, isError: true),
           ),
         Expanded(child: _buildLyricsStage(doc, settings)),
-        if (_showOffsetControls)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: _buildOffsetPanel(settings, settingsNotifier),
-          ),
+        SmoothContentSwitcher(
+          duration: AppMotion.fast,
+          beginOffset: const Offset(0, 0.06),
+          alignment: Alignment.topCenter,
+          child: _showOffsetControls
+              ? Padding(
+                  key: const ValueKey('playground_mobile_offset_on'),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: _buildOffsetPanel(settings, settingsNotifier),
+                )
+              : const SizedBox.shrink(
+                  key: ValueKey('playground_mobile_offset_off'),
+                ),
+        ),
         Container(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
           decoration: BoxDecoration(

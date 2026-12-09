@@ -43,10 +43,18 @@ class YtmCollectionScreen extends ConsumerStatefulWidget {
 
 class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _headerArtworkKey = GlobalKey();
   bool _showAppBarTitle = false;
   List<YtmTrack> _tracks = const [];
   bool _isLoading = true;
   String? _errorMessage;
+
+  Rect? _measureHeaderArtworkRect() {
+    final box =
+        _headerArtworkKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
 
   @override
   void initState() {
@@ -99,9 +107,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   void _playAll(List<YtmTrack> playable, {bool shuffle = false}) {
     if (playable.isEmpty) return;
+    final rect = _measureHeaderArtworkRect();
     final queue = shuffle ? ([...playable]..shuffle()) : playable;
     unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
-    ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
+    ref
+        .read(playerOverlayControllerProvider)
+        .expand(fromArtworkRect: rect, fromRadius: 14.0, showLyrics: false);
   }
 
   @override
@@ -170,117 +181,143 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                       ),
                     ),
                   ],
-                  if (playable.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 360),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TactileScaleTap(
-                              pressedScale: 0.94,
-                              child: Tooltip(
-                                message: 'すべて再生',
-                                child: FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: Colors.white.withValues(
-                                      alpha: 0.14,
-                                    ),
-                                    foregroundColor: Colors.white,
-                                    shape: const StadiumBorder(),
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 12,
-                                    ),
+                  AnimatedSize(
+                    duration: AppMotion.medium,
+                    curve: AppMotion.standard,
+                    alignment: Alignment.topCenter,
+                    child: AnimatedSwitcher(
+                      duration: AppMotion.medium,
+                      switchInCurve: AppMotion.standard,
+                      switchOutCurve: AppMotion.exit,
+                      child: playable.isEmpty
+                          ? const SizedBox.shrink(
+                              key: ValueKey('collection_actions_empty'),
+                            )
+                          : Column(
+                              key: const ValueKey('collection_actions_ready'),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(height: 16),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 360,
                                   ),
-                                  onPressed: () => _playAll(playable),
-                                  icon: const Icon(
-                                    Icons.play_arrow_rounded,
-                                    size: 22,
-                                    color: Color(0xFFFF2D55),
-                                  ),
-                                  label: const Text(
-                                    '再生',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: TactileScaleTap(
+                                          pressedScale: 0.94,
+                                          child: Tooltip(
+                                            message: 'すべて再生',
+                                            child: FilledButton.icon(
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: Colors.white
+                                                    .withValues(alpha: 0.14),
+                                                foregroundColor: Colors.white,
+                                                shape: const StadiumBorder(),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 12,
+                                                    ),
+                                              ),
+                                              onPressed: () =>
+                                                  _playAll(playable),
+                                              icon: const Icon(
+                                                Icons.play_arrow_rounded,
+                                                size: 22,
+                                                color: Color(0xFFFF2D55),
+                                              ),
+                                              label: const Text(
+                                                '再生',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: TactileScaleTap(
+                                          pressedScale: 0.94,
+                                          child: Tooltip(
+                                            message: 'シャッフル再生',
+                                            child: FilledButton.icon(
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: Colors.white
+                                                    .withValues(alpha: 0.14),
+                                                foregroundColor: Colors.white,
+                                                shape: const StadiumBorder(),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 12,
+                                                    ),
+                                              ),
+                                              onPressed: () => _playAll(
+                                                playable,
+                                                shuffle: true,
+                                              ),
+                                              icon: const Icon(
+                                                Icons.shuffle_rounded,
+                                                size: 20,
+                                                color: Color(0xFFFF2D55),
+                                              ),
+                                              label: const Text(
+                                                'シャッフル',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TactileScaleTap(
-                              pressedScale: 0.94,
-                              child: Tooltip(
-                                message: 'シャッフル再生',
-                                child: FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: Colors.white.withValues(
-                                      alpha: 0.14,
-                                    ),
-                                    foregroundColor: Colors.white,
-                                    shape: const StadiumBorder(),
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 12,
-                                    ),
-                                  ),
-                                  onPressed: () =>
-                                      _playAll(playable, shuffle: true),
-                                  icon: const Icon(
-                                    Icons.shuffle_rounded,
-                                    size: 20,
-                                    color: Color(0xFFFF2D55),
-                                  ),
-                                  label: const Text(
-                                    'シャッフル',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
           ),
           const SliverToBoxAdapter(child: Divider(height: 1)),
-          if (_isLoading)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_errorMessage != null)
+          if (_isLoading || _errorMessage != null || _tracks.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(_errorMessage!, textAlign: TextAlign.center),
-                      const SizedBox(height: 12),
-                      IconButton.filledTonal(
-                        tooltip: '再試行',
-                        onPressed: _load,
-                        icon: const Icon(Icons.refresh_rounded),
+              child: SmoothContentSwitcher(
+                child: _isLoading
+                    ? const Center(
+                        key: ValueKey('collection_loading'),
+                        child: CircularProgressIndicator(),
+                      )
+                    : _errorMessage != null
+                    ? Center(
+                        key: const ValueKey('collection_error'),
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(_errorMessage!, textAlign: TextAlign.center),
+                              const SizedBox(height: 12),
+                              IconButton.filledTonal(
+                                tooltip: '再試行',
+                                onPressed: _load,
+                                icon: const Icon(Icons.refresh_rounded),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : const Center(
+                        key: ValueKey('collection_empty'),
+                        child: Text('楽曲が見つかりませんでした'),
                       ),
-                    ],
-                  ),
-                ),
               ),
-            )
-          else if (_tracks.isEmpty)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: Text('楽曲が見つかりませんでした')),
             )
           else
             SliverPadding(
@@ -314,17 +351,22 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           ),
         ],
       ),
-      child: YtmArtwork(
-        artworkUrl: artworkUrl,
-        size: 164,
-        borderRadius: BorderRadius.circular(14),
-        fallbackIcon: Icons.album_rounded,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: AppMotion.standard,
+        child: YtmArtwork(
+          key: ValueKey<String>(artworkUrl ?? 'fallback'),
+          artworkUrl: artworkUrl,
+          size: 164,
+          borderRadius: BorderRadius.circular(14),
+          fallbackIcon: Icons.album_rounded,
+        ),
       ),
     );
     final heroTag = widget.args.heroTag;
-    if (heroTag == null) {
-      return art;
-    }
-    return Hero(tag: heroTag, child: art);
+    return KeyedSubtree(
+      key: _headerArtworkKey,
+      child: heroTag == null ? art : Hero(tag: heroTag, child: art),
+    );
   }
 }

@@ -708,11 +708,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ),
                     ),
                     Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(
-                            alpha: showLyrics ? 0.30 : 0.22,
-                          ),
+                      child: AnimatedContainer(
+                        duration: AppMotion.page,
+                        curve: AppMotion.standard,
+                        color: Colors.black.withValues(
+                          alpha: showLyrics ? 0.30 : 0.22,
                         ),
                       ),
                     ),
@@ -743,10 +743,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           );
                         },
                         child: SafeArea(
+                          bottom: false,
                           child: isWide
                               ? _buildWidePlayerBody(
                                   context,
                                   viewportSize: viewportSize,
+                                  safePadding: safePadding,
                                   drawerTravel: drawerTravel,
                                   playerState: playerState,
                                   settings: settings,
@@ -789,6 +791,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Widget _buildWidePlayerBody(
     BuildContext context, {
     required Size viewportSize,
+    required EdgeInsets safePadding,
     required double drawerTravel,
     required PlayerQueueState playerState,
     required LyricsSettingsState settings,
@@ -796,155 +799,170 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required YtmTrack track,
     required bool showLyrics,
   }) {
-    final artSize = PlayerArtworkLayout.computeExpandedArtworkSize(
+    final noLyricsArtSize = PlayerArtworkLayout.computeExpandedArtworkSize(
       viewportSize,
       isWide: true,
-      showLyrics: showLyrics,
+      showLyrics: false,
+    );
+    final lyricsArtSize = PlayerArtworkLayout.computeExpandedArtworkSize(
+      viewportSize,
+      isWide: true,
+      showLyrics: true,
     );
 
-    if (!showLyrics) {
-      return GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onVerticalDragUpdate: (details) => _handleMainBodyVerticalUpdate(
-          details,
-          viewportHeight: viewportSize.height,
-          drawerTravel: drawerTravel,
-          overlay: overlay,
-          allowOpenDrawer: true,
-        ),
-        onVerticalDragEnd: (details) =>
-            _handleMainBodyVerticalEnd(details, overlay: overlay),
-        child: Column(
-          children: [
-            _buildTopHeaderBar(
-              context,
-              playerState,
-              overlay,
-              track,
-              showCompactMeta: false,
-            ),
-            const SizedBox(height: 16),
-            _buildSwipeableArtworkCarousel(
-              playerState: playerState,
-              artSize: artSize,
-              borderRadius: 18,
-            ),
-            if (playerState.errorMessage != null)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: _buildErrorBanner(playerState),
-              ),
-            const Spacer(),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildTrackTitleRow(
-                      context,
-                      playerState,
-                      track,
-                      centered: true,
-                    ),
-                    const SizedBox(height: 14),
-                    _buildScrubBar(context, playerState),
-                    const SizedBox(height: 6),
-                    _buildTransportControls(context, playerState),
-                    const SizedBox(height: 10),
-                    _buildBottomActionBar(overlay),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
-        ),
-      );
-    }
+    return AnimatedBuilder(
+      animation: _lyricsModeController,
+      builder: (context, _) {
+        final t = _lyricsModeController.value.clamp(0.0, 1.0);
+        final artSize = lerpDouble(noLyricsArtSize, lyricsArtSize, t)!;
+        final controlsMaxWidth = lerpDouble(440.0, 400.0, t)!;
+        final controlsHPad = lerpDouble(24.0, 20.0, t)!;
 
-    return Row(
-      children: [
-        Expanded(
-          flex: 5,
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onVerticalDragUpdate: (details) => _handleMainBodyVerticalUpdate(
-              details,
-              viewportHeight: viewportSize.height,
-              drawerTravel: drawerTravel,
-              overlay: overlay,
-              allowOpenDrawer: true,
-            ),
-            onVerticalDragEnd: (details) =>
-                _handleMainBodyVerticalEnd(details, overlay: overlay),
-            child: Column(
+        return LayoutBuilder(
+          builder: (context, wideConstraints) {
+            final totalWidth = wideConstraints.maxWidth;
+            final availableFlex = math.max(0.0, totalWidth - 1.0);
+            final leftTargetWidth = availableFlex * 5 / 11;
+            final rightTargetWidth = availableFlex * 6 / 11;
+            final leftWidth = lerpDouble(totalWidth, leftTargetWidth, t)!;
+            final rightSlotTotal = math.max(0.0, totalWidth - leftWidth);
+            final dividerWidth = t > 0.0 ? math.min(1.0, rightSlotTotal) : 0.0;
+            final lyricsSlotWidth = math.max(
+              0.0,
+              rightSlotTotal - dividerWidth,
+            );
+            final lyricsOpacity = ((t - 0.15) / 0.85).clamp(0.0, 1.0);
+
+            return Row(
               children: [
-                _buildTopHeaderBar(
-                  context,
-                  playerState,
-                  overlay,
-                  track,
-                  showCompactMeta: false,
-                ),
-                const SizedBox(height: 20),
-                _buildSwipeableArtworkCarousel(
-                  playerState: playerState,
-                  artSize: artSize,
-                  borderRadius: 18,
-                ),
-                if (playerState.errorMessage != null)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 400),
-                    child: _buildErrorBanner(playerState),
-                  ),
-                const Spacer(),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                SizedBox(
+                  width: leftWidth,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragUpdate: (details) =>
+                        _handleMainBodyVerticalUpdate(
+                          details,
+                          viewportHeight: viewportSize.height,
+                          drawerTravel: drawerTravel,
+                          overlay: overlay,
+                          allowOpenDrawer: true,
+                        ),
+                    onVerticalDragEnd: (details) =>
+                        _handleMainBodyVerticalEnd(details, overlay: overlay),
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        _buildTrackTitleRow(
+                        _buildTopHeaderBar(
                           context,
                           playerState,
+                          overlay,
                           track,
-                          centered: true,
+                          showCompactMeta: false,
                         ),
-                        const SizedBox(height: 10),
-                        _buildScrubBar(context, playerState),
-                        _buildTransportControls(context, playerState),
-                        const SizedBox(height: 4),
-                        _buildBottomActionBar(overlay),
+                        SizedBox(height: lerpDouble(16.0, 20.0, t)!),
+                        _buildSwipeableArtworkCarousel(
+                          playerState: playerState,
+                          artSize: artSize,
+                          borderRadius: 18,
+                        ),
+                        _buildAnimatedErrorBanner(
+                          playerState,
+                          maxWidth: controlsMaxWidth,
+                        ),
+                        const Spacer(),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: controlsMaxWidth,
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: controlsHPad,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildTrackTitleRow(
+                                  context,
+                                  playerState,
+                                  track,
+                                  centered: true,
+                                ),
+                                SizedBox(height: lerpDouble(14.0, 10.0, t)!),
+                                _buildScrubBar(context, playerState),
+                                SizedBox(height: lerpDouble(6.0, 0.0, t)!),
+                                _buildTransportControls(context, playerState),
+                                SizedBox(height: lerpDouble(10.0, 4.0, t)!),
+                                _buildBottomActionBar(overlay),
+                              ],
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          height:
+                              safePadding.bottom + lerpDouble(10.0, 8.0, t)!,
+                        ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
+                if (t > 0.0) ...[
+                  if (dividerWidth > 0)
+                    Opacity(
+                      opacity: t,
+                      child: Container(
+                        width: dividerWidth,
+                        margin: EdgeInsets.only(
+                          top: 16,
+                          bottom: safePadding.bottom + 16,
+                        ),
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                  SizedBox(
+                    width: lyricsSlotWidth,
+                    height: wideConstraints.maxHeight,
+                    child: ClipRect(
+                      child: ExcludeSemantics(
+                        excluding: t < 0.5,
+                        child: IgnorePointer(
+                          ignoring: t < 0.5,
+                          child: OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: rightTargetWidth,
+                            maxWidth: rightTargetWidth,
+                            minHeight: 0,
+                            maxHeight: wideConstraints.maxHeight,
+                            child: SizedBox(
+                              width: rightTargetWidth,
+                              height: wideConstraints.maxHeight,
+                              child: Transform.translate(
+                                offset: Offset((1.0 - t) * 28.0, 0),
+                                child: Opacity(
+                                  opacity: lyricsOpacity,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: _buildLyricsPanel(
+                                      context,
+                                      playerState,
+                                      settings,
+                                      fadeToolbarWithControls: false,
+                                      controlsBottomInset:
+                                          24.0 + safePadding.bottom,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ),
-          ),
-        ),
-        Container(
-          width: 1,
-          margin: const EdgeInsets.symmetric(vertical: 16),
-          color: Colors.white.withValues(alpha: 0.12),
-        ),
-        Expanded(
-          flex: 6,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: _buildLyricsPanel(
-              context,
-              playerState,
-              settings,
-              fadeToolbarWithControls: false,
-            ),
-          ),
-        ),
-      ],
+            );
+          },
+        );
+      },
     );
   }
 
@@ -962,7 +980,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       animation: _lyricsModeController,
       builder: (context, _) {
         final lyricsProgress = _lyricsModeController.value.clamp(0.0, 1.0);
-        final lyricsCurve = AppMotion.standard.transform(lyricsProgress);
+        // _lyricsModeController 側で AppMotion.standard 済みのため二重イージングを避ける
+        final lyricsCurve = lyricsProgress;
         final showArtworkLayer = lyricsProgress < 1.0;
         final showLyricsLayer = lyricsProgress > 0.0;
 
@@ -1005,11 +1024,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             lyricsProgress > 0.0 &&
             lyricsProgress < 1.0;
 
-        final artworkLayerOpacity = (1.0 - (lyricsProgress / 0.65)).clamp(
+        final artworkLayerOpacity = (1.0 - (lyricsProgress / 0.55)).clamp(
           0.0,
           1.0,
         );
-        final lyricsLayerOpacity = ((lyricsProgress - 0.15) / 0.70).clamp(
+        final lyricsLayerOpacity = ((lyricsProgress - 0.18) / 0.68).clamp(
           0.0,
           1.0,
         );
@@ -1056,8 +1075,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               borderRadius: 16,
                               hideCurrentArtwork: lyricsProgress > 0.0,
                             ),
-                            if (playerState.errorMessage != null)
-                              _buildErrorBanner(playerState),
+                            _buildAnimatedErrorBanner(playerState),
                             const SizedBox(height: 26),
                             Padding(
                               padding: const EdgeInsets.symmetric(
@@ -1086,7 +1104,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               ),
                               child: _buildBottomActionBar(overlay),
                             ),
-                            const SizedBox(height: 10),
+                            SizedBox(height: safePadding.bottom + 10),
                           ],
                         ),
                       ),
@@ -1130,26 +1148,33 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                   hideArtwork: lyricsProgress < 1.0,
                                 ),
                               ),
-                              if (playerState.errorMessage != null)
-                                _buildErrorBanner(playerState),
+                              _buildAnimatedErrorBanner(playerState),
                               Expanded(
-                                child: Listener(
-                                  behavior: HitTestBehavior.translucent,
-                                  onPointerDown: (_) {
-                                    _pointerDownControlsWereHidden =
-                                        !_lyricsControlsVisible;
-                                    _extendLyricsControlsIfVisible();
-                                  },
-                                  child: GestureDetector(
+                                child: Transform.translate(
+                                  offset: Offset(
+                                    0,
+                                    (1.0 - lyricsLayerOpacity) * 16.0,
+                                  ),
+                                  child: Listener(
                                     behavior: HitTestBehavior.translucent,
-                                    onTap: _handleLyricsBlankTap,
-                                    child: _buildLyricsPanel(
-                                      context,
-                                      playerState,
-                                      settings,
-                                      fadeToolbarWithControls: true,
-                                      controlsBottomInset:
-                                          _lyricsControlsVisible ? 208.0 : 24.0,
+                                    onPointerDown: (_) {
+                                      _pointerDownControlsWereHidden =
+                                          !_lyricsControlsVisible;
+                                      _extendLyricsControlsIfVisible();
+                                    },
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.translucent,
+                                      onTap: _handleLyricsBlankTap,
+                                      child: _buildLyricsPanel(
+                                        context,
+                                        playerState,
+                                        settings,
+                                        fadeToolbarWithControls: true,
+                                        controlsBottomInset:
+                                            _lyricsControlsVisible
+                                            ? (208.0 + safePadding.bottom)
+                                            : (24.0 + safePadding.bottom),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1193,6 +1218,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                             overlay: overlay,
                                           ),
                                       child: DecoratedBox(
+                                        key: const Key(
+                                          'lyrics_floating_controls_backdrop',
+                                        ),
                                         decoration: BoxDecoration(
                                           gradient: LinearGradient(
                                             begin: Alignment.topCenter,
@@ -1200,17 +1228,21 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                             colors: [
                                               Colors.transparent,
                                               Colors.black.withValues(
-                                                alpha: 0.45,
+                                                alpha: 0.36,
+                                              ),
+                                              Colors.black.withValues(
+                                                alpha: 0.54,
                                               ),
                                             ],
+                                            stops: const [0.0, 0.45, 1.0],
                                           ),
                                         ),
                                         child: Padding(
-                                          padding: const EdgeInsets.fromLTRB(
+                                          padding: EdgeInsets.fromLTRB(
                                             24,
                                             16,
                                             24,
-                                            10,
+                                            safePadding.bottom + 10,
                                           ),
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
@@ -1276,6 +1308,35 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  Widget _buildAnimatedArtwork({
+    required String keyPrefix,
+    required YtmTrack track,
+    required double size,
+    required BorderRadius borderRadius,
+  }) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 200),
+      switchInCurve: AppMotion.standard,
+      transitionBuilder: (child, animation) {
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1.0).animate(animation),
+            child: child,
+          ),
+        );
+      },
+      child: YtmArtwork(
+        key: ValueKey<String>(
+          '${keyPrefix}_${track.videoId}_${track.artworkUrl ?? ''}',
+        ),
+        artworkUrl: track.artworkUrl,
+        size: size,
+        borderRadius: borderRadius,
+      ),
+    );
+  }
+
   Widget _buildTopHeaderBar(
     BuildContext context,
     PlayerQueueState playerState,
@@ -1308,8 +1369,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ),
             Opacity(
               opacity: (widget.hideActiveArtwork || hideArtwork) ? 0.0 : 1.0,
-              child: YtmArtwork(
-                artworkUrl: track.artworkUrl,
+              child: _buildAnimatedArtwork(
+                keyPrefix: 'compact_art',
+                track: track,
                 size: 48,
                 borderRadius: BorderRadius.circular(9),
               ),
@@ -1631,7 +1693,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
     return TactileScaleTap(
       pressedScale: 0.88,
-      child: Container(
+      child: AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.standard,
         width: 34,
         height: 34,
         decoration: BoxDecoration(
@@ -1648,6 +1712,36 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           icon: iconSwitcher,
         ),
       ),
+    );
+  }
+
+  Widget _buildAnimatedErrorBanner(
+    PlayerQueueState playerState, {
+    double? maxWidth,
+  }) {
+    final msg = playerState.errorMessage;
+    Widget content = AnimatedSwitcher(
+      duration: AppMotion.fast,
+      switchInCurve: AppMotion.standard,
+      switchOutCurve: AppMotion.exit,
+      child: msg == null
+          ? const SizedBox.shrink(key: ValueKey('player_error_none'))
+          : KeyedSubtree(
+              key: ValueKey<String>('player_error_$msg'),
+              child: _buildErrorBanner(playerState),
+            ),
+    );
+    if (maxWidth != null) {
+      content = ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: content,
+      );
+    }
+    return AnimatedSize(
+      duration: AppMotion.fast,
+      curve: AppMotion.standard,
+      alignment: Alignment.topCenter,
+      child: content,
     );
   }
 
@@ -1988,50 +2082,81 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: Row(
                       children: [
-                        YtmArtwork(
-                          artworkUrl: track.artworkUrl,
+                        _buildAnimatedArtwork(
+                          keyPrefix: 'drawer_art',
+                          track: track,
                           size: 40,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
+                          child: SmoothContentSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            beginOffset: const Offset(0.05, 0),
+                            alignment: Alignment.centerLeft,
+                            child: Column(
+                              key: ValueKey<String>(
+                                'drawer_meta_${track.videoId}:${track.title}',
                               ),
-                              Text(
-                                track.artist.isEmpty
-                                    ? 'YouTube Music'
-                                    : track.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.white.withValues(alpha: 0.7),
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                Text(
+                                  track.artist.isEmpty
+                                      ? 'YouTube Music'
+                                      : track.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: playerState.isPlaying ? '一時停止' : '再生',
-                          onPressed: () =>
-                              unawaited(controller.togglePlayPause()),
-                          icon: Icon(
-                            playerState.isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            color: Colors.white,
+                        TactileScaleTap(
+                          pressedScale: 0.90,
+                          child: IconButton(
+                            tooltip: playerState.isPlaying ? '一時停止' : '再生',
+                            onPressed: () =>
+                                unawaited(controller.togglePlayPause()),
+                            icon: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 160),
+                              switchInCurve: AppMotion.standard,
+                              switchOutCurve: const Threshold(1.0),
+                              transitionBuilder: (child, animation) {
+                                return FadeTransition(
+                                  opacity: animation,
+                                  child: ScaleTransition(
+                                    scale: Tween<double>(
+                                      begin: 0.78,
+                                      end: 1.0,
+                                    ).animate(animation),
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: Icon(
+                                playerState.isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                key: ValueKey<bool>(playerState.isPlaying),
+                                color: Colors.white,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -2242,7 +2367,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             itemBuilder: (context, index) {
               final item = queue[index];
               final isActive = index == playerState.currentIndex;
-              return Container(
+              return AnimatedContainer(
+                duration: AppMotion.fast,
+                curve: AppMotion.standard,
                 margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
                   color: isActive
@@ -2276,29 +2403,46 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     PlayerQueueState playerState, {
     required EdgeInsets safePadding,
   }) {
+    final Widget content;
     if (playerState.isLoadingRelated) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (playerState.relatedShelves.isEmpty) {
-      return Center(
+      content = const Center(
+        key: ValueKey('related_loading'),
+        child: CircularProgressIndicator(),
+      );
+    } else if (playerState.relatedShelves.isEmpty) {
+      content = Center(
+        key: const ValueKey('related_empty'),
         child: Text(
           '関連する楽曲・プレイリストはありません',
           style: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
         ),
       );
+    } else {
+      content = ListView.builder(
+        key: ValueKey<String>(
+          'related_data_${playerState.relatedShelves.length}',
+        ),
+        padding: EdgeInsets.only(
+          bottom: math.max(24.0, safePadding.bottom + 12.0),
+        ),
+        itemCount: playerState.relatedShelves.length,
+        itemBuilder: (context, index) {
+          return StaggeredFadeSlide(
+            index: index.clamp(0, 5),
+            beginOffset: const Offset(0, 0.04),
+            child: YtmShelfSection(
+              shelf: playerState.relatedShelves[index],
+              openPlayerOnPlay: false,
+              onTrackPlayed: _closeDrawer,
+            ),
+          );
+        },
+      );
     }
-    return ListView.builder(
-      padding: EdgeInsets.only(
-        bottom: math.max(24.0, safePadding.bottom + 12.0),
-      ),
-      itemCount: playerState.relatedShelves.length,
-      itemBuilder: (context, index) {
-        return YtmShelfSection(
-          shelf: playerState.relatedShelves[index],
-          openPlayerOnPlay: false,
-          onTrackPlayed: _closeDrawer,
-        );
-      },
+
+    return SmoothContentSwitcher(
+      alignment: Alignment.topCenter,
+      child: content,
     );
   }
 
@@ -2564,37 +2708,51 @@ class _FrostedTransportToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 44,
-      height: 44,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-            tooltip: tooltip,
-            onPressed: onPressed,
-            icon: Icon(
-              icon,
-              size: iconSize,
-              color: active
-                  ? Colors.white
-                  : Colors.white.withValues(alpha: 0.55),
-            ),
-          ),
-          if (active)
-            const Positioned(
-              bottom: 3,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: SizedBox(width: 4, height: 4),
+    return TactileScaleTap(
+      pressedScale: 0.90,
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+              tooltip: tooltip,
+              onPressed: onPressed,
+              icon: Icon(
+                icon,
+                size: iconSize,
+                color: active
+                    ? Colors.white
+                    : Colors.white.withValues(alpha: 0.55),
               ),
             ),
-        ],
+            Positioned(
+              bottom: 3,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: active ? 1.0 : 0.0,
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  child: AnimatedScale(
+                    scale: active ? 1.0 : 0.4,
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: SizedBox(width: 4, height: 4),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2736,35 +2894,46 @@ class _QueueControlPill extends StatelessWidget {
         : Colors.white.withValues(alpha: enabled ? 0.90 : 0.34);
 
     return Expanded(
-      child: Material(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: buttonKey,
-          onTap: enabled ? onTap : null,
-          child: SizedBox(
-            height: 44,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 17, color: fgColor),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: fgColor,
+      child: TactileScaleTap(
+        pressedScale: 0.95,
+        child: AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: buttonKey,
+              borderRadius: BorderRadius.circular(14),
+              onTap: enabled ? onTap : null,
+              child: SizedBox(
+                height: 44,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, size: 17, color: fgColor),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: fgColor,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -2791,25 +2960,30 @@ class _BottomActionIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 46,
-      height: 36,
-      decoration: BoxDecoration(
-        color: active
-            ? Colors.white.withValues(alpha: 0.22)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: IconButton(
-        key: buttonKey,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 46, height: 36),
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: Icon(
-          icon,
-          size: 26,
-          color: active ? Colors.white : Colors.white.withValues(alpha: 0.62),
+    return TactileScaleTap(
+      pressedScale: 0.90,
+      child: AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.standard,
+        width: 46,
+        height: 36,
+        decoration: BoxDecoration(
+          color: active
+              ? Colors.white.withValues(alpha: 0.22)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: IconButton(
+          key: buttonKey,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 46, height: 36),
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(
+            icon,
+            size: 26,
+            color: active ? Colors.white : Colors.white.withValues(alpha: 0.62),
+          ),
         ),
       ),
     );
@@ -2833,23 +3007,30 @@ class _PlayerToolbarIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(left: 4),
-      child: Container(
-        width: 30,
-        height: 28,
-        decoration: BoxDecoration(
-          color: active
-              ? Colors.white.withValues(alpha: 0.22)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: IconButton(
-          padding: EdgeInsets.zero,
-          tooltip: tooltip,
-          onPressed: onPressed,
-          icon: Icon(
-            icon,
-            size: 16,
-            color: active ? Colors.white : Colors.white.withValues(alpha: 0.68),
+      child: TactileScaleTap(
+        pressedScale: 0.90,
+        child: AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
+          width: 30,
+          height: 28,
+          decoration: BoxDecoration(
+            color: active
+                ? Colors.white.withValues(alpha: 0.22)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: IconButton(
+            padding: EdgeInsets.zero,
+            tooltip: tooltip,
+            onPressed: onPressed,
+            icon: Icon(
+              icon,
+              size: 16,
+              color: active
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.68),
+            ),
           ),
         ),
       ),

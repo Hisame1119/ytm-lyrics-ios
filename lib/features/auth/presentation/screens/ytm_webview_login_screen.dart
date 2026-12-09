@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_motion.dart';
 import '../../data/web_server_auth_client.dart';
 import '../../domain/auth_models.dart';
 import '../providers/auth_providers.dart';
@@ -269,48 +270,62 @@ class _YtmManualCookieLoginBodyState
             ),
           ],
           const SizedBox(height: 14),
-          if (running)
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const Text(
-                  'ログイン完了を待機中...',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _refreshServerStatus,
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('今すぐ再確認'),
-                ),
-                TextButton(
-                  onPressed: _cancelPcLogin,
-                  child: const Text('キャンセル'),
-                ),
-              ],
-            )
-          else
-            FilledButton.icon(
-              onPressed: _startingPcLogin ? null : _startPcLogin,
-              icon: _startingPcLogin
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+          AnimatedSize(
+            duration: AppMotion.fast,
+            curve: AppMotion.standard,
+            alignment: Alignment.topLeft,
+            child: SmoothContentSwitcher(
+              duration: AppMotion.fast,
+              beginOffset: const Offset(0, 0.04),
+              alignment: Alignment.centerLeft,
+              child: running
+                  ? Wrap(
+                      key: const ValueKey('pc_login_running'),
+                      spacing: 10,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const Text(
+                          'ログイン完了を待機中...',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _refreshServerStatus,
+                          icon: const Icon(Icons.refresh_rounded, size: 16),
+                          label: const Text('今すぐ再確認'),
+                        ),
+                        TextButton(
+                          onPressed: _cancelPcLogin,
+                          child: const Text('キャンセル'),
+                        ),
+                      ],
                     )
-                  : const Icon(Icons.open_in_new_rounded, size: 18),
-              label: Text(
-                _serverStatus.signedIn
-                    ? 'PC で別アカウントにログインし直す'
-                    : 'PC で Google ログイン画面を開く',
-              ),
+                  : FilledButton.icon(
+                      key: const ValueKey('pc_login_idle'),
+                      onPressed: _startingPcLogin ? null : _startPcLogin,
+                      icon: _startingPcLogin
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: Text(
+                        _serverStatus.signedIn
+                            ? 'PC で別アカウントにログインし直す'
+                            : 'PC で Google ログイン画面を開く',
+                      ),
+                    ),
             ),
+          ),
         ],
       ),
     );

@@ -26,9 +26,11 @@ class PlayerOverlayHost extends ConsumerStatefulWidget {
 }
 
 class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final GlobalKey _hostKey = GlobalKey();
   late final AnimationController _expandController;
+  late final AnimationController _miniAppearController;
+  late final Animation<double> _miniAppearCurve;
   late final PlayerOverlayController _overlayController;
 
   @override
@@ -36,7 +38,18 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     super.initState();
     _expandController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 340),
+      duration: const Duration(milliseconds: 360),
+    );
+    final hasInitialTrack =
+        ref.read(playerControllerProvider).currentTrack != null;
+    _miniAppearController = AnimationController(
+      vsync: this,
+      duration: AppMotion.medium,
+      value: hasInitialTrack ? 1.0 : 0.0,
+    );
+    _miniAppearCurve = CurvedAnimation(
+      parent: _miniAppearController,
+      curve: AppMotion.standard,
     );
     _overlayController = ref.read(playerOverlayControllerProvider)
       ..attach(_expandController);
@@ -45,6 +58,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   @override
   void dispose() {
     _overlayController.detach(_expandController);
+    _miniAppearController.dispose();
     _expandController.dispose();
     super.dispose();
   }
@@ -59,6 +73,16 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      playerControllerProvider.select((s) => s.currentTrack != null),
+      (prev, next) {
+        if (prev == false && next == true) {
+          _miniAppearController.forward(from: 0.0);
+        } else if (next == false) {
+          _miniAppearController.value = 0.0;
+        }
+      },
+    );
     final overlay = ref.watch(playerOverlayControllerProvider);
     final currentTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
@@ -85,11 +109,19 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
         final safePadding = MediaQuery.paddingOf(context);
 
         return AnimatedBuilder(
-          animation: Listenable.merge([_expandController, overlay]),
+          animation: Listenable.merge([
+            _expandController,
+            _miniAppearController,
+            overlay,
+          ]),
           builder: (context, child) {
             final progress = _expandController.value.clamp(0.0, 1.0);
-            final curved = AppMotion.standard.transform(progress);
+            // _expandController 側で AppMotion.standard 済みのため二重イージングを避ける
+            final curved = progress;
             final miniOpacity = (1.0 - (progress / 0.28)).clamp(0.0, 1.0);
+            final appearVal = _miniAppearCurve.value.clamp(0.0, 1.0);
+            final miniAlpha = miniOpacity * appearVal;
+            final miniAppearSlideY = (1.0 - appearVal) * 24.0;
             final miniBottom = PlayerArtworkLayout.computeMiniBottom(
               safePadding: safePadding,
               isMainTabRoute: isMainTabRoute,
@@ -146,8 +178,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       ),
                     ),
                   ),
-                  if (currentTrack != null && progress < 1.0 && !isMainTabRoute)
-                    Positioned(
+                  if (currentTrack != null && progress < 1.0)
+                    AnimatedPositioned(
+                      duration: AppMotion.page,
+                      curve: AppMotion.standard,
                       left: 0,
                       right: 0,
                       bottom: 0,
@@ -156,8 +190,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                           PlayerArtworkLayout.miniPlayerHeight +
                           36.0,
                       child: IgnorePointer(
-                        child: Opacity(
-                          opacity: miniOpacity,
+                        child: AnimatedOpacity(
+                          duration: AppMotion.medium,
+                          curve: AppMotion.standard,
+                          opacity: !isMainTabRoute ? miniAlpha : 0.0,
                           child: const DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
@@ -176,27 +212,34 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       ),
                     ),
                   if (currentTrack != null && progress < 1.0)
-                    Positioned(
+                    AnimatedPositioned(
                       key: const ValueKey('overlay_mini_player'),
+                      duration: AppMotion.page,
+                      curve: AppMotion.standard,
                       left: 0,
                       right: 0,
                       bottom: miniBottom,
                       child: IgnorePointer(
                         ignoring: progress > 0.1,
                         child: Opacity(
-                          opacity: miniOpacity,
-                          child: Center(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: PlayerArtworkLayout
-                                    .floatingHorizontalMargin,
-                              ),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth:
-                                      PlayerArtworkLayout.floatingMaxWidth,
+                          opacity: miniAlpha,
+                          child: Transform.translate(
+                            offset: Offset(0, miniAppearSlideY),
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: PlayerArtworkLayout
+                                      .floatingHorizontalMargin,
                                 ),
-                                child: MiniPlayer(hideArtwork: progress > 0.0),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth:
+                                        PlayerArtworkLayout.floatingMaxWidth,
+                                  ),
+                                  child: MiniPlayer(
+                                    hideArtwork: progress > 0.0,
+                                  ),
+                                ),
                               ),
                             ),
                           ),

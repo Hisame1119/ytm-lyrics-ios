@@ -226,24 +226,45 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   onSubmitted: (value) => unawaited(_executeSearch(value)),
                 ),
               ),
-              if (_queryController.text.isNotEmpty)
-                IconButton(
-                  tooltip: 'クリア',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 34,
-                    minHeight: 34,
-                  ),
-                  onPressed: () {
-                    _queryController.clear();
-                    setState(() {
-                      _hasSearched = false;
-                      _results = const [];
-                      _errorMessage = null;
-                    });
-                  },
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                ),
+              AnimatedSwitcher(
+                duration: AppMotion.fast,
+                switchInCurve: AppMotion.standard,
+                switchOutCurve: AppMotion.exit,
+                transitionBuilder: (child, animation) {
+                  return FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.78,
+                        end: 1.0,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  );
+                },
+                child: _queryController.text.isNotEmpty
+                    ? IconButton(
+                        key: const ValueKey('search_clear_visible'),
+                        tooltip: 'クリア',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 34,
+                          minHeight: 34,
+                        ),
+                        onPressed: () {
+                          _queryController.clear();
+                          setState(() {
+                            _hasSearched = false;
+                            _results = const [];
+                            _errorMessage = null;
+                          });
+                        },
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey('search_clear_empty'),
+                      ),
+              ),
               IconButton(
                 tooltip: '検索実行',
                 padding: EdgeInsets.zero,
@@ -295,36 +316,45 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             selected: selected,
             child: Tooltip(
               message: f.label,
-              child: Material(
-                color: selected
-                    ? const Color(0xFFFF0033).withValues(alpha: 0.24)
-                    : Colors.white.withValues(alpha: 0.08),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(999),
-                  side: BorderSide(
+              child: TactileScaleTap(
+                pressedScale: 0.92,
+                child: AnimatedContainer(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  decoration: BoxDecoration(
                     color: selected
-                        ? const Color(0xFFFF4D6D).withValues(alpha: 0.6)
-                        : Colors.white.withValues(alpha: 0.12),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () {
-                    if (_filter == f) return;
-                    setState(() => _filter = f);
-                    if (_queryController.text.trim().isNotEmpty) {
-                      unawaited(_executeSearch(_queryController.text));
-                    }
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
+                        ? const Color(0xFFFF0033).withValues(alpha: 0.24)
+                        : Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: selected
+                          ? const Color(0xFFFF4D6D).withValues(alpha: 0.6)
+                          : Colors.white.withValues(alpha: 0.12),
                     ),
-                    child: Icon(
-                      _filterIcon(f),
-                      size: 18,
-                      color: selected ? Colors.white : Colors.white70,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        if (_filter == f) return;
+                        setState(() => _filter = f);
+                        if (_queryController.text.trim().isNotEmpty) {
+                          unawaited(_executeSearch(_queryController.text));
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        child: Icon(
+                          _filterIcon(f),
+                          size: 18,
+                          color: selected ? Colors.white : Colors.white70,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -342,9 +372,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     double bottomInset,
   ) {
     return RefreshIndicator(
-      key: ValueKey<String>(
-        'search_idle_${history.length}_$_categoriesExpanded',
-      ),
+      key: const ValueKey<String>('search_idle'),
       onRefresh: () async {
         ref.invalidate(ytmExploreShelvesProvider);
         await ref.read(ytmExploreShelvesProvider.future).catchError((_) {
@@ -407,43 +435,50 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             const Divider(height: 16, color: Colors.white12),
           ],
           _buildCategoryGridSection(context),
-          exploreAsync.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-            error: (err, _) => Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
+          SmoothContentSwitcher(
+            alignment: Alignment.topCenter,
+            child: exploreAsync.when(
+              loading: () => const Padding(
+                key: ValueKey('search_explore_loading'),
+                padding: EdgeInsets.symmetric(vertical: 48),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (err, _) => Padding(
+                key: const ValueKey('search_explore_error'),
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.explore_off_rounded,
+                      size: 40,
+                      color: Colors.white.withValues(alpha: 0.6),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'おすすめ発見棚を読み込めませんでした',
+                      style: Theme.of(context).textTheme.titleSmall,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 10),
+                    IconButton.filledTonal(
+                      tooltip: '再読み込み',
+                      onPressed: () =>
+                          ref.invalidate(ytmExploreShelvesProvider),
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              data: (shelves) => Column(
+                key: ValueKey<String>('search_explore_data_${shelves.length}'),
                 children: [
-                  Icon(
-                    Icons.explore_off_rounded,
-                    size: 40,
-                    color: Colors.white.withValues(alpha: 0.6),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'おすすめ発見棚を読み込めませんでした',
-                    style: Theme.of(context).textTheme.titleSmall,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 10),
-                  IconButton.filledTonal(
-                    tooltip: '再読み込み',
-                    onPressed: () => ref.invalidate(ytmExploreShelvesProvider),
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
+                  for (var i = 0; i < shelves.length; i++)
+                    StaggeredFadeSlide(
+                      index: i.clamp(0, 6),
+                      child: YtmShelfSection(shelf: shelves[i]),
+                    ),
                 ],
               ),
-            ),
-            data: (shelves) => Column(
-              children: [
-                for (var i = 0; i < shelves.length; i++)
-                  StaggeredFadeSlide(
-                    index: i.clamp(0, 6),
-                    child: YtmShelfSection(shelf: shelves[i]),
-                  ),
-              ],
             ),
           ),
         ],
@@ -477,7 +512,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 key: const Key('search_category_expand_btn'),
                 onPressed: () =>
                     setState(() => _categoriesExpanded = !_categoriesExpanded),
-                child: Text(_categoriesExpanded ? '折りたたむ' : 'すべて表示'),
+                child: AnimatedSwitcher(
+                  duration: AppMotion.fast,
+                  switchInCurve: AppMotion.standard,
+                  switchOutCurve: AppMotion.exit,
+                  child: Text(
+                    _categoriesExpanded ? '折りたたむ' : 'すべて表示',
+                    key: ValueKey<bool>(_categoriesExpanded),
+                  ),
+                ),
               ),
             ],
           ),
@@ -496,8 +539,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 crossAxisCount;
             final aspectRatio = (cellWidth / cardHeight).clamp(1.2, 4.0);
 
-            return SizedBox(
+            return AnimatedContainer(
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
               height: totalHeight,
+              clipBehavior: Clip.antiAlias,
+              decoration: const BoxDecoration(),
               child: GridView.builder(
                 physics: const NeverScrollableScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -510,61 +557,69 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 itemCount: visibleCategories.length,
                 itemBuilder: (context, index) {
                   final cat = visibleCategories[index];
-                  return TactileScaleTap(
-                    pressedScale: 0.96,
-                    child: Material(
-                      borderRadius: BorderRadius.circular(14),
-                      clipBehavior: Clip.antiAlias,
-                      color: Colors.transparent,
-                      child: InkWell(
-                        key: Key('search_category_${cat.title}'),
-                        onTap: () {
-                          _queryController.text = cat.query;
-                          _queryController.selection = TextSelection.collapsed(
-                            offset: cat.query.length,
-                          );
-                          unawaited(_executeSearch(cat.query));
-                        },
-                        child: Ink(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: cat.colors,
-                            ),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Stack(
-                            children: [
-                              Positioned(
-                                right: -8,
-                                bottom: -8,
-                                child: Transform.rotate(
-                                  angle: -0.25,
-                                  child: Icon(
-                                    cat.icon,
-                                    size: 52,
-                                    color: Colors.white.withValues(alpha: 0.24),
-                                  ),
-                                ),
+                  return StaggeredFadeSlide(
+                    key: ValueKey<String>('search_cat_anim_${cat.title}'),
+                    index: index.clamp(0, 7),
+                    beginOffset: const Offset(0, 0.05),
+                    child: TactileScaleTap(
+                      pressedScale: 0.96,
+                      child: Material(
+                        borderRadius: BorderRadius.circular(14),
+                        clipBehavior: Clip.antiAlias,
+                        color: Colors.transparent,
+                        child: InkWell(
+                          key: Key('search_category_${cat.title}'),
+                          onTap: () {
+                            _queryController.text = cat.query;
+                            _queryController.selection =
+                                TextSelection.collapsed(
+                                  offset: cat.query.length,
+                                );
+                            unawaited(_executeSearch(cat.query));
+                          },
+                          child: Ink(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: cat.colors,
                               ),
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Align(
-                                  alignment: Alignment.topLeft,
-                                  child: Text(
-                                    cat.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Stack(
+                              children: [
+                                Positioned(
+                                  right: -8,
+                                  bottom: -8,
+                                  child: Transform.rotate(
+                                    angle: -0.25,
+                                    child: Icon(
+                                      cat.icon,
+                                      size: 52,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.24,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ],
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Align(
+                                    alignment: Alignment.topLeft,
+                                    child: Text(
+                                      cat.title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

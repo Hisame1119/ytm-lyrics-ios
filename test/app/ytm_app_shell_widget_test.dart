@@ -922,4 +922,110 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'iPhone safe-area lyrics floating controls extend to physical bottom edge without gap',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 59, bottom: 34);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetPadding();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      final backdropRect = tester.getRect(
+        find.byKey(const Key('lyrics_floating_controls_backdrop')),
+      );
+      expect(backdropRect.bottom, closeTo(844.0, 0.5));
+
+      final toggleRect = tester.getRect(
+        find.byKey(const Key('player_lyrics_toggle_btn')),
+      );
+      expect(toggleRect.bottom, lessThanOrEqualTo(810.0));
+
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'overlay flight, mobile lyrics flight, and wide lyrics layout transition smoothly mid-animation',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      // 曲タップ直後の飛行遷移がテレポートせず中間フレームに存在すること
+      await tester.tap(find.text('Midnight Velocity').first);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(
+        find.byKey(const ValueKey('overlay_flying_artwork')),
+        findsOneWidget,
+      );
+
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('overlay_flying_artwork')),
+        findsNothing,
+      );
+
+      // 歌詞切替直後の中間フレームでも飛行アートワークが滑らかに遷移すること
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(
+        find.byKey(const ValueKey('lyrics_mode_flying_artwork')),
+        findsOneWidget,
+      );
+
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('lyrics_mode_flying_artwork')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+
+      // ワイド画面 (1024x768) での歌詞パネル展開・格納アニメ中にオーバーフローしないこと
+      tester.view.physicalSize = const Size(1024, 768);
+      await _pumpFrames(tester, count: 2);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

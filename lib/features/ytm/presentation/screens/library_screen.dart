@@ -154,26 +154,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (authState.isSignedIn && showPlaylists)
-                    accountLibraryAsync.when(
-                      loading: () => const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 18),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
-                      error: (_, _) => const SizedBox.shrink(),
-                      data: (shelves) => Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final shelf in shelves)
-                            _isGridView
-                                ? _buildGridSection(
-                                    context,
-                                    title: shelf.title,
-                                    tracks: shelf.items,
-                                    browseId: shelf.browseId,
-                                    browseParams: shelf.browseParams,
-                                  )
-                                : YtmShelfSection(shelf: shelf),
-                        ],
+                    SmoothContentSwitcher(
+                      alignment: Alignment.topCenter,
+                      child: accountLibraryAsync.when(
+                        loading: () => const Padding(
+                          key: ValueKey('library_account_loading'),
+                          padding: EdgeInsets.symmetric(vertical: 18),
+                          child: Center(child: CircularProgressIndicator()),
+                        ),
+                        error: (_, _) => const SizedBox.shrink(
+                          key: ValueKey('library_account_error'),
+                        ),
+                        data: (shelves) => Column(
+                          key: ValueKey<String>(
+                            'library_account_data_${shelves.length}_$_isGridView',
+                          ),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final shelf in shelves)
+                              _isGridView
+                                  ? _buildGridSection(
+                                      context,
+                                      title: shelf.title,
+                                      tracks: shelf.items,
+                                      browseId: shelf.browseId,
+                                      browseParams: shelf.browseParams,
+                                    )
+                                  : YtmShelfSection(shelf: shelf),
+                          ],
+                        ),
                       ),
                     ),
                   if (authState.isSignedIn && showLiked)
@@ -260,37 +269,48 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               child: Row(
                 children: [
                   for (final f in _LibraryFilter.values) ...[
-                    Material(
-                      color: _filter == f
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(999),
-                        side: BorderSide(
+                    TactileScaleTap(
+                      pressedScale: 0.94,
+                      child: AnimatedContainer(
+                        duration: AppMotion.fast,
+                        curve: AppMotion.standard,
+                        decoration: BoxDecoration(
                           color: _filter == f
                               ? Colors.white
-                              : Colors.white.withValues(alpha: 0.14),
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        key: Key('library_filter_${f.keyName}'),
-                        onTap: () => setState(() => _filter = f),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 7,
+                              : Colors.white.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: _filter == f
+                                ? Colors.white
+                                : Colors.white.withValues(alpha: 0.14),
                           ),
-                          child: Text(
-                            f.label,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: _filter == f
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                              color: _filter == f
-                                  ? Colors.black
-                                  : Colors.white.withValues(alpha: 0.90),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: Key('library_filter_${f.keyName}'),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => setState(() => _filter = f),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 7,
+                              ),
+                              child: AnimatedDefaultTextStyle(
+                                duration: AppMotion.fast,
+                                curve: AppMotion.standard,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: _filter == f
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: _filter == f
+                                      ? Colors.black
+                                      : Colors.white.withValues(alpha: 0.90),
+                                ),
+                                child: Text(f.label),
+                              ),
                             ),
                           ),
                         ),
@@ -306,9 +326,27 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             key: const Key('library_view_mode_toggle'),
             tooltip: _isGridView ? 'リスト表示に切替' : 'グリッド表示に切替',
             onPressed: () => setState(() => _isGridView = !_isGridView),
-            icon: Icon(
-              _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
-              color: Colors.white.withValues(alpha: 0.88),
+            icon: AnimatedSwitcher(
+              duration: AppMotion.fast,
+              switchInCurve: AppMotion.standard,
+              switchOutCurve: const Threshold(1.0),
+              transitionBuilder: (child, animation) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(
+                      begin: 0.78,
+                      end: 1.0,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: Icon(
+                _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                key: ValueKey<bool>(_isGridView),
+                color: Colors.white.withValues(alpha: 0.88),
+              ),
             ),
           ),
         ],
@@ -735,22 +773,28 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
                       ? Hero(tag: _heroTag, child: artwork)
                       : artwork,
                 ),
-                if (isCurrent)
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.48),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.graphic_eq_rounded,
-                          color: Color(0xFFFF2D55),
-                          size: 30,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: isCurrent ? 1.0 : 0.0,
+                      duration: AppMotion.fast,
+                      curve: AppMotion.standard,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.48),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Center(
+                          child: Icon(
+                            Icons.graphic_eq_rounded,
+                            color: Color(0xFFFF2D55),
+                            size: 30,
+                          ),
                         ),
                       ),
                     ),
                   ),
+                ),
               ],
             ),
             const SizedBox(height: 6),

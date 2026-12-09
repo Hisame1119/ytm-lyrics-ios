@@ -231,32 +231,49 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
                           ? Hero(tag: _heroTag, child: artwork)
                           : artwork,
                     ),
-                    if (isCurrent)
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.52),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Center(
-                            child: Icon(
-                              Icons.graphic_eq_rounded,
-                              color: Color(0xFFFF0033),
-                              size: 32,
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity: isCurrent ? 1.0 : 0.0,
+                          duration: AppMotion.fast,
+                          curve: AppMotion.standard,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.52),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Center(
+                              child: Icon(
+                                Icons.graphic_eq_rounded,
+                                color: Color(0xFFFF0033),
+                                size: 32,
+                              ),
                             ),
                           ),
                         ),
                       ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                Text(
-                  item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
-                    color: isCurrent ? const Color(0xFFFF4D6D) : Colors.white,
+                AnimatedDefaultTextStyle(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  style:
+                      (Theme.of(context).textTheme.bodyMedium ??
+                              const TextStyle())
+                          .copyWith(
+                            fontWeight: isCurrent
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: isCurrent
+                                ? const Color(0xFFFF4D6D)
+                                : Colors.white,
+                          ),
+                  child: Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 if (sub.isNotEmpty) ...[

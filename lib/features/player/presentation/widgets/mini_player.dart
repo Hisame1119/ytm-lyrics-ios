@@ -115,10 +115,29 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                       children: [
                         Opacity(
                           opacity: widget.hideArtwork ? 0.0 : 1.0,
-                          child: YtmArtwork(
-                            artworkUrl: track.artworkUrl,
-                            size: PlayerArtworkLayout.miniArtworkSize,
-                            borderRadius: BorderRadius.circular(10),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            switchInCurve: AppMotion.standard,
+                            transitionBuilder: (child, animation) {
+                              return FadeTransition(
+                                opacity: animation,
+                                child: ScaleTransition(
+                                  scale: Tween<double>(
+                                    begin: 0.92,
+                                    end: 1.0,
+                                  ).animate(animation),
+                                  child: child,
+                                ),
+                              );
+                            },
+                            child: YtmArtwork(
+                              key: ValueKey<String>(
+                                'mini_art_${track.videoId}_${track.artworkUrl ?? ''}',
+                              ),
+                              artworkUrl: track.artworkUrl,
+                              size: PlayerArtworkLayout.miniArtworkSize,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -177,6 +196,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             icon: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 160),
                               switchInCurve: AppMotion.standard,
+                              switchOutCurve: const Threshold(1.0),
                               transitionBuilder: (child, animation) {
                                 return FadeTransition(
                                   opacity: animation,

@@ -989,6 +989,33 @@ void main() {
       expect(find.byType(LyricsView), findsOneWidget);
       expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
 
+      // 指をゆっくり動かしても途中で追従が止まらない（細かい move を連続で送る）
+      final slowGesture = await tester.startGesture(
+        Offset(195, backdropRect.top + 40),
+      );
+      for (var i = 0; i < 6; i++) {
+        await slowGesture.moveBy(const Offset(0, 12));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final flightFinder = find.byKey(
+        const ValueKey('lyrics_mode_flying_artwork'),
+      );
+      expect(flightFinder, findsOneWidget);
+      final rectEarly = tester.getRect(flightFinder);
+      for (var i = 0; i < 6; i++) {
+        await slowGesture.moveBy(const Offset(0, 12));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final rectLater = tester.getRect(flightFinder);
+      expect(rectLater.width, greaterThan(rectEarly.width + 4));
+      // 途中で戻すと歌詞表示へスナップバックする
+      await slowGesture.moveBy(const Offset(0, -140));
+      await tester.pump(const Duration(milliseconds: 16));
+      await slowGesture.up();
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(flightFinder, findsNothing);
+
       // 歌詞表示中の下スワイプはホームではなくメインプレイヤー（歌詞OFF）へ戻る
       await tester.dragFrom(
         Offset(195, backdropRect.top + 40),

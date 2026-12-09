@@ -1627,8 +1627,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
+                    // 条件付きで出入りする層には必ずキーを付ける。キー無しだと歌詞ドラッグ中に
+                    // アートワーク層が前に挿入された瞬間、歌詞層（ドラッグ中の GestureDetector）が
+                    // 作り直されてジェスチャーが途切れ、指への追従が止まる。
                     if (showArtworkLayer) ...[
                       Positioned(
+                        key: const ValueKey('mobile_stage_header'),
                         left: safePadding.left,
                         right: safePadding.right,
                         top: safePadding.top,
@@ -1654,6 +1658,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                         ),
                       ),
                       Positioned(
+                        key: const ValueKey('mobile_stage_artwork'),
                         left: safePadding.left,
                         right: safePadding.right,
                         top: geom.peekArtRect.top,
@@ -1677,6 +1682,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                         ),
                       ),
                       Positioned(
+                        key: const ValueKey('mobile_stage_meta'),
                         left: safePadding.left,
                         right: safePadding.right,
                         top: geom.peekArtRect.bottom,
@@ -1720,6 +1726,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                     ],
                     if (showLyricsLayer)
                       Positioned.fill(
+                        key: const ValueKey('mobile_stage_lyrics_layer'),
                         child: ExcludeSemantics(
                           excluding: lyricsProgress < 0.5 || isDrawerActive,
                           child: IgnorePointer(
@@ -1963,6 +1970,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ),
                     if (isDrawerActive)
                       Positioned.fill(
+                        key: const ValueKey('mobile_stage_drawer_scrim'),
                         child: GestureDetector(
                           onTap: _closeDrawer,
                           child: ColoredBox(
@@ -1993,6 +2001,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ),
                     if (isDrawerActive && v < 0.98 && halfHeroOpacity > 0.01)
                       Positioned(
+                        key: const ValueKey('mobile_stage_half_hero'),
                         left: 0,
                         right: 0,
                         top: 0,
@@ -2070,6 +2079,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ),
                     if (showArtworkLayer)
                       Positioned(
+                        key: const ValueKey('mobile_stage_controls_dock'),
                         left: 0,
                         right: 0,
                         top: dockTop,
@@ -2124,6 +2134,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ),
                     if (isDrawerActive && v > 0.55 && fullMiniOpacity > 0.01)
                       Positioned(
+                        key: const ValueKey('mobile_stage_full_mini'),
                         left: 0,
                         right: 0,
                         top: safePadding.top,

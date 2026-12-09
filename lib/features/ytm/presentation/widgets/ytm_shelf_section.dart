@@ -44,7 +44,7 @@ class YtmShelfSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 8, 10),
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
           child: Row(
             children: [
               Expanded(
@@ -106,7 +106,7 @@ class YtmShelfSection extends ConsumerWidget {
           )
         else
           SizedBox(
-            height: 204,
+            height: 190,
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               scrollDirection: Axis.horizontal,
@@ -170,16 +170,13 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
         ? item.artist
         : (item.subtitle?.trim() ?? '');
 
-    final artwork = KeyedSubtree(
-      key: _artworkKey,
-      child: YtmArtwork(
-        artworkUrl: item.artworkUrl,
-        size: 134,
-        borderRadius: BorderRadius.circular(12),
-        fallbackIcon: item.isCollection
-            ? Icons.album_rounded
-            : Icons.music_note_rounded,
-      ),
+    final artwork = YtmArtwork(
+      artworkUrl: item.artworkUrl,
+      size: 134,
+      borderRadius: BorderRadius.circular(12),
+      fallbackIcon: item.isCollection
+          ? Icons.album_rounded
+          : Icons.music_note_rounded,
     );
 
     return TactileScaleTap(
@@ -224,9 +221,12 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
               children: [
                 Stack(
                   children: [
-                    item.isCollection
-                        ? Hero(tag: _heroTag, child: artwork)
-                        : artwork,
+                    KeyedSubtree(
+                      key: _artworkKey,
+                      child: item.isCollection
+                          ? Hero(tag: _heroTag, child: artwork)
+                          : artwork,
+                    ),
                     if (isCurrent)
                       Positioned.fill(
                         child: DecoratedBox(

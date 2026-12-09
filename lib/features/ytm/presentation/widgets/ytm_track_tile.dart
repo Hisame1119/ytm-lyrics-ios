@@ -61,15 +61,12 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
     final isPlaying = track.isPlayable && currentVideoId == track.videoId;
     final subtitleText = _buildSubtitle(track);
 
-    final artwork = KeyedSubtree(
-      key: _artworkKey,
-      child: YtmArtwork(
-        artworkUrl: track.artworkUrl,
-        size: 52,
-        fallbackIcon: track.isCollection
-            ? Icons.album_rounded
-            : Icons.music_note_rounded,
-      ),
+    final artwork = YtmArtwork(
+      artworkUrl: track.artworkUrl,
+      size: 52,
+      fallbackIcon: track.isCollection
+          ? Icons.album_rounded
+          : Icons.music_note_rounded,
     );
 
     return InkWell(
@@ -82,9 +79,12 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
             Stack(
               alignment: Alignment.center,
               children: [
-                track.isCollection
-                    ? Hero(tag: _heroTag, child: artwork)
-                    : artwork,
+                KeyedSubtree(
+                  key: _artworkKey,
+                  child: track.isCollection
+                      ? Hero(tag: _heroTag, child: artwork)
+                      : artwork,
+                ),
                 if (isPlaying)
                   Container(
                     width: 52,

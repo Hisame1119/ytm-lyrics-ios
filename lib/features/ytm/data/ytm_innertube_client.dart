@@ -156,7 +156,26 @@ class YtmInnerTubeClient implements YtmApiClient {
       body: {'browseId': 'FEmusic_home'},
       cancelToken: cancelToken,
     );
-    return YtmInnerTubeParser.parseBrowseShelves(json);
+    final shelves = YtmInnerTubeParser.parseBrowseShelves(json);
+    if (shelves.length < 4) {
+      final token = YtmInnerTubeParser.extractContinuationToken(json);
+      if (token != null) {
+        try {
+          final contJson = await _postWebRemix(
+            'browse',
+            body: {'continuation': token},
+            cancelToken: cancelToken,
+          );
+          final extraShelves = YtmInnerTubeParser.parseBrowseShelves(contJson);
+          if (extraShelves.isNotEmpty) {
+            return [...shelves, ...extraShelves];
+          }
+        } on DioException catch (e) {
+          if (e.type == DioExceptionType.cancel) rethrow;
+        } catch (_) {}
+      }
+    }
+    return shelves;
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
+import '../features/player/presentation/providers/player_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/search_screen.dart';
@@ -74,6 +75,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     final lowPowerMode = ref.watch(
       lyricsSettingsProvider.select((s) => s.lowPowerMode),
     );
+    final hasTrack = ref.watch(
+      playerControllerProvider.select((s) => s.currentTrack != null),
+    );
     final safePadding = MediaQuery.paddingOf(context);
     final selectedIndex = widget.targetTabIndex.clamp(0, 2);
 
@@ -96,6 +100,28 @@ class _AppShellState extends ConsumerState<AppShell> {
                 _KeepAliveTab(child: SearchScreen()),
                 _KeepAliveTab(child: LibraryScreen()),
               ],
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: safePadding.bottom + (hasTrack ? 168.0 : 88.0),
+            child: const IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x00000000),
+                      Color(0xBD030306),
+                      Color(0xF0030306),
+                    ],
+                    stops: [0.0, 0.55, 1.0],
+                  ),
+                ),
+              ),
             ),
           ),
           Positioned(

@@ -832,4 +832,44 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'player_related_btn opens related page on first tap and lyrics toggle unmounts LyricsView',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      final ytmClient = _WidgetTestYtmClient();
+      await tester.pumpWidget(_buildTestApp(backend, ytmClient: ytmClient));
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(find.byType(LyricsView), findsNothing);
+
+      // 関連ボタン初回タップで直接 関連ピックアップ（Page 1）が開くこと
+      await tester.tap(find.byKey(const Key('player_related_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.text('関連ピックアップ'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('キューを閉じる'));
+      await _pumpFrames(tester, count: 8);
+
+      // 歌詞モード切替と再トグル時のアンマウント確認
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

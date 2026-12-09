@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 
 void main() {
   group('YtmInnerTubeParser', () {
@@ -569,6 +570,207 @@ void main() {
           baseUrl: 'https://manifest.googlevideo.com/master.m3u8',
         ),
         'https://manifest.googlevideo.com/audio_234.m3u8',
+      );
+    });
+
+    test('parseSearchResults joins Japanese multi-artist runs without bogus punctuation albums', () {
+      final json = {
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'selected': true,
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicShelfRenderer': {
+                            'contents': [
+                              {
+                                'musicResponsiveListItemRenderer': {
+                                  'playlistItemData': {
+                                    'videoId': 'vid_comma_1',
+                                  },
+                                  'flexColumns': [
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {'text': 'Campus mode!!'},
+                                              ],
+                                            },
+                                          },
+                                    },
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {'text': '初星学園'},
+                                                {'text': '、'},
+                                                {'text': '倉本千奈'},
+                                                {'text': ' • '},
+                                                {'text': '初星BEST'},
+                                                {'text': ' • '},
+                                                {'text': '3:12'},
+                                              ],
+                                            },
+                                          },
+                                    },
+                                  ],
+                                },
+                              },
+                              {
+                                'musicResponsiveListItemRenderer': {
+                                  'playlistItemData': {
+                                    'videoId': 'vid_comma_2',
+                                  },
+                                  'flexColumns': [
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {'text': 'Solo Tune'},
+                                              ],
+                                            },
+                                          },
+                                    },
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {'text': '初星学園'},
+                                                {'text': '、'},
+                                                {'text': '篠澤 広'},
+                                              ],
+                                            },
+                                          },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final results = YtmInnerTubeParser.parseSearchResults(json);
+      expect(results, hasLength(2));
+      expect(results[0].artist, '初星学園、倉本千奈');
+      expect(results[0].album, '初星BEST');
+      expect(results[0].durationSeconds, 192);
+      expect(results[1].artist, '初星学園、篠澤 広');
+      expect(results[1].album, isNull);
+    });
+
+    test('extractContinuationToken extracts nextContinuationData and continuationCommand tokens', () {
+      final legacyContJson = {
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {'musicCarouselShelfRenderer': {}},
+                      ],
+                      'continuations': [
+                        {
+                          'nextContinuationData': {
+                            'continuation': 'token_next_data_1',
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+      expect(
+        YtmInnerTubeParser.extractContinuationToken(legacyContJson),
+        'token_next_data_1',
+      );
+
+      final commandContJson = {
+        'continuationContents': {
+          'sectionListContinuation': {
+            'contents': [
+              {'musicShelfRenderer': {}},
+              {
+                'continuationItemRenderer': {
+                  'continuationEndpoint': {
+                    'continuationCommand': {'token': 'token_command_2'},
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+      expect(
+        YtmInnerTubeParser.extractContinuationToken(commandContJson),
+        'token_command_2',
+      );
+    });
+  });
+
+  group('Artwork URL sizing & ytimg letterbox detection', () {
+    test('resolveSizedArtworkUrl picks 160, 360, and 544 buckets', () {
+      const url = 'https://lh3.googleusercontent.com/art=w544-h544-l90-rj';
+      expect(
+        resolveSizedArtworkUrl(url, targetSize: 52),
+        'https://lh3.googleusercontent.com/art=w160-h160-l90-rj',
+      );
+      expect(
+        resolveSizedArtworkUrl(url, targetSize: 150),
+        'https://lh3.googleusercontent.com/art=w360-h360-l90-rj',
+      );
+      expect(
+        resolveSizedArtworkUrl(url, targetSize: 320),
+        'https://lh3.googleusercontent.com/art=w544-h544-l90-rj',
+      );
+    });
+
+    test('isLetterboxedYtimgThumbnail detects 4:3 ytimg thumbnails only', () {
+      expect(
+        isLetterboxedYtimgThumbnail('https://i.ytimg.com/vi/abc/hqdefault.jpg'),
+        isTrue,
+      );
+      expect(
+        isLetterboxedYtimgThumbnail(
+          'https://i.ytimg.com/vi/abc/sddefault.jpg?sqp=foo',
+        ),
+        isTrue,
+      );
+      expect(
+        isLetterboxedYtimgThumbnail('https://i.ytimg.com/vi/abc/default.webp'),
+        isTrue,
+      );
+      expect(
+        isLetterboxedYtimgThumbnail('https://i.ytimg.com/vi/abc/mqdefault.jpg'),
+        isFalse,
+      );
+      expect(
+        isLetterboxedYtimgThumbnail(
+          'https://lh3.googleusercontent.com/art=w544-h544-l90-rj',
+        ),
+        isFalse,
       );
     });
   });

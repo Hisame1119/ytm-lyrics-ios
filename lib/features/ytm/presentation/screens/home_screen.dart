@@ -171,11 +171,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             return const <YtmShelf>[];
           });
         },
-        child: _selectedMood != null
-            ? _buildMoodBody(context, _selectedMood!, bottomInset)
-            : SmoothContentSwitcher(
-                alignment: Alignment.topCenter,
-                child: shelvesAsync.when(
+        child: SmoothContentSwitcher(
+          alignment: Alignment.topCenter,
+          child: _selectedMood != null
+              ? _buildMoodBody(context, _selectedMood!, bottomInset)
+              : shelvesAsync.when(
                   loading: () =>
                       _buildLoadingBody(context, recentTracks, bottomInset),
                   error: (err, _) => _buildErrorBody(
@@ -192,7 +192,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     bottomInset,
                   ),
                 ),
-              ),
+        ),
       ),
     );
   }
@@ -418,9 +418,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
 
-    final firstShelf = shelves.isNotEmpty ? shelves.first : null;
-    final useSpeedDialForFirst =
-        firstShelf != null && firstShelf.items.any((t) => t.isPlayable);
+    final speedDialIndex = shelves.indexWhere(
+      (s) => s.items.any((t) => t.isPlayable),
+    );
 
     return ListView(
       key: ValueKey<int>(shelves.length + recentTracks.length),
@@ -441,7 +441,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         for (var i = 0; i < shelves.length; i++)
           StaggeredFadeSlide(
             index: recentTracks.isNotEmpty ? i + 1 : i,
-            child: (i == 0 && useSpeedDialForFirst)
+            child: i == speedDialIndex
                 ? _HomeSpeedDialSection(shelf: shelves[i])
                 : YtmShelfSection(shelf: shelves[i]),
           ),

@@ -32,13 +32,16 @@ class FrostedGlassSurface extends StatelessWidget {
         const Color(0xFF16161E).withValues(alpha: lowPowerMode ? 0.92 : 0.72);
     final effectiveBorder = borderColor ?? Colors.white.withValues(alpha: 0.14);
 
-    final surfaceContent = DecoratedBox(
-      decoration: BoxDecoration(
-        color: effectiveTint,
-        borderRadius: borderRadius,
-        border: Border.all(color: effectiveBorder, width: 0.8),
+    final surfaceContent = Material(
+      type: MaterialType.transparency,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: effectiveTint,
+          borderRadius: borderRadius,
+          border: Border.all(color: effectiveBorder, width: 0.8),
+        ),
+        child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
       ),
-      child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
     );
 
     return DecoratedBox(

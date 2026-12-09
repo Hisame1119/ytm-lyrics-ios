@@ -563,7 +563,7 @@ class YtmInnerTubeParser {
     return url;
   }
 
-  static List<dynamic> _extractSectionContents(Map<String, dynamic> json) {
+  static Map<String, dynamic>? _extractSectionList(Map<String, dynamic> json) {
     final contents = _asMap(json['contents']);
     if (contents != null) {
       final singleBrowse = _asMap(
@@ -572,45 +572,83 @@ class YtmInnerTubeParser {
       if (singleBrowse != null) {
         for (final tab in _asList(singleBrowse['tabs'])) {
           final sectionList = _asMap(
-            _asMap(_asMap(tab)?['tabRenderer'])?['content'],
-          )?['sectionListRenderer'];
-          final items = _asList(_asMap(sectionList)?['contents']);
-          if (items.isNotEmpty) return items;
+            _asMap(
+              _asMap(_asMap(tab)?['tabRenderer'])?['content'],
+            )?['sectionListRenderer'],
+          );
+          if (sectionList != null &&
+              _asList(sectionList['contents']).isNotEmpty) {
+            return sectionList;
+          }
         }
       }
 
       final twoColumn = _asMap(contents['twoColumnBrowseResultsRenderer']);
       if (twoColumn != null) {
         final secList = _asMap(
-          twoColumn['secondaryContents'],
-        )?['sectionListRenderer'];
-        final secItems = _asList(_asMap(secList)?['contents']);
-        if (secItems.isNotEmpty) return secItems;
+          _asMap(twoColumn['secondaryContents'])?['sectionListRenderer'],
+        );
+        if (secList != null && _asList(secList['contents']).isNotEmpty) {
+          return secList;
+        }
 
         for (final tab in _asList(twoColumn['tabs'])) {
           final sectionList = _asMap(
-            _asMap(_asMap(tab)?['tabRenderer'])?['content'],
-          )?['sectionListRenderer'];
-          final items = _asList(_asMap(sectionList)?['contents']);
-          if (items.isNotEmpty) return items;
+            _asMap(
+              _asMap(_asMap(tab)?['tabRenderer'])?['content'],
+            )?['sectionListRenderer'],
+          );
+          if (sectionList != null &&
+              _asList(sectionList['contents']).isNotEmpty) {
+            return sectionList;
+          }
         }
       }
 
-      final directSections = _asList(
-        _asMap(contents['sectionListRenderer'])?['contents'],
-      );
-      if (directSections.isNotEmpty) return directSections;
+      final directSectionList = _asMap(contents['sectionListRenderer']);
+      if (directSectionList != null &&
+          _asList(directSectionList['contents']).isNotEmpty) {
+        return directSectionList;
+      }
     }
 
     final continuation = _asMap(json['continuationContents']);
-    if (continuation != null) {
-      final sectionCont = _asList(
-        _asMap(continuation['sectionListContinuation'])?['contents'],
-      );
-      if (sectionCont.isNotEmpty) return sectionCont;
+    final sectionCont = _asMap(continuation?['sectionListContinuation']);
+    if (sectionCont != null && _asList(sectionCont['contents']).isNotEmpty) {
+      return sectionCont;
     }
 
-    return const [];
+    return null;
+  }
+
+  static List<dynamic> _extractSectionContents(Map<String, dynamic> json) {
+    return _asList(_extractSectionList(json)?['contents']);
+  }
+
+  /// browse / search レスポンスの continuation トークンを抽出する。
+  static String? extractContinuationToken(Map<String, dynamic> json) {
+    final sectionList = _extractSectionList(json);
+    if (sectionList == null) {
+      return null;
+    }
+    for (final cont in _asList(sectionList['continuations'])) {
+      final nextData = _asMap(_asMap(cont)?['nextContinuationData']);
+      final token = _asString(nextData?['continuation'])?.trim();
+      if (token != null && token.isNotEmpty) {
+        return token;
+      }
+    }
+    for (final item in _asList(sectionList['contents'])) {
+      final renderer = _asMap(_asMap(item)?['continuationItemRenderer']);
+      final cmd = _asMap(
+        _asMap(renderer?['continuationEndpoint'])?['continuationCommand'],
+      );
+      final token = _asString(cmd?['token'])?.trim();
+      if (token != null && token.isNotEmpty) {
+        return token;
+      }
+    }
+    return null;
   }
 
   static List<dynamic> _extractSearchSections(Map<String, dynamic> json) {
@@ -721,7 +759,10 @@ class YtmInnerTubeParser {
         ),
     ];
 
-    final parsedMeta = _parseMetadataTokens([...subtitleRuns, ...fixedRuns]);
+    final parsedMeta = _parseMetadataTokens(
+      subtitleRuns,
+      extraSegments: fixedRuns,
+    );
     final artworkUrl = extractBestThumbnailUrl(item['thumbnail']);
 
     return YtmTrack(
@@ -815,13 +856,23 @@ class YtmInnerTubeParser {
     );
   }
 
-  static _ParsedMetadata _parseMetadataTokens(List<String> rawRuns) {
+  static _ParsedMetadata _parseMetadataTokens(
+    List<String> rawRuns, {
+    List<String> extraSegments = const [],
+  }) {
+    final segments = <String>[
+      if (rawRuns.isNotEmpty) rawRuns.join(''),
+      ...extraSegments,
+    ];
     final cleanTokens = <String>[];
-    for (final run in rawRuns) {
-      final parts = run.split(RegExp(r'\s*[•·・|]\s*'));
+    for (final segment in segments) {
+      final parts = segment.split(RegExp(r'\s*[•·・|]\s*'));
       for (final p in parts) {
         final trimmed = p.trim();
-        if (trimmed.isEmpty) continue;
+        if (trimmed.isEmpty ||
+            RegExp(r'^[\s、,&・･•·|/\-]+$').hasMatch(trimmed)) {
+          continue;
+        }
         cleanTokens.add(trimmed);
       }
     }

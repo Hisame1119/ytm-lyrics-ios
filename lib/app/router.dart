@@ -21,6 +21,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       ShellRoute(
         navigatorKey: shellNavigatorKey,
+        observers: [MaterialApp.createMaterialHeroController()],
         builder: (context, state, child) {
           return PlayerOverlayHost(location: state.uri.path, child: child);
         },

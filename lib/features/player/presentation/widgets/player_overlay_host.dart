@@ -118,6 +118,13 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
 
             final flyingRect = Rect.lerp(startRect, expandedArtRect, curved)!;
             final flyingRadius = lerpDouble(startRadius, endRadius, curved)!;
+            final sheetSlideY =
+                (1.0 - curved) *
+                (viewportSize.height -
+                        miniBottom -
+                        PlayerArtworkLayout.miniPlayerHeight)
+                    .clamp(0.0, viewportSize.height);
+            final sheetTopRadius = lerpDouble(24.0, 0.0, curved)!;
 
             return PopScope(
               canPop: currentTrack == null || !overlay.isExpanded,
@@ -128,7 +135,46 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               },
               child: Stack(
                 children: [
-                  child!,
+                  ExcludeSemantics(
+                    excluding: progress >= 0.99,
+                    child: IgnorePointer(
+                      ignoring: progress > 0.05,
+                      child: Transform.scale(
+                        scale: 1.0 - (0.035 * curved),
+                        alignment: Alignment.center,
+                        child: child!,
+                      ),
+                    ),
+                  ),
+                  if (currentTrack != null && progress < 1.0 && !isMainTabRoute)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height:
+                          miniBottom +
+                          PlayerArtworkLayout.miniPlayerHeight +
+                          36.0,
+                      child: IgnorePointer(
+                        child: Opacity(
+                          opacity: miniOpacity,
+                          child: const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Color(0x00000000),
+                                  Color(0xBD030306),
+                                  Color(0xF0030306),
+                                ],
+                                stops: [0.0, 0.55, 1.0],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (currentTrack != null && progress < 1.0)
                     Positioned(
                       key: const ValueKey('overlay_mini_player'),
@@ -163,11 +209,16 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       child: IgnorePointer(
                         ignoring: progress < 0.05,
                         child: Transform.translate(
-                          offset: Offset(0, (1.0 - curved) * 28.0),
-                          child: Opacity(
-                            opacity: (progress / 0.45).clamp(0.0, 1.0),
-                            child: FullScreenPlayerScreen(
-                              hideActiveArtwork: progress < 1.0,
+                          offset: Offset(0, sheetSlideY),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(sheetTopRadius),
+                            ),
+                            child: Opacity(
+                              opacity: (progress / 0.25).clamp(0.0, 1.0),
+                              child: FullScreenPlayerScreen(
+                                hideActiveArtwork: progress < 1.0,
+                              ),
                             ),
                           ),
                         ),
@@ -192,6 +243,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                           child: YtmArtwork(
                             artworkUrl: currentTrack.artworkUrl,
                             size: flyingRect.width,
+                            networkSize: 544,
                             borderRadius: BorderRadius.circular(flyingRadius),
                           ),
                         ),

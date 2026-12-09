@@ -42,6 +42,8 @@ class YtmCollectionScreen extends ConsumerStatefulWidget {
 }
 
 class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
+  final ScrollController _scrollController = ScrollController();
+  bool _showAppBarTitle = false;
   List<YtmTrack> _tracks = const [];
   bool _isLoading = true;
   String? _errorMessage;
@@ -49,7 +51,23 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final shouldShow =
+        _scrollController.hasClients && _scrollController.offset > 190;
+    if (shouldShow != _showAppBarTitle) {
+      setState(() => _showAppBarTitle = shouldShow);
+    }
   }
 
   Future<void> _load() async {
@@ -112,9 +130,15 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           onPressed: () => Navigator.of(context).maybePop(),
           icon: const BackButtonIcon(),
         ),
-        title: Text(widget.args.title),
+        title: AnimatedOpacity(
+          opacity: _showAppBarTitle ? 1.0 : 0.0,
+          duration: AppMotion.fast,
+          curve: AppMotion.standard,
+          child: Text(widget.args.title),
+        ),
       ),
       body: CustomScrollView(
+        controller: _scrollController,
         slivers: [
           SliverToBoxAdapter(
             child: Padding(

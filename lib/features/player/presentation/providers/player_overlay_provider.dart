@@ -73,6 +73,17 @@ class PlayerArtworkLayout {
     return Rect.fromLTWH(left, top, pillWidth, miniPlayerHeight);
   }
 
+  static double computeExpandedArtworkTopGap({
+    required Size viewportSize,
+    required EdgeInsets safePadding,
+    required double artworkSize,
+  }) {
+    final available =
+        viewportSize.height - safePadding.vertical - artworkHeaderHeight;
+    final extra = available - artworkSize - 300.0;
+    return (extra * 0.35).clamp(8.0, 36.0);
+  }
+
   static double computeExpandedArtworkSize(
     Size viewportSize, {
     required bool isWide,
@@ -83,8 +94,8 @@ class PlayerArtworkLayout {
         return 40.0;
       }
       return math
-          .min(viewportSize.width - 44, viewportSize.height * 0.36)
-          .clamp(176.0, 324.0);
+          .min(viewportSize.width - 44, viewportSize.height * 0.43)
+          .clamp(200.0, 360.0);
     }
     if (showLyrics) {
       return math
@@ -111,9 +122,14 @@ class PlayerArtworkLayout {
         isWide: false,
         showLyrics: false,
       );
+      final topGap = computeExpandedArtworkTopGap(
+        viewportSize: viewportSize,
+        safePadding: safePadding,
+        artworkSize: artSize,
+      );
       return Rect.fromLTWH(
         (viewportSize.width - artSize) / 2,
-        safePadding.top + artworkHeaderHeight + 12.0,
+        safePadding.top + artworkHeaderHeight + topGap,
         artSize,
         artSize,
       );
@@ -230,7 +246,7 @@ class PlayerOverlayController extends ChangeNotifier {
     notifyListeners();
     _controller?.animateTo(
       1.0,
-      duration: const Duration(milliseconds: 340),
+      duration: const Duration(milliseconds: 380),
       curve: AppMotion.standard,
     );
   }
@@ -242,7 +258,7 @@ class PlayerOverlayController extends ChangeNotifier {
     notifyListeners();
     _controller?.animateTo(
       0.0,
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 300),
       curve: AppMotion.standard,
     );
   }

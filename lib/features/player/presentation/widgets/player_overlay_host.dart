@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
@@ -87,6 +88,14 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     final currentTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
     );
+    final offlineArtworkUrl = ref.watch(
+      downloadControllerProvider.select(
+        (s) => currentTrack == null
+            ? null
+            : s.offlineArtworkUrlFor(currentTrack.videoId),
+      ),
+    );
+    final effectiveArtworkUrl = offlineArtworkUrl ?? currentTrack?.artworkUrl;
     final isMainTabRoute =
         widget.location == '/home' ||
         widget.location == '/search' ||
@@ -348,7 +357,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                               ],
                             ),
                             child: YtmArtwork(
-                              artworkUrl: currentTrack.artworkUrl,
+                              artworkUrl: effectiveArtworkUrl,
                               size: flyingRect.width,
                               networkSize: 544,
                               borderRadius: BorderRadius.circular(flyingRadius),

@@ -1,0 +1,116 @@
+import 'dart:typed_data';
+
+import '../../lyrics/data/providers/lyrics_repository.dart';
+import '../domain/download_models.dart';
+import 'offline_media_store_stub.dart'
+    if (dart.library.js_interop) 'offline_media_store_web.dart'
+    if (dart.library.io) 'offline_media_store_io.dart';
+
+/// プラットフォーム別（iOS/Android ファイルシステム・Web IndexedDB）のオフライン保存ストア。
+abstract class OfflineMediaStore {
+  Future<List<DownloadedTrackRecord>> listRecords();
+
+  Future<DownloadedTrackRecord?> getRecord(String videoId);
+
+  Future<void> saveTrack({
+    required DownloadedTrackRecord record,
+    required Uint8List audioBytes,
+    Uint8List? artworkBytes,
+    LyricsFetchOutcome? lyricsOutcome,
+  });
+
+  /// オフライン保存済みの音声再生 URL（IO: `file://...`, Web: `blob:...`）を返す。
+  Future<String?> resolvePlaybackUrl(String videoId);
+
+  /// オフライン保存済みのジャケット画像 URL（IO: `file://...`, Web: `blob:...`）を返す。
+  Future<String?> resolveArtworkUrl(String videoId);
+
+  /// オフライン保存済みの同期歌詞を返す。
+  Future<LyricsFetchOutcome?> readLyrics(String videoId);
+
+  Future<void> deleteTrack(String videoId);
+
+  Future<void> clearAll();
+
+  Future<void> dispose();
+}
+
+/// 実行プラットフォームに適した [OfflineMediaStore] を生成する。
+OfflineMediaStore createOfflineMediaStore() =>
+    createPlatformOfflineMediaStore();
+
+/// テスト・フォールバック用のインメモリ [OfflineMediaStore]。
+class InMemoryOfflineMediaStore implements OfflineMediaStore {
+  final Map<String, DownloadedTrackRecord> _records = {};
+  final Map<String, Uint8List> _audio = {};
+  final Map<String, Uint8List> _artwork = {};
+  final Map<String, LyricsFetchOutcome> _lyrics = {};
+
+  Uint8List? audioBytesFor(String videoId) => _audio[videoId];
+
+  Uint8List? artworkBytesFor(String videoId) => _artwork[videoId];
+
+  @override
+  Future<List<DownloadedTrackRecord>> listRecords() async {
+    return _records.values.toList(growable: false);
+  }
+
+  @override
+  Future<DownloadedTrackRecord?> getRecord(String videoId) async {
+    return _records[videoId];
+  }
+
+  @override
+  Future<void> saveTrack({
+    required DownloadedTrackRecord record,
+    required Uint8List audioBytes,
+    Uint8List? artworkBytes,
+    LyricsFetchOutcome? lyricsOutcome,
+  }) async {
+    final id = record.videoId;
+    _records[id] = record;
+    _audio[id] = Uint8List.fromList(audioBytes);
+    if (artworkBytes != null && artworkBytes.isNotEmpty) {
+      _artwork[id] = Uint8List.fromList(artworkBytes);
+    }
+    if (lyricsOutcome != null) {
+      _lyrics[id] = lyricsOutcome;
+    }
+  }
+
+  @override
+  Future<String?> resolvePlaybackUrl(String videoId) async {
+    if (!_audio.containsKey(videoId)) return null;
+    return 'memory://offline/audio/$videoId.m4a';
+  }
+
+  @override
+  Future<String?> resolveArtworkUrl(String videoId) async {
+    if (!_artwork.containsKey(videoId)) return null;
+    return 'memory://offline/artwork/$videoId.jpg';
+  }
+
+  @override
+  Future<LyricsFetchOutcome?> readLyrics(String videoId) async {
+    return _lyrics[videoId];
+  }
+
+  @override
+  Future<void> deleteTrack(String videoId) async {
+    _records.remove(videoId);
+    _audio.remove(videoId);
+    _artwork.remove(videoId);
+    _lyrics.remove(videoId);
+  }
+
+  @override
+  Future<void> clearAll() async {
+    _records.clear();
+    _audio.clear();
+    _artwork.clear();
+    _lyrics.clear();
+  }
+
+  @override
+  Future<void> dispose() async {}
+}

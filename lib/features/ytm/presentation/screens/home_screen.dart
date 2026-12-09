@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../data/ytm_quick_access_store.dart';
@@ -191,17 +193,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: '更新',
-            onPressed: () {
-              final mood = _selectedMood;
-              if (mood != null) {
-                _moodCache.remove(mood);
-                unawaited(_selectMood(mood, forceRefresh: true));
-              } else {
-                unawaited(ref.read(ytmHomeShelvesProvider.notifier).refresh());
-              }
-            },
-            icon: const Icon(Icons.refresh_rounded),
+            key: const Key('home_search_btn'),
+            tooltip: '検索',
+            onPressed: () => context.go('/search'),
+            icon: const Icon(Icons.search_rounded),
           ),
           const AccountSettingsButton(),
         ],
@@ -804,6 +799,17 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                 (s) => s.likedVideoIds.contains(item.videoId),
               ),
             );
+            final dlStatus = ref.watch(
+              downloadControllerProvider.select(
+                (s) => (
+                  downloaded: s.isDownloaded(item.videoId),
+                  downloading: s.isDownloading(item.videoId),
+                  offlineArt: s.offlineArtworkUrlFor(item.videoId),
+                ),
+              ),
+            );
+            final isDownloaded = dlStatus.downloaded;
+            final isDownloading = dlStatus.downloading;
             final pinsAsync = ref.watch(ytmQuickAccessPinsProvider);
             final currentPinned =
                 pinsAsync.asData?.value.any(
@@ -839,7 +845,8 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                         child: Row(
                           children: [
                             YtmArtwork(
-                              artworkUrl: item.artworkUrl,
+                              artworkUrl:
+                                  dlStatus.offlineArt ?? item.artworkUrl,
                               size: 50,
                               borderRadius: BorderRadius.circular(10),
                               fallbackIcon: item.isCollection
@@ -957,6 +964,38 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                           onTap: () {
                             Navigator.of(sheetContext).pop();
                             unawaited(controller.toggleLike(item));
+                          },
+                        ),
+                        ListTile(
+                          leading: Icon(
+                            isDownloaded
+                                ? Icons.delete_outline_rounded
+                                : isDownloading
+                                ? Icons.cancel_outlined
+                                : Icons.download_rounded,
+                            color: isDownloaded
+                                ? const Color(0xFFFF4D6D)
+                                : null,
+                          ),
+                          title: Text(
+                            isDownloaded
+                                ? 'ダウンロードを削除'
+                                : isDownloading
+                                ? 'ダウンロードをキャンセル'
+                                : 'オフライン保存（ダウンロード）',
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            final dl = ref.read(
+                              downloadControllerProvider.notifier,
+                            );
+                            if (isDownloaded) {
+                              unawaited(dl.deleteDownload(item.videoId));
+                            } else if (isDownloading) {
+                              dl.cancelDownload(item.videoId);
+                            } else {
+                              unawaited(dl.downloadTrack(item));
+                            }
                           },
                         ),
                       ] else if (item.isCollection &&

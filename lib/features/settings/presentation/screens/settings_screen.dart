@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -25,6 +26,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   int _cachedCount = 0;
   bool _clearingCache = false;
+  bool _clearingDownloads = false;
 
   @override
   void initState() {
@@ -53,6 +55,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } finally {
       if (mounted) {
         setState(() => _clearingCache = false);
+      }
+    }
+  }
+
+  Future<void> _clearDownloads() async {
+    if (_clearingDownloads) return;
+    setState(() => _clearingDownloads = true);
+    try {
+      await ref.read(downloadControllerProvider.notifier).clearAllDownloads();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('オフラインダウンロードをすべて削除しました')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('オフラインダウンロードの削除に失敗しました: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _clearingDownloads = false);
       }
     }
   }
@@ -139,6 +163,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
+    final downloadsState = ref.watch(downloadControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
     final hasTrack = ref.watch(
@@ -404,6 +429,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Text('消去'),
+                  ),
+                ],
+              ),
+              const Divider(height: 20, color: Colors.white12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'オフラインダウンロード',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '保存済み: ${downloadsState.count} 曲（${downloadsState.formattedTotalSize}）',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.white60,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton(
+                    key: const Key('settings_clear_downloads_btn'),
+                    onPressed: (_clearingDownloads || downloadsState.count == 0)
+                        ? null
+                        : _clearDownloads,
+                    child: _clearingDownloads
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('すべて削除'),
                   ),
                 ],
               ),

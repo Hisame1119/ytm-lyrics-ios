@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
+import '../../../downloads/domain/download_models.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../data/ytm_quick_access_store.dart';
@@ -12,7 +14,13 @@ import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
 
-enum _TrackMenuAction { playNext, addToQueue, toggleLike, toggleQuickPin }
+enum _TrackMenuAction {
+  playNext,
+  addToQueue,
+  toggleLike,
+  toggleDownload,
+  toggleQuickPin,
+}
 
 /// YouTube Music の楽曲・コレクション 1 行表示タイル（サムネイル飛行遷移対応）。
 class YtmTrackTile extends ConsumerStatefulWidget {
@@ -69,11 +77,26 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         );
       }),
     );
+    final isDownloaded = ref.watch(
+      downloadControllerProvider.select((s) => s.isDownloaded(track.videoId)),
+    );
+    final downloadTask = ref.watch(
+      downloadControllerProvider.select((s) => s.taskFor(track.videoId)),
+    );
+    final isDownloading =
+        downloadTask != null &&
+        (downloadTask.status == DownloadTaskStatus.queued ||
+            downloadTask.status == DownloadTaskStatus.downloading);
+    final offlineArtUrl = ref.watch(
+      downloadControllerProvider.select(
+        (s) => s.offlineArtworkUrlFor(track.videoId),
+      ),
+    );
     final isPlaying = track.isPlayable && currentVideoId == track.videoId;
     final subtitleText = _buildSubtitle(track);
 
     final artwork = YtmArtwork(
-      artworkUrl: track.artworkUrl,
+      artworkUrl: offlineArtUrl ?? track.artworkUrl,
       size: 52,
       fallbackIcon: track.isCollection
           ? Icons.album_rounded
@@ -144,15 +167,45 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (subtitleText.isNotEmpty) ...[
+                  if (subtitleText.isNotEmpty ||
+                      isDownloaded ||
+                      isDownloading) ...[
                     const SizedBox(height: 2),
-                    Text(
-                      subtitleText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.65),
-                      ),
+                    Row(
+                      children: [
+                        if (isDownloaded) ...[
+                          const Icon(
+                            Icons.download_done_rounded,
+                            size: 13,
+                            color: Color(0xFF4ADE80),
+                          ),
+                          const SizedBox(width: 4),
+                        ] else if (isDownloading) ...[
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              value: downloadTask.progress > 0.02
+                                  ? downloadTask.progress
+                                  : null,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        if (subtitleText.isNotEmpty)
+                          Expanded(
+                            child: Text(
+                              subtitleText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Colors.white.withValues(alpha: 0.65),
+                                  ),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ],
@@ -202,6 +255,30 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                         ),
                         const SizedBox(width: 10),
                         Text(isLiked ? 'いいね解除' : 'いいね'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: _TrackMenuAction.toggleDownload,
+                    child: Row(
+                      children: [
+                        Icon(
+                          isDownloaded
+                              ? Icons.delete_outline_rounded
+                              : isDownloading
+                              ? Icons.cancel_outlined
+                              : Icons.download_rounded,
+                          size: 20,
+                          color: isDownloaded ? const Color(0xFFFF4D6D) : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          isDownloaded
+                              ? 'ダウンロードを削除'
+                              : isDownloading
+                              ? 'ダウンロードをキャンセル'
+                              : 'ダウンロード',
+                        ),
                       ],
                     ),
                   ),
@@ -286,6 +363,16 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         controller.addToQueue(track);
       case _TrackMenuAction.toggleLike:
         unawaited(controller.toggleLike(track));
+      case _TrackMenuAction.toggleDownload:
+        final dl = ref.read(downloadControllerProvider.notifier);
+        final dlState = ref.read(downloadControllerProvider);
+        if (dlState.isDownloaded(track.videoId)) {
+          unawaited(dl.deleteDownload(track.videoId));
+        } else if (dlState.isDownloading(track.videoId)) {
+          dl.cancelDownload(track.videoId);
+        } else {
+          unawaited(dl.downloadTrack(track));
+        }
       case _TrackMenuAction.toggleQuickPin:
         unawaited(
           ref.read(ytmQuickAccessPinsProvider.notifier).togglePin(track),

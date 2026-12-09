@@ -10,6 +10,8 @@ import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/web_server_auth_client.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
@@ -290,6 +292,7 @@ Widget _buildTestApp(
   AuthCredentialStore? authStore,
   WebServerAuthClient? webAuthClient,
   YtmApiClient? ytmClient,
+  OfflineMediaStore? offlineStore,
 }) {
   return ProviderScope(
     overrides: [
@@ -297,6 +300,21 @@ Widget _buildTestApp(
         ytmClient ?? _WidgetTestYtmClient(),
       ),
       audioBackendProvider.overrideWithValue(backend),
+      offlineMediaStoreProvider.overrideWithValue(
+        offlineStore ?? InMemoryOfflineMediaStore(),
+      ),
+      downloadBytesFetcherProvider.overrideWithValue((
+        String url, {
+        Map<String, String> headers = const {},
+        CancelToken? cancelToken,
+        void Function(int received, int total)? onReceiveProgress,
+      }) async {
+        onReceiveProgress?.call(2048, 2048);
+        return (
+          bytes: Uint8List.fromList(List<int>.filled(2048, 1)),
+          contentType: 'audio/mp4',
+        );
+      }),
       lyricsRepositoryProvider.overrideWithValue(
         LyricsRepository(providers: [_WidgetTestLyricsProvider()]),
       ),
@@ -809,7 +827,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav_tab_library')));
     await _pumpFrames(tester, count: 8);
-    await tester.tap(find.byKey(const Key('library_filter_recent')));
+    final recentFilterFinder = find.byKey(const Key('library_filter_recent'));
+    await tester.ensureVisible(recentFilterFinder);
+    await _pumpFrames(tester, count: 2);
+    await tester.tap(recentFilterFinder);
     await _pumpFrames(tester, count: 4);
     expect(find.text('最近再生した曲'), findsOneWidget);
     expect(find.text('ローカル検証・歌詞ツール'), findsNothing);
@@ -1775,6 +1796,85 @@ void main() {
       await tester.pumpWidget(_buildTestApp(restoredBackend));
       await _pumpFrames(tester, count: 4);
       expect(restoredBackend.volume, closeTo(0.25, 0.08));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Home search button navigates to Search, and downloads work end-to-end across Player, Collection, Library, and Settings',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      final offlineStore = InMemoryOfflineMediaStore();
+      await tester.pumpWidget(
+        _buildTestApp(backend, offlineStore: offlineStore),
+      );
+      await _pumpFrames(tester);
+
+      // ホーム右上の更新アイコンが検索ボタンに置き換わり、タップで検索画面へ遷移すること
+      expect(find.byTooltip('更新'), findsNothing);
+      final homeSearchBtn = find.byKey(const Key('home_search_btn'));
+      expect(homeSearchBtn, findsOneWidget);
+      await tester.tap(homeSearchBtn);
+      await _pumpFrames(tester, count: 6);
+      expect(find.byType(SearchScreen), findsOneWidget);
+
+      // ホームへ戻り、曲を再生してプレイヤーからダウンロード
+      await tester.tap(find.byKey(const Key('nav_tab_home')));
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+
+      final playerDlBtn = find.byKey(const Key('player_download_btn'));
+      expect(playerDlBtn, findsOneWidget);
+      await tester.tap(playerDlBtn);
+      await _pumpFrames(tester, count: 8);
+      expect(await offlineStore.getRecord('wt_song_1'), isNotNull);
+
+      // プレイヤーを閉じてコレクション画面から一括ダウンロード
+      await tester.tap(find.byTooltip('閉じる'));
+      await _pumpFrames(tester, count: 10);
+      final albumCard = find.text('Neon Album').first;
+      await tester.ensureVisible(albumCard);
+      await _pumpFrames(tester, count: 2);
+      await tester.tap(albumCard);
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(YtmCollectionScreen), findsOneWidget);
+      final batchBtn = find.byKey(const Key('collection_download_all_btn'));
+      expect(batchBtn, findsOneWidget);
+      await tester.tap(batchBtn);
+      await _pumpFrames(tester, count: 10);
+      expect(await offlineStore.getRecord('wt_song_2'), isNotNull);
+
+      // ライブラリ -> ダウンロードフィルタで保存済み楽曲が表示されること
+      await tester.tap(find.byTooltip('戻る'));
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('nav_tab_library')));
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('library_filter_downloads')));
+      await _pumpFrames(tester, count: 6);
+      expect(find.text('ダウンロード済み'), findsOneWidget);
+      expect(find.text('Midnight Velocity'), findsWidgets);
+      expect(find.text('Dawn Horizon'), findsWidgets);
+
+      // 設定画面でオフラインダウンロード件数を確認し、すべて削除できること
+      await tester.tap(find.byKey(const Key('account_avatar_button')).first);
+      await _pumpFrames(tester, count: 6);
+      final clearBtn = find.byKey(const Key('settings_clear_downloads_btn'));
+      await tester.drag(find.byType(ListView).last, const Offset(0, -450));
+      await _pumpFrames(tester, count: 4);
+      await tester.ensureVisible(clearBtn);
+      await _pumpFrames(tester, count: 2);
+      expect(find.textContaining('保存済み: 2 曲'), findsOneWidget);
+      await tester.tap(clearBtn);
+      await _pumpFrames(tester, count: 6);
+      expect(await offlineStore.listRecords(), isEmpty);
       expect(tester.takeException(), isNull);
     },
   );

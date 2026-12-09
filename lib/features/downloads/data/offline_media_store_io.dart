@@ -1,0 +1,317 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../lyrics/data/providers/lyrics_repository.dart';
+import '../../lyrics/domain/lyrics_models.dart';
+import '../domain/download_models.dart';
+import 'offline_media_store.dart';
+
+/// iOS / Android / デスクトップ向けのファイルベース [OfflineMediaStore]。
+class IoOfflineMediaStore implements OfflineMediaStore {
+  IoOfflineMediaStore({@visibleForTesting this.baseDirectoryOverride});
+
+  final Directory? baseDirectoryOverride;
+  Directory? _rootDir;
+  Map<String, DownloadedTrackRecord>? _cachedIndex;
+  Future<Map<String, DownloadedTrackRecord>>? _loadIndexFuture;
+  Future<void> _opChain = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _opChain = _opChain.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<Directory> _ensureRootDir() async {
+    final existing = _rootDir;
+    if (existing != null) {
+      return existing;
+    }
+    final base =
+        baseDirectoryOverride ?? await getApplicationDocumentsDirectory();
+    final root = Directory('${base.path}${Platform.pathSeparator}ytm_offline');
+    await root.create(recursive: true);
+    await Directory('${root.path}${Platform.pathSeparator}audio')
+        .create(recursive: true);
+    await Directory('${root.path}${Platform.pathSeparator}artwork')
+        .create(recursive: true);
+    await Directory('${root.path}${Platform.pathSeparator}lyrics')
+        .create(recursive: true);
+    _rootDir = root;
+    return root;
+  }
+
+  String _safeId(String videoId) {
+    final cleaned = videoId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    return cleaned.isEmpty ? 'unknown' : cleaned;
+  }
+
+  String _audioExtension(String mimeType) {
+    final lower = mimeType.toLowerCase();
+    if (lower.contains('webm') || lower.contains('opus')) return 'webm';
+    if (lower.contains('ogg')) return 'ogg';
+    if (lower.contains('mpeg') || lower.contains('mp3')) return 'mp3';
+    if (lower.contains('flac')) return 'flac';
+    if (lower.contains('wav')) return 'wav';
+    return 'm4a';
+  }
+
+  String _artworkExtension(String? mimeType) {
+    final lower = (mimeType ?? '').toLowerCase();
+    if (lower.contains('png')) return 'png';
+    if (lower.contains('webp')) return 'webp';
+    return 'jpg';
+  }
+
+  File _indexFile(Directory root) =>
+      File('${root.path}${Platform.pathSeparator}index.json');
+
+  File _audioFile(Directory root, DownloadedTrackRecord record) {
+    final ext = _audioExtension(record.mimeType);
+    return File(
+      '${root.path}${Platform.pathSeparator}audio${Platform.pathSeparator}${_safeId(record.videoId)}.$ext',
+    );
+  }
+
+  File _artworkFile(Directory root, DownloadedTrackRecord record) {
+    final ext = _artworkExtension(record.artworkMimeType);
+    return File(
+      '${root.path}${Platform.pathSeparator}artwork${Platform.pathSeparator}${_safeId(record.videoId)}.$ext',
+    );
+  }
+
+  File _lyricsFile(Directory root, String videoId) => File(
+    '${root.path}${Platform.pathSeparator}lyrics${Platform.pathSeparator}${_safeId(videoId)}.json',
+  );
+
+  Future<Map<String, DownloadedTrackRecord>> _loadIndex() {
+    final cached = _cachedIndex;
+    if (cached != null) {
+      return Future<Map<String, DownloadedTrackRecord>>.value(cached);
+    }
+    return _loadIndexFuture ??= _loadIndexFromDisk();
+  }
+
+  Future<Map<String, DownloadedTrackRecord>> _loadIndexFromDisk() async {
+    try {
+      final root = await _ensureRootDir();
+      final file = _indexFile(root);
+      final result = <String, DownloadedTrackRecord>{};
+      if (await file.exists()) {
+        try {
+          final raw = await file.readAsString();
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            for (final entry in decoded) {
+              if (entry is Map) {
+                final rec = DownloadedTrackRecord.fromJson(
+                  Map<String, dynamic>.from(entry),
+                );
+                if (rec.videoId.isEmpty) continue;
+                if (await _audioFile(root, rec).exists()) {
+                  result[rec.videoId] = rec;
+                }
+              }
+            }
+          }
+        } catch (_) {
+          // 破損したインデックスは空として扱い、再保存時に復旧する
+        }
+      }
+      _cachedIndex = result;
+      return result;
+    } catch (e) {
+      _loadIndexFuture = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _saveIndex(Map<String, DownloadedTrackRecord> index) async {
+    final root = await _ensureRootDir();
+    final target = _indexFile(root);
+    final tmp = File('${target.path}.tmp');
+    final encoded = jsonEncode([for (final rec in index.values) rec.toJson()]);
+    await tmp.writeAsString(encoded, flush: true);
+    await tmp.rename(target.path);
+  }
+
+  @override
+  Future<List<DownloadedTrackRecord>> listRecords() async {
+    final index = await _loadIndex();
+    return index.values.toList(growable: false);
+  }
+
+  @override
+  Future<DownloadedTrackRecord?> getRecord(String videoId) async {
+    final index = await _loadIndex();
+    return index[videoId];
+  }
+
+  @override
+  Future<void> saveTrack({
+    required DownloadedTrackRecord record,
+    required Uint8List audioBytes,
+    Uint8List? artworkBytes,
+    LyricsFetchOutcome? lyricsOutcome,
+  }) {
+    return _serialized(() async {
+      final root = await _ensureRootDir();
+      final index = await _loadIndex();
+
+      final prev = index[record.videoId];
+      if (prev != null) {
+        await _deleteFilesForRecord(root, prev);
+      }
+
+      try {
+        final audioFile = _audioFile(root, record);
+        await audioFile.writeAsBytes(audioBytes, flush: true);
+
+        if (artworkBytes != null && artworkBytes.isNotEmpty) {
+          final artFile = _artworkFile(root, record);
+          await artFile.writeAsBytes(artworkBytes, flush: true);
+        }
+
+        if (lyricsOutcome != null) {
+          final lyrFile = _lyricsFile(root, record.videoId);
+          final payload = jsonEncode({
+            'attemptedProviders': lyricsOutcome.attemptedProviders,
+            'document': lyricsOutcome.document.toJson(),
+          });
+          await lyrFile.writeAsString(payload, flush: true);
+        }
+
+        index[record.videoId] = record;
+        await _saveIndex(index);
+      } catch (_) {
+        await _deleteFilesForRecord(root, record);
+        index.remove(record.videoId);
+        rethrow;
+      }
+    });
+  }
+
+  @override
+  Future<String?> resolvePlaybackUrl(String videoId) async {
+    final index = await _loadIndex();
+    final rec = index[videoId];
+    if (rec == null) return null;
+    final root = await _ensureRootDir();
+    final file = _audioFile(root, rec);
+    if (!await file.exists()) {
+      await _serialized(() async {
+        final current = await _loadIndex();
+        if (identical(current[videoId], rec) && !await file.exists()) {
+          current.remove(videoId);
+          await _saveIndex(current);
+        }
+      });
+      return null;
+    }
+    return Uri.file(file.path).toString();
+  }
+
+  @override
+  Future<String?> resolveArtworkUrl(String videoId) async {
+    final index = await _loadIndex();
+    final rec = index[videoId];
+    if (rec == null || rec.artworkSizeBytes <= 0) return null;
+    final root = await _ensureRootDir();
+    final file = _artworkFile(root, rec);
+    if (!await file.exists()) return null;
+    return Uri.file(file.path).toString();
+  }
+
+  @override
+  Future<LyricsFetchOutcome?> readLyrics(String videoId) async {
+    final root = await _ensureRootDir();
+    final file = _lyricsFile(root, videoId);
+    if (!await file.exists()) return null;
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return null;
+      final map = Map<String, dynamic>.from(decoded);
+      final rawDoc = map['document'];
+      if (rawDoc is! Map) return null;
+      final doc = LyricsDocument.fromJson(Map<String, dynamic>.from(rawDoc));
+      final rawAttempted = map['attemptedProviders'];
+      final attempted = rawAttempted is List
+          ? [
+              for (final p in rawAttempted)
+                if (p is String) p,
+            ]
+          : const <String>[];
+      return LyricsFetchOutcome(
+        document: doc,
+        attemptedProviders: List.unmodifiable(attempted),
+        fromCache: true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _deleteFilesForRecord(
+    Directory root,
+    DownloadedTrackRecord record,
+  ) async {
+    for (final file in [
+      _audioFile(root, record),
+      _artworkFile(root, record),
+      _lyricsFile(root, record.videoId),
+    ]) {
+      try {
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<void> deleteTrack(String videoId) {
+    return _serialized(() async {
+      final index = await _loadIndex();
+      final rec = index.remove(videoId);
+      final root = await _ensureRootDir();
+      if (rec != null) {
+        await _deleteFilesForRecord(root, rec);
+      }
+      await _saveIndex(index);
+    });
+  }
+
+  @override
+  Future<void> clearAll() {
+    return _serialized(() async {
+      final index = await _loadIndex();
+      final root = await _ensureRootDir();
+      for (final subName in const ['audio', 'artwork', 'lyrics']) {
+        final dir = Directory('${root.path}${Platform.pathSeparator}$subName');
+        try {
+          if (await dir.exists()) {
+            await dir.delete(recursive: true);
+          }
+          await dir.create(recursive: true);
+        } catch (_) {}
+      }
+      index.clear();
+      await _saveIndex(index);
+    });
+  }
+
+  @override
+  Future<void> dispose() async {}
+}
+
+OfflineMediaStore createPlatformOfflineMediaStore() => IoOfflineMediaStore();

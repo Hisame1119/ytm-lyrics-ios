@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../downloads/domain/download_models.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/audio/local_demo_loader.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -21,6 +23,7 @@ import '../widgets/ytm_track_tile.dart';
 
 enum _LibraryFilter {
   all(label: 'すべて', keyName: 'all'),
+  downloads(label: 'ダウンロード', keyName: 'downloads'),
   playlists(label: 'プレイリスト', keyName: 'playlists'),
   liked(label: 'いいね', keyName: 'liked'),
   recent(label: '履歴', keyName: 'recent');
@@ -89,6 +92,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget build(BuildContext context) {
     final playerState = ref.watch(playerControllerProvider);
     final authState = ref.watch(authControllerProvider);
+    final downloadsState = ref.watch(downloadControllerProvider);
     final accountLibraryAsync = ref.watch(ytmAccountLibraryProvider);
     final accountLikedAsync = ref.watch(ytmAccountLikedSongsProvider);
     final hasTrack = playerState.currentTrack != null;
@@ -104,7 +108,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       recentTracks: playerState.recentTracks,
       queueTracks: playerState.queue,
     );
+    final downloadedTracks = downloadsState.downloadedTracks;
+    final activeDownloads = downloadsState.activeTasks.values
+        .where(
+          (t) =>
+              t.status == DownloadTaskStatus.queued ||
+              t.status == DownloadTaskStatus.downloading,
+        )
+        .toList(growable: false);
 
+    final showDownloads =
+        _filter == _LibraryFilter.all || _filter == _LibraryFilter.downloads;
     final showPlaylists =
         _filter == _LibraryFilter.all || _filter == _LibraryFilter.playlists;
     final showLiked =
@@ -147,6 +161,94 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 key: ValueKey<String>('${_filter.name}_$_isGridView'),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (showDownloads &&
+                      (_filter == _LibraryFilter.downloads ||
+                          downloadedTracks.isNotEmpty ||
+                          activeDownloads.isNotEmpty)) ...[
+                    _buildSectionHeader(
+                      context,
+                      title: 'ダウンロード済み',
+                      trailing: downloadedTracks.isNotEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.only(right: 12),
+                              child: Text(
+                                '${downloadedTracks.length}曲 • ${downloadsState.formattedTotalSize}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white60,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
+                    if (activeDownloads.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.10),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'ダウンロード中: ${activeDownloads.first.track.title}${activeDownloads.length > 1 ? ' ほか${activeDownloads.length - 1}曲' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${(activeDownloads.first.progress * 100).round()}%',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    if (downloadedTracks.isEmpty && activeDownloads.isEmpty)
+                      _buildEmptyNotice(
+                        context,
+                        '曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます',
+                      )
+                    else if (downloadedTracks.isNotEmpty) ...[
+                      _buildPlayShufflePills(downloadedTracks),
+                      if (_isGridView)
+                        _LibraryArtworkGrid(
+                          tracks: downloadedTracks,
+                          queueContext: downloadedTracks,
+                        )
+                      else
+                        for (final track in downloadedTracks)
+                          YtmTrackTile(
+                            track: track,
+                            queueContext: downloadedTracks,
+                          ),
+                    ],
+                  ],
                   if (authState.isSignedIn && showPlaylists)
                     SmoothContentSwitcher(
                       alignment: Alignment.topCenter,
@@ -193,6 +295,28 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             _buildSectionHeader(
                               context,
                               title: 'YouTube Music の高評価した曲',
+                              trailing: IconButton(
+                                tooltip: '高評価した曲をすべてダウンロード',
+                                onPressed: () async {
+                                  final messenger = ScaffoldMessenger.maybeOf(
+                                    context,
+                                  );
+                                  final added = await ref
+                                      .read(downloadControllerProvider.notifier)
+                                      .downloadTracks(songs);
+                                  if (added > 0) {
+                                    messenger?.showSnackBar(
+                                      SnackBar(
+                                        content: Text('$added 曲のダウンロードを開始しました'),
+                                      ),
+                                    );
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.download_rounded,
+                                  size: 20,
+                                ),
+                              ),
                             ),
                             _buildPlayShufflePills(songs),
                             if (_isGridView)
@@ -209,7 +333,34 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     ),
                   if (showPlaylists) _buildToolsCard(context),
                   if (showLiked) ...[
-                    _buildSectionHeader(context, title: 'いいねした曲'),
+                    _buildSectionHeader(
+                      context,
+                      title: 'いいねした曲',
+                      trailing: likedTracks.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'いいねした曲をすべてダウンロード',
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.maybeOf(
+                                  context,
+                                );
+                                final added = await ref
+                                    .read(downloadControllerProvider.notifier)
+                                    .downloadTracks(likedTracks);
+                                if (added > 0) {
+                                  messenger?.showSnackBar(
+                                    SnackBar(
+                                      content: Text('$added 曲のダウンロードを開始しました'),
+                                    ),
+                                  );
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                size: 20,
+                              ),
+                            )
+                          : null,
+                    ),
                     if (likedTracks.isEmpty)
                       _buildEmptyNotice(context, '再生画面のハートボタンから楽曲をいいねに追加できます')
                     else ...[
@@ -647,13 +798,18 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
     final currentVideoId = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack?.videoId),
     );
+    final offlineArt = ref.watch(
+      downloadControllerProvider.select(
+        (s) => s.offlineArtworkUrlFor(track.videoId),
+      ),
+    );
     final isCurrent = track.isPlayable && currentVideoId == track.videoId;
     final subtitle = track.artist.isNotEmpty
         ? track.artist
         : (track.subtitle?.trim() ?? '');
 
     final artwork = YtmArtwork(
-      artworkUrl: track.artworkUrl,
+      artworkUrl: offlineArt ?? track.artworkUrl,
       size: widget.artworkSize,
       borderRadius: BorderRadius.circular(12),
       fallbackIcon: track.isCollection

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_innertube_parser.dart';
+import 'artwork_image_provider.dart';
 
 /// アートワーク URL を表示サイズに応じた解像度バケット・プロキシ解決込みの URL へ変換する。
 String? resolveSizedArtworkUrl(String? rawUrl, {double? targetSize}) {
@@ -54,7 +55,7 @@ ImageProvider? resolveArtworkImageProvider(String? rawUrl) {
   if (effective == null) {
     return null;
   }
-  return NetworkImage(effective);
+  return buildArtworkImageProvider(effective);
 }
 
 /// YouTube Music アートワークを安全に表示するサムネイルウィジェット。
@@ -112,12 +113,15 @@ class _YtmArtworkState extends State<YtmArtwork> {
             if (effective != null)
               Transform.scale(
                 scale: cropLetterbox ? 1.36 : 1.0,
-                child: Image.network(
-                  effective,
+                child: Image(
+                  // 取得バケット (=元画像の解像度) でデコードし、同一 URL は常に同一キャッシュキーにする
+                  image: ResizeImage.resizeIfNeeded(
+                    null,
+                    artworkBucketFor(targetSize),
+                    buildArtworkImageProvider(effective),
+                  ),
                   width: size,
                   height: size,
-                  // 取得バケット (=元画像の解像度) でデコードし、同一 URL は常に同一キャッシュキーにする
-                  cacheHeight: artworkBucketFor(targetSize),
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                   frameBuilder:

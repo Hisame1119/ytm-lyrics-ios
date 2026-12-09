@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../downloads/domain/download_models.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
@@ -1181,7 +1183,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       palette: _fallbackPalette,
                                       artworkProvider:
                                           resolveArtworkImageProvider(
-                                            track.artworkUrl,
+                                            ref.watch(
+                                                  downloadControllerProvider
+                                                      .select(
+                                                        (s) => s
+                                                            .offlineArtworkUrlFor(
+                                                              track.videoId,
+                                                            ),
+                                                      ),
+                                                ) ??
+                                                track.artworkUrl,
                                           ),
                                       lowPowerMode: settings.lowPowerMode,
                                       paused:
@@ -2035,7 +2046,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               alignment: Alignment.center,
                               clipBehavior: Clip.hardEdge,
                               child: YtmArtwork(
-                                artworkUrl: track.artworkUrl,
+                                artworkUrl:
+                                    ref.watch(
+                                      downloadControllerProvider.select(
+                                        (s) => s.offlineArtworkUrlFor(
+                                          track.videoId,
+                                        ),
+                                      ),
+                                    ) ??
+                                    track.artworkUrl,
                                 size: morphTextureSize,
                                 networkSize: 544,
                                 borderRadius: BorderRadius.zero,
@@ -2353,7 +2372,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               ],
                             ),
                             child: YtmArtwork(
-                              artworkUrl: track.artworkUrl,
+                              artworkUrl:
+                                  ref.watch(
+                                    downloadControllerProvider.select(
+                                      (s) =>
+                                          s.offlineArtworkUrlFor(track.videoId),
+                                    ),
+                                  ) ??
+                                  track.artworkUrl,
                               size: modeArtRect.width,
                               networkSize: 544,
                               borderRadius: BorderRadius.circular(
@@ -2631,6 +2657,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required double size,
     required BorderRadius borderRadius,
   }) {
+    final resolvedArtUrl =
+        ref.watch(
+          downloadControllerProvider.select(
+            (s) => s.offlineArtworkUrlFor(track.videoId),
+          ),
+        ) ??
+        track.artworkUrl;
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 200),
       switchInCurve: AppMotion.standard,
@@ -2645,9 +2678,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       },
       child: YtmArtwork(
         key: ValueKey<String>(
-          '${keyPrefix}_${track.videoId}_${track.artworkUrl ?? ''}',
+          '${keyPrefix}_${track.videoId}_${resolvedArtUrl ?? ''}',
         ),
-        artworkUrl: track.artworkUrl,
+        artworkUrl: resolvedArtUrl,
         size: size,
         borderRadius: borderRadius,
       ),
@@ -2736,6 +2769,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ),
             ),
             const SizedBox(width: 8),
+            _buildPlayerDownloadButton(
+              context,
+              track,
+              frostedCircle: true,
+              buttonKey: const Key('lyrics_download_btn'),
+            ),
+            const SizedBox(width: 8),
             _buildLikeButton(
               playerState,
               controller,
@@ -2811,6 +2851,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
             ),
+            _buildPlayerDownloadButton(
+              context,
+              track,
+              frostedCircle: false,
+              buttonKey: const Key('player_download_btn'),
+            ),
             SizedBox(
               width: 40,
               height: 40,
@@ -2826,6 +2872,109 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayerDownloadButton(
+    BuildContext context,
+    YtmTrack track, {
+    required bool frostedCircle,
+    required Key buttonKey,
+  }) {
+    if (!track.isPlayable) {
+      return const SizedBox.shrink();
+    }
+    final isDownloaded = ref.watch(
+      downloadControllerProvider.select((s) => s.isDownloaded(track.videoId)),
+    );
+    final task = ref.watch(
+      downloadControllerProvider.select((s) => s.taskFor(track.videoId)),
+    );
+    final isDownloading =
+        task != null &&
+        (task.status == DownloadTaskStatus.queued ||
+            task.status == DownloadTaskStatus.downloading);
+
+    void onPressed() {
+      final dl = ref.read(downloadControllerProvider.notifier);
+      if (isDownloaded) {
+        unawaited(dl.deleteDownload(track.videoId));
+      } else if (isDownloading) {
+        dl.cancelDownload(track.videoId);
+      } else {
+        unawaited(dl.downloadTrack(track));
+      }
+    }
+
+    final tooltip = isDownloaded
+        ? 'ダウンロードを削除'
+        : isDownloading
+        ? 'ダウンロードをキャンセル'
+        : 'オフライン保存（ダウンロード）';
+
+    final Widget iconChild = isDownloading
+        ? SizedBox(
+            width: frostedCircle ? 16 : 18,
+            height: frostedCircle ? 16 : 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.white,
+              value: task.progress > 0.02 ? task.progress : null,
+            ),
+          )
+        : Icon(
+            isDownloaded ? Icons.download_done_rounded : Icons.download_rounded,
+            size: frostedCircle ? 18 : 22,
+            color: isDownloaded
+                ? const Color(0xFF4ADE80)
+                : Colors.white.withValues(alpha: frostedCircle ? 1.0 : 0.88),
+          );
+
+    if (frostedCircle) {
+      return TactileScaleTap(
+        pressedScale: 0.88,
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: isDownloaded
+                ? const Color(0xFF4ADE80).withValues(alpha: 0.20)
+                : Colors.white.withValues(
+                    alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
+                  ),
+            shape: BoxShape.circle,
+            border: AppGlass.isLiquidGlass
+                ? Border.all(
+                    color: Colors.white.withValues(alpha: 0.30),
+                    width: 0.9,
+                  )
+                : null,
+          ),
+          child: IconButton(
+            key: buttonKey,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            tooltip: tooltip,
+            onPressed: onPressed,
+            icon: iconChild,
+          ),
+        ),
+      );
+    }
+
+    return TactileScaleTap(
+      pressedScale: 0.88,
+      child: SizedBox(
+        width: 40,
+        height: 40,
+        child: IconButton(
+          key: buttonKey,
+          padding: EdgeInsets.zero,
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: iconChild,
         ),
       ),
     );
@@ -2946,7 +3095,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ],
                     ),
                     child: YtmArtwork(
-                      artworkUrl: item.artworkUrl,
+                      artworkUrl:
+                          ref.watch(
+                            downloadControllerProvider.select(
+                              (s) => s.offlineArtworkUrlFor(item.videoId),
+                            ),
+                          ) ??
+                          item.artworkUrl,
                       size: artSize,
                       // 歌詞切替でサイズが補間されてもバケット・キャッシュキーを固定（飛行/モーフと共有）
                       networkSize: 544,

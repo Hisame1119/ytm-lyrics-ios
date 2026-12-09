@@ -398,6 +398,26 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       if (_disposed || generation != _loadGeneration) return;
 
       final rawBytes = buffer.toDart.asUint8List();
+      if (isBlobUrl && !_startsWithOggMagic(rawBytes)) {
+        final mimeType = _resolveMimeType(
+          sanitizedBytes: rawBytes,
+          wasSanitized: false,
+          headerContentType: resp.headers.get('content-type'),
+          sourceUrl: trimmed,
+        );
+        final ownedBlob = web.Blob(
+          <JSAny>[rawBytes.toJS].toJS,
+          web.BlobPropertyBag(type: mimeType),
+        );
+        final ownedUrl = web.URL.createObjectURL(ownedBlob);
+        if (_disposed || generation != _loadGeneration) {
+          web.URL.revokeObjectURL(ownedUrl);
+          return;
+        }
+        _ownedBlobUrl = ownedUrl;
+        await _loadDirectSource(ownedUrl, generation);
+        return;
+      }
       final sanitized = OggOpusSanitizer.sanitize(rawBytes);
 
       if (sanitized.coverArtBytes != null ||

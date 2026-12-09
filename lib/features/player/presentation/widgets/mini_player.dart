@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
@@ -50,6 +51,12 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     final lowPowerMode = ref.watch(
       lyricsSettingsProvider.select((s) => s.lowPowerMode),
     );
+    final offlineArtworkUrl = ref.watch(
+      downloadControllerProvider.select(
+        (s) => s.offlineArtworkUrlFor(track.videoId),
+      ),
+    );
+    final effectiveArtworkUrl = offlineArtworkUrl ?? track.artworkUrl;
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final overlay = ref.read(playerOverlayControllerProvider);
@@ -138,9 +145,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             },
                             child: YtmArtwork(
                               key: ValueKey<String>(
-                                'mini_art_${track.videoId}_${track.artworkUrl ?? ''}',
+                                'mini_art_${track.videoId}_${effectiveArtworkUrl ?? ''}',
                               ),
-                              artworkUrl: track.artworkUrl,
+                              artworkUrl: effectiveArtworkUrl,
                               size: PlayerArtworkLayout.miniArtworkSize,
                               borderRadius: BorderRadius.circular(10),
                             ),

@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../downloads/data/offline_media_store.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/data/parsers/lyrics_parser_dispatcher.dart';
 import '../../../lyrics/data/providers/lyrics_repository.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
@@ -36,6 +38,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   late AudioBackend _backend;
   late LyricsRepository _lyricsRepository;
   late LyricsTranslationService _translationService;
+  late OfflineMediaStore _offlineStore;
 
   StreamSubscription<AudioBackendState>? _stateSub;
   StreamSubscription<int>? _positionSub;
@@ -54,6 +57,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
   String? _activeFallbackUrl;
+  bool _isPlayingOfflineTrack = false;
   bool _recoveringStream = false;
   bool _hasMutatedLikes = false;
   bool _hasMutatedRecent = false;
@@ -67,6 +71,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _backend = ref.watch(audioBackendProvider);
     _lyricsRepository = ref.watch(lyricsRepositoryProvider);
     _translationService = ref.watch(lyricsTranslationServiceProvider);
+    _offlineStore = ref.watch(offlineMediaStoreProvider);
 
     _bindBackendListeners();
     ref.onDispose(_disposeResources);
@@ -745,33 +750,57 @@ class PlayerController extends Notifier<PlayerQueueState> {
       var effectiveTrack = track;
       var effectiveFallback = fallbackStreamUrl;
 
+      _isPlayingOfflineTrack = false;
       if (overrideStreamUrl != null && overrideStreamUrl.isNotEmpty) {
         urlToPlay = overrideStreamUrl;
       } else {
-        final streamInfo = await _api.resolveAudioStream(
-          track.videoId,
-          cancelToken: cancelToken,
-        );
-        if (!ref.mounted || generation != _playbackGeneration) return;
-        if (streamInfo == null) {
-          _suppressBackendEvents = false;
-          _awaitingInitialPlayback = false;
-          state = state.copyWith(
-            status: PlayerPlaybackStatus.error,
-            isLoadingStream: false,
-            errorMessage: 'この楽曲の音声ストリームを取得できませんでした',
-          );
-          return;
+        String? offlineUrl;
+        try {
+          offlineUrl = await _offlineStore.resolvePlaybackUrl(track.videoId);
+        } catch (_) {
+          offlineUrl = null;
         }
-        _activeStreamInfo = streamInfo;
-        effectiveTrack = _applyResolvedStreamDuration(track, streamInfo);
-        final selected = _selectPlaybackUrls(
-          streamInfo,
-          explicitFallback: fallbackStreamUrl,
-        );
-        urlToPlay = selected.url;
-        effectiveFallback = selected.fallbackUrl;
-        headers = streamInfo.headers;
+        if (!ref.mounted || generation != _playbackGeneration) return;
+        if (offlineUrl != null && offlineUrl.isNotEmpty) {
+          urlToPlay = offlineUrl;
+          effectiveFallback = null;
+          _isPlayingOfflineTrack = true;
+          // 永続モデル（queue / recentTracks）へ一時URLを混ぜず、ネイティブ通知用にのみ渡す
+          String? offlineArt;
+          try {
+            offlineArt = await _offlineStore.resolveArtworkUrl(track.videoId);
+          } catch (_) {
+            offlineArt = null;
+          }
+          if (offlineArt != null && offlineArt.isNotEmpty) {
+            effectiveTrack = track.copyWith(artworkUrl: offlineArt);
+          }
+        } else {
+          final streamInfo = await _api.resolveAudioStream(
+            track.videoId,
+            cancelToken: cancelToken,
+          );
+          if (!ref.mounted || generation != _playbackGeneration) return;
+          if (streamInfo == null) {
+            _suppressBackendEvents = false;
+            _awaitingInitialPlayback = false;
+            state = state.copyWith(
+              status: PlayerPlaybackStatus.error,
+              isLoadingStream: false,
+              errorMessage: 'この楽曲の音声ストリームを取得できませんでした',
+            );
+            return;
+          }
+          _activeStreamInfo = streamInfo;
+          effectiveTrack = _applyResolvedStreamDuration(track, streamInfo);
+          final selected = _selectPlaybackUrls(
+            streamInfo,
+            explicitFallback: fallbackStreamUrl,
+          );
+          urlToPlay = selected.url;
+          effectiveFallback = selected.fallbackUrl;
+          headers = streamInfo.headers;
+        }
       }
 
       if (!ref.mounted || generation != _playbackGeneration) return;
@@ -813,6 +842,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _awaitingInitialPlayback = false;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
+      if (_isPlayingOfflineTrack &&
+          !_recoveringStream &&
+          _streamRecoveryAttempts < 1) {
+        _isPlayingOfflineTrack = false;
+        unawaited(_recoverExpiredStream());
+        return;
+      }
       state = state.copyWith(
         status: PlayerPlaybackStatus.error,
         isLoadingStream: false,
@@ -830,10 +866,23 @@ class PlayerController extends Notifier<PlayerQueueState> {
       await ref
           .read(lyricsSettingsProvider.notifier)
           .loadOffsetForTrack(track.videoId);
-      final outcome = await _lyricsRepository.getLyrics(
-        track.toLyricsQuery(),
-        cancelToken: cancelToken,
-      );
+      LyricsFetchOutcome? offlineOutcome;
+      try {
+        final stored = await _offlineStore.readLyrics(track.videoId);
+        if (stored != null &&
+            stored.document.syncLevel != LyricsSyncLevel.none &&
+            stored.document.lines.isNotEmpty) {
+          offlineOutcome = stored;
+        }
+      } catch (_) {
+        offlineOutcome = null;
+      }
+      final outcome =
+          offlineOutcome ??
+          await _lyricsRepository.getLyrics(
+            track.toLyricsQuery(),
+            cancelToken: cancelToken,
+          );
       if (!ref.mounted || generation != _playbackGeneration) return;
       _rawLyricsOutcome = outcome;
       state = state.copyWith(
@@ -1013,6 +1062,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     _recoveringStream = true;
+    _isPlayingOfflineTrack = false;
     _streamRecoveryAttempts += 1;
     final generation = _playbackGeneration;
     final resumePos = _backend.currentPositionMs > 0

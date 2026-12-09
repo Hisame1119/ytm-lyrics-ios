@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
@@ -130,6 +131,18 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       for (final t in _tracks)
         if (t.isPlayable) t,
     ];
+    final dlSummary = ref.watch(
+      downloadControllerProvider.select(
+        (s) => (
+          allDownloaded:
+              playable.isNotEmpty &&
+              playable.every((t) => s.isDownloaded(t.videoId)),
+          anyDownloading: playable.any((t) => s.isDownloading(t.videoId)),
+        ),
+      ),
+    );
+    final allDownloaded = dlSummary.allDownloaded;
+    final anyDownloading = dlSummary.anyDownloading;
     final headerArt =
         widget.args.artworkUrl ??
         _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;
@@ -269,6 +282,81 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                   fontWeight: FontWeight.w700,
                                                 ),
                                               ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      TactileScaleTap(
+                                        pressedScale: 0.92,
+                                        child: Tooltip(
+                                          message: allDownloaded
+                                              ? 'すべてダウンロード済み'
+                                              : anyDownloading
+                                              ? 'ダウンロード中...'
+                                              : 'すべてダウンロード',
+                                          child: SizedBox(
+                                            width: 44,
+                                            height: 44,
+                                            child: FilledButton(
+                                              key: const Key(
+                                                'collection_download_all_btn',
+                                              ),
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: Colors.white
+                                                    .withValues(alpha: 0.14),
+                                                foregroundColor: Colors.white,
+                                                padding: EdgeInsets.zero,
+                                                shape: const CircleBorder(),
+                                              ),
+                                              onPressed: allDownloaded
+                                                  ? null
+                                                  : () async {
+                                                      final messenger =
+                                                          ScaffoldMessenger.maybeOf(
+                                                            context,
+                                                          );
+                                                      final added = await ref
+                                                          .read(
+                                                            downloadControllerProvider
+                                                                .notifier,
+                                                          )
+                                                          .downloadTracks(
+                                                            playable,
+                                                          );
+                                                      if (added > 0) {
+                                                        messenger?.showSnackBar(
+                                                          SnackBar(
+                                                            content: Text(
+                                                              '$added 曲のダウンロードを開始しました',
+                                                            ),
+                                                          ),
+                                                        );
+                                                      }
+                                                    },
+                                              child: anyDownloading
+                                                  ? const SizedBox(
+                                                      width: 18,
+                                                      height: 18,
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                            strokeWidth: 2,
+                                                            color: Colors.white,
+                                                          ),
+                                                    )
+                                                  : Icon(
+                                                      allDownloaded
+                                                          ? Icons
+                                                                .download_done_rounded
+                                                          : Icons
+                                                                .download_rounded,
+                                                      size: 20,
+                                                      color: allDownloaded
+                                                          ? const Color(
+                                                              0xFF4ADE80,
+                                                            )
+                                                          : Colors.white,
+                                                    ),
                                             ),
                                           ),
                                         ),

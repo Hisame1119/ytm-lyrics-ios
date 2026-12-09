@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1459,29 +1460,56 @@ void main() {
       // PEEK バーが表示されていること
       expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
 
-      // PEEK -> HALF: 単一モーフアートワーク＋5ボタントランスポート＋下部シート表示
-      await tester.tap(find.byKey(const Key('player_queue_peek_bar')));
-      await _pumpFrames(tester, count: 10);
+      // PEEK (「次に再生」) から指を離さず連続上スワイプで引っ掛かりなく HALF へ展開できること
+      final peekCenter = tester.getCenter(
+        find.byKey(const Key('player_queue_peek_bar')),
+      );
+      final peekDrag = await tester.startGesture(peekCenter);
+      for (var step = 0; step < 10; step++) {
+        await peekDrag.moveBy(const Offset(0, -35));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await peekDrag.up();
+      await _pumpFrames(tester, count: 16);
+
       expect(find.byKey(const Key('queue_morph_artwork')), findsOneWidget);
       expect(find.byKey(const Key('queue_half_artwork_hero')), findsOneWidget);
-      expect(find.byKey(const Key('queue_half_transport_bar')), findsOneWidget);
+      expect(find.byKey(const Key('player_controls_dock')), findsOneWidget);
+      expect(find.byKey(const Key('player_capsule_scrub_bar')), findsOneWidget);
       expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
       expect(find.byKey(const Key('queue_full_mini_bar')), findsNothing);
+
       final halfArtRect = tester.getRect(
         find.byKey(const Key('queue_morph_artwork')),
       );
-      final halfTransportRect = tester.getRect(
-        find.byKey(const Key('queue_half_transport_bar')),
+      final scrubRect = tester.getRect(
+        find.byKey(const Key('player_capsule_scrub_bar')),
+      );
+      final dockRect = tester.getRect(
+        find.byKey(const Key('player_controls_dock')),
+      );
+      final sheetContainerRect = tester.getRect(
+        find.byKey(const Key('queue_sheet_container')),
       );
       expect(halfArtRect.width, closeTo(390.0, 0.5));
-      expect(halfTransportRect.top, closeTo(halfArtRect.bottom, 1.0));
+      // メインのシークバー中心 (top + 14) が全面アートワーク下端と重なる位置にあること
+      expect(scrubRect.top + 14.0, closeTo(halfArtRect.bottom, 3.0));
+      expect(dockRect.bottom, lessThanOrEqualTo(sheetContainerRect.top + 4.0));
 
-      // HALF -> FULL: 同一モーフアートワークが 40x40 へ縮小＋上部ミニバー表示
+      // HALF -> FULL: 同一モーフアートワークが 40x40 へ縮小＋上部ミニバー表示＆操作ドック非表示
       await tester.tap(find.byKey(const Key('drawer_stage_toggle_btn')));
-      await _pumpFrames(tester, count: 10);
+      await _pumpFrames(tester, count: 16);
       expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
       expect(find.byKey(const Key('queue_half_artwork_hero')), findsNothing);
-      expect(find.byKey(const Key('queue_half_transport_bar')), findsNothing);
+      final dockOpacityWidget = tester.widget<Opacity>(
+        find
+            .ancestor(
+              of: find.byKey(const Key('player_controls_dock')),
+              matching: find.byType(Opacity),
+            )
+            .first,
+      );
+      expect(dockOpacityWidget.opacity, closeTo(0.0, 0.01));
       final fullArtRect = tester.getRect(
         find.byKey(const Key('queue_morph_artwork')),
       );
@@ -1490,7 +1518,7 @@ void main() {
 
       // FULL ミニバータップで PEEK へ直接閉じる＆直後に他ボタンがタップできる（スクリム残留なし）
       await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
-      await _pumpFrames(tester, count: 10);
+      await _pumpFrames(tester, count: 16);
       expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
       expect(find.byKey(const Key('queue_morph_artwork')), findsNothing);
       expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
@@ -1500,6 +1528,30 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('LibraryScreen aligns AppBar title to the left on iOS', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final backend = MockAudioBackend();
+    await tester.pumpWidget(_buildTestApp(backend));
+    await _pumpFrames(tester);
+
+    await tester.tap(find.byKey(const Key('nav_tab_library')));
+    await _pumpFrames(tester, count: 8);
+
+    final titleRect = tester.getRect(find.text('ライブラリ').first);
+    expect(titleRect.left, lessThan(60.0));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _DelayedAuthCredentialStore implements AuthCredentialStore {

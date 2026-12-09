@@ -107,17 +107,35 @@ class FrostedGlassSurface extends StatelessWidget {
               ),
             ],
       ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: !effectiveEnableBlur
-            ? surfaceContent
-            : BackdropFilter(
-                filter: ImageFilter.blur(
-                  sigmaX: kIsWeb && blurSigma > 16.0 ? 16.0 : blurSigma,
-                  sigmaY: kIsWeb && blurSigma > 16.0 ? 16.0 : blurSigma,
-                ),
-                child: surfaceContent,
+      child: _buildClippedSurface(
+        content: surfaceContent,
+        applyBlur: effectiveEnableBlur,
+        sigma: kIsWeb && blurSigma > 16.0 ? 16.0 : blurSigma,
+      ),
+    );
+  }
+
+  Widget _buildClippedSurface({
+    required Widget content,
+    required bool applyBlur,
+    required double sigma,
+  }) {
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          if (applyBlur)
+            Positioned.fill(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: const SizedBox.expand(),
               ),
+            )
+          else
+            const SizedBox.shrink(),
+          content,
+        ],
       ),
     );
   }
@@ -169,14 +187,10 @@ class FrostedGlassSurface extends StatelessWidget {
               ),
             ],
       ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: enableBlur
-            ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: liquidSurface,
-              )
-            : liquidSurface,
+      child: _buildClippedSurface(
+        content: liquidSurface,
+        applyBlur: enableBlur,
+        sigma: sigma,
       ),
     );
   }

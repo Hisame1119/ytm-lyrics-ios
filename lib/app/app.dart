@@ -12,6 +12,7 @@ ThemeData buildYtmDarkTheme() {
     appBarTheme: const AppBarTheme(
       backgroundColor: Color(0xFF030306),
       foregroundColor: Colors.white,
+      centerTitle: false,
       elevation: 0,
       scrolledUnderElevation: 0,
     ),

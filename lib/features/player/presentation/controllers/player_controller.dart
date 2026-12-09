@@ -180,7 +180,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
           recent = [
             for (final item in decoded)
               if (item is Map)
-                YtmTrack.fromJson(Map<String, dynamic>.from(item)),
+                if (YtmTrack.fromJson(Map<String, dynamic>.from(item))
+                    case final parsed when parsed.isPlayable)
+                  parsed,
           ];
         }
       }

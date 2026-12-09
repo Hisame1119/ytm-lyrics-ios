@@ -52,11 +52,11 @@ class YtmTrack {
   final String? playlistId;
   final String? subtitle;
 
-  /// 直接再生可能な videoId を持つか。
-  bool get isPlayable => videoId.isNotEmpty;
+  /// アルバムやプレイリスト等のコレクション参照項目かどうか。
+  bool get isCollection => browseId?.isNotEmpty ?? false;
 
-  /// アルバムやプレイリストの参照項目かどうか。
-  bool get isCollection => !isPlayable && (browseId?.isNotEmpty ?? false);
+  /// 直接再生可能な単曲の videoId を持つか（コレクション項目は除外）。
+  bool get isPlayable => !isCollection && videoId.isNotEmpty;
 
   /// 再生時間（例: "3:54"）の文字列表現。
   String? get formattedDuration {

@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_quick_access_store.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 
 void main() {
@@ -936,6 +938,237 @@ void main() {
         gstatic,
       );
       expect(YtmInnerTubeClient.resolveArtworkUrl(ggpht, isWeb: false), ggpht);
+    });
+
+    test('album items with overlay watchEndpoint stay collections instead of playable tracks', () {
+      final browseJson = {
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicCarouselShelfRenderer': {
+                            'header': {
+                              'musicCarouselShelfBasicHeaderRenderer': {
+                                'title': {
+                                  'runs': [
+                                    {'text': 'もう一度聴く'},
+                                  ],
+                                },
+                              },
+                            },
+                            'contents': [
+                              {
+                                'musicTwoRowItemRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {
+                                        'text': 'Still Still Stellar',
+                                        'navigationEndpoint': {
+                                          'browseEndpoint': {
+                                            'browseId': 'MPREb_album_01',
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                  'subtitle': {
+                                    'runs': [
+                                      {'text': 'アルバム • 星街すいせい'},
+                                    ],
+                                  },
+                                  'navigationEndpoint': {
+                                    'browseEndpoint': {
+                                      'browseId': 'MPREb_album_01',
+                                    },
+                                  },
+                                  'thumbnailOverlay': {
+                                    'musicItemThumbnailOverlayRenderer': {
+                                      'content': {
+                                        'musicPlayButtonRenderer': {
+                                          'playNavigationEndpoint': {
+                                            'watchEndpoint': {
+                                              'videoId': 'first_track_vid',
+                                              'playlistId': 'OLAK5uy_album01',
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                              {
+                                'musicTwoRowItemRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {
+                                        'text': 'Title-Only Browse Album',
+                                        'navigationEndpoint': {
+                                          'browseEndpoint': {
+                                            'browseId': 'MPREb_album_02',
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                  'subtitle': {
+                                    'runs': [
+                                      {'text': 'アルバム • Artist B'},
+                                    ],
+                                  },
+                                  'thumbnailOverlay': {
+                                    'musicItemThumbnailOverlayRenderer': {
+                                      'content': {
+                                        'musicPlayButtonRenderer': {
+                                          'playNavigationEndpoint': {
+                                            'watchEndpoint': {
+                                              'videoId': 'first_track_vid2',
+                                              'playlistId': 'OLAK5uy_album02',
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final shelves = YtmInnerTubeParser.parseBrowseShelves(browseJson);
+      expect(shelves, hasLength(1));
+      expect(shelves.first.items, hasLength(2));
+
+      final albumCard = shelves.first.items[0];
+      expect(albumCard.title, 'Still Still Stellar');
+      expect(albumCard.browseId, 'MPREb_album_01');
+      expect(albumCard.videoId, isEmpty);
+      expect(albumCard.playlistId, 'OLAK5uy_album01');
+      expect(albumCard.isCollection, isTrue);
+      expect(albumCard.isPlayable, isFalse);
+
+      final titleBrowseAlbum = shelves.first.items[1];
+      expect(titleBrowseAlbum.browseId, 'MPREb_album_02');
+      expect(titleBrowseAlbum.videoId, isEmpty);
+      expect(titleBrowseAlbum.isCollection, isTrue);
+      expect(titleBrowseAlbum.isPlayable, isFalse);
+
+      // 検索・一覧の musicResponsiveListItemRenderer 形式のアルバムも同様
+      final searchJson = {
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'selected': true,
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicShelfRenderer': {
+                            'title': {
+                              'runs': [
+                                {'text': 'アルバム'},
+                              ],
+                            },
+                            'contents': [
+                              {
+                                'musicResponsiveListItemRenderer': {
+                                  'navigationEndpoint': {
+                                    'browseEndpoint': {
+                                      'browseId': 'MPREb_search_album',
+                                    },
+                                  },
+                                  'overlay': {
+                                    'musicItemThumbnailOverlayRenderer': {
+                                      'content': {
+                                        'musicPlayButtonRenderer': {
+                                          'playNavigationEndpoint': {
+                                            'watchEndpoint': {
+                                              'videoId': 'search_first_vid',
+                                              'playlistId': 'OLAK5uy_search',
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                  'flexColumns': [
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {'text': 'Specter'},
+                                              ],
+                                            },
+                                          },
+                                    },
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer':
+                                          {
+                                            'text': {
+                                              'runs': [
+                                                {
+                                                  'text':
+                                                      'アルバム • 星街すいせい • 2023',
+                                                },
+                                              ],
+                                            },
+                                          },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final searchItems = YtmInnerTubeParser.parseSearchResults(searchJson);
+      expect(searchItems, hasLength(1));
+      expect(searchItems.first.title, 'Specter');
+      expect(searchItems.first.browseId, 'MPREb_search_album');
+      expect(searchItems.first.videoId, isEmpty);
+      expect(searchItems.first.isCollection, isTrue);
+      expect(searchItems.first.isPlayable, isFalse);
+
+      // 旧キャッシュから復元された videoId+browseId 混在アルバムもコレクション扱いになること
+      const legacyCachedAlbum = YtmTrack(
+        videoId: 'legacy_vid',
+        title: 'Still Still Stellar',
+        artist: '星街すいせい',
+        browseId: 'MPREb_album_01',
+      );
+      expect(legacyCachedAlbum.isCollection, isTrue);
+      expect(legacyCachedAlbum.isPlayable, isFalse);
+      expect(
+        quickAccessTrackKey(legacyCachedAlbum),
+        quickAccessTrackKey(albumCard),
+      );
     });
   });
 }

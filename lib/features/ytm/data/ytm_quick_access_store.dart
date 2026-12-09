@@ -6,7 +6,7 @@ import '../domain/ytm_models.dart';
 
 /// クイックアクセス（ホーム 3×3）の同一項目識別キーを返す。
 String quickAccessTrackKey(YtmTrack track) {
-  if (track.videoId.isNotEmpty) {
+  if (!track.isCollection && track.videoId.isNotEmpty) {
     return 'v:${track.videoId}';
   }
   return 'b:${track.browseId ?? ''}:${track.title}';

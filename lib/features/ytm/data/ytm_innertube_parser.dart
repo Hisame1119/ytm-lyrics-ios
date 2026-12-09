@@ -755,23 +755,42 @@ class YtmInnerTubeParser {
     final title = _extractText(col0Text)?.trim() ?? '';
     if (title.isEmpty) return null;
 
-    final watchEndpoint =
-        _extractWatchEndpoint(col0Text) ??
-        _extractWatchEndpointFromOverlay(item['overlay']) ??
-        _asMap(_asMap(item['navigationEndpoint'])?['watchEndpoint']);
+    final navMap = _asMap(item['navigationEndpoint']);
+    final col0Watch = _extractWatchEndpoint(col0Text);
+    final navWatch = _asMap(navMap?['watchEndpoint']);
+    final playlistItemVideoId = _asString(
+      _asMap(item['playlistItemData'])?['videoId'],
+    );
+    final browseEndpoint =
+        _asMap(navMap?['browseEndpoint']) ??
+        ((playlistItemVideoId == null && col0Watch == null && navWatch == null)
+            ? _extractBrowseEndpoint(col0Text)
+            : null);
+    final browseId = _asString(browseEndpoint?['browseId']);
+    final isCollectionItem = browseId != null && browseId.isNotEmpty;
 
-    final videoId =
-        _asString(_asMap(item['playlistItemData'])?['videoId']) ??
-        _asString(watchEndpoint?['videoId']) ??
-        '';
-    final playlistId = _asString(watchEndpoint?['playlistId']);
-    final browseId = _asString(
-      _asMap(
-        _asMap(item['navigationEndpoint'])?['browseEndpoint'],
-      )?['browseId'],
+    final overlayWatch = _extractWatchEndpointFromOverlay(item['overlay']);
+    final overlayWatchPlaylist = _extractWatchPlaylistEndpointFromOverlay(
+      item['overlay'],
     );
 
-    if (videoId.isEmpty && (browseId == null || browseId.isEmpty)) {
+    final String videoId;
+    final String? playlistId;
+    if (isCollectionItem) {
+      videoId = '';
+      playlistId =
+          _asString(overlayWatchPlaylist?['playlistId']) ??
+          _asString(overlayWatch?['playlistId']);
+    } else {
+      final watchEndpoint = col0Watch ?? overlayWatch ?? navWatch;
+      videoId =
+          playlistItemVideoId ?? _asString(watchEndpoint?['videoId']) ?? '';
+      playlistId =
+          _asString(watchEndpoint?['playlistId']) ??
+          _asString(overlayWatchPlaylist?['playlistId']);
+    }
+
+    if (videoId.isEmpty && !isCollectionItem) {
       return null;
     }
 
@@ -820,20 +839,40 @@ class YtmInnerTubeParser {
     if (title.isEmpty) return null;
 
     final navEndpoint = _asMap(item['navigationEndpoint']);
-    final watchEndpoint =
-        _asMap(navEndpoint?['watchEndpoint']) ??
-        _extractWatchEndpointFromOverlay(item['thumbnailOverlay']);
+    final navWatch = _asMap(navEndpoint?['watchEndpoint']);
     final watchPlaylist = _asMap(navEndpoint?['watchPlaylistEndpoint']);
-    final browseEndpoint = _asMap(navEndpoint?['browseEndpoint']);
-
-    final videoId = _asString(watchEndpoint?['videoId']) ?? '';
+    final browseEndpoint =
+        _asMap(navEndpoint?['browseEndpoint']) ??
+        (navWatch == null ? _extractBrowseEndpoint(item['title']) : null);
     final browseId = _asString(browseEndpoint?['browseId']);
-    final playlistId =
-        _asString(watchEndpoint?['playlistId']) ??
-        _asString(watchPlaylist?['playlistId']);
+    final isCollectionItem = browseId != null && browseId.isNotEmpty;
+
+    final overlayWatch = _extractWatchEndpointFromOverlay(
+      item['thumbnailOverlay'],
+    );
+    final overlayWatchPlaylist = _extractWatchPlaylistEndpointFromOverlay(
+      item['thumbnailOverlay'],
+    );
+
+    final String videoId;
+    final String? playlistId;
+    if (isCollectionItem) {
+      videoId = '';
+      playlistId =
+          _asString(watchPlaylist?['playlistId']) ??
+          _asString(overlayWatchPlaylist?['playlistId']) ??
+          _asString(overlayWatch?['playlistId']);
+    } else {
+      final watchEndpoint = navWatch ?? overlayWatch;
+      videoId = _asString(watchEndpoint?['videoId']) ?? '';
+      playlistId =
+          _asString(watchEndpoint?['playlistId']) ??
+          _asString(watchPlaylist?['playlistId']) ??
+          _asString(overlayWatchPlaylist?['playlistId']);
+    }
 
     if (videoId.isEmpty &&
-        (browseId == null || browseId.isEmpty) &&
+        !isCollectionItem &&
         (playlistId == null || playlistId.isEmpty)) {
       return null;
     }
@@ -974,7 +1013,19 @@ class YtmInnerTubeParser {
     return null;
   }
 
-  static Map<String, dynamic>? _extractWatchEndpointFromOverlay(
+  static Map<String, dynamic>? _extractBrowseEndpoint(dynamic textObj) {
+    final map = _asMap(textObj);
+    if (map == null) return null;
+    for (final run in _asList(map['runs'])) {
+      final browse = _asMap(
+        _asMap(_asMap(run)?['navigationEndpoint'])?['browseEndpoint'],
+      );
+      if (browse != null) return browse;
+    }
+    return null;
+  }
+
+  static Map<String, dynamic>? _extractOverlayPlayNavigationEndpoint(
     dynamic overlay,
   ) {
     final overlayMap = _asMap(overlay);
@@ -983,8 +1034,23 @@ class YtmInnerTubeParser {
       _asMap(overlayMap['musicItemThumbnailOverlayRenderer'])?['content'],
     );
     final playButton = _asMap(content?['musicPlayButtonRenderer']);
-    final playNav = _asMap(playButton?['playNavigationEndpoint']);
-    return _asMap(playNav?['watchEndpoint']);
+    return _asMap(playButton?['playNavigationEndpoint']);
+  }
+
+  static Map<String, dynamic>? _extractWatchEndpointFromOverlay(
+    dynamic overlay,
+  ) {
+    return _asMap(
+      _extractOverlayPlayNavigationEndpoint(overlay)?['watchEndpoint'],
+    );
+  }
+
+  static Map<String, dynamic>? _extractWatchPlaylistEndpointFromOverlay(
+    dynamic overlay,
+  ) {
+    return _asMap(
+      _extractOverlayPlayNavigationEndpoint(overlay)?['watchPlaylistEndpoint'],
+    );
   }
 
   static Map<String, dynamic>? _findDescriptionShelfRecursive(dynamic node) {

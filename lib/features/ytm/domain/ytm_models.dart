@@ -159,10 +159,39 @@ class YtmShelf {
     this.browseParams,
   });
 
+  factory YtmShelf.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final parsedItems = <YtmTrack>[];
+    if (rawItems is List) {
+      for (final entry in rawItems) {
+        if (entry is Map<String, dynamic>) {
+          parsedItems.add(YtmTrack.fromJson(entry));
+        } else if (entry is Map) {
+          parsedItems.add(YtmTrack.fromJson(Map<String, dynamic>.from(entry)));
+        }
+      }
+    }
+    return YtmShelf(
+      title: (json['title'] as String? ?? '').trim(),
+      items: parsedItems,
+      browseId: json['browseId'] as String?,
+      browseParams: json['browseParams'] as String?,
+    );
+  }
+
   final String title;
   final List<YtmTrack> items;
   final String? browseId;
   final String? browseParams;
+
+  Map<String, dynamic> toJson() {
+    return {
+      'title': title,
+      'items': [for (final item in items) item.toJson()],
+      if (browseId != null) 'browseId': browseId,
+      if (browseParams != null) 'browseParams': browseParams,
+    };
+  }
 
   @override
   bool operator ==(Object other) =>

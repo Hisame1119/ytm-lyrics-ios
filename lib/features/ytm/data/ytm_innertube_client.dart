@@ -91,6 +91,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   final bool _preferNativeHls;
   final YtmAuthCredentials? Function()? _credentialsProvider;
   String? _visitorData;
+  String? _visitorAuthKey;
 
   /// 音声ストリーム URL を Web 実行時のみ同一オリジン Range プロキシへ変換する。
   static String resolvePlaybackUrl(String rawUrl, {bool isWeb = kIsWeb}) {
@@ -529,6 +530,15 @@ class YtmInnerTubeClient implements YtmApiClient {
     YtmAuthCredentials? overrideCredentials,
     CancelToken? cancelToken,
   }) async {
+    final creds = overrideCredentials ?? _credentialsProvider?.call();
+    final authKey = (creds != null && creds.isValid)
+        ? (creds.isServerManaged ? 'server' : creds.sapisid)
+        : 'guest';
+    if (overrideCredentials == null && _visitorAuthKey != authKey) {
+      _visitorAuthKey = authKey;
+      _visitorData = null;
+    }
+
     final url = _buildEndpointUrl(hostAlias: 'music', endpoint: endpoint);
     final payload = <String, dynamic>{
       'context': {
@@ -543,7 +553,6 @@ class YtmInnerTubeClient implements YtmApiClient {
       ...body,
     };
 
-    final creds = overrideCredentials ?? _credentialsProvider?.call();
     final authHeaders = (creds != null && creds.isValid)
         ? SapisidHashGenerator.buildAuthHeaders(
             credentials: creds,

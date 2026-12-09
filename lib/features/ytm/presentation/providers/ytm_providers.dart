@@ -1,9 +1,19 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/dio_provider.dart';
+import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../data/ytm_feed_cache_store.dart';
 import '../../data/ytm_innertube_client.dart';
 import '../../domain/ytm_models.dart';
+
+/// 端末ストレージへの YTM フィード永続キャッシュプロバイダ。
+final ytmFeedCacheStoreProvider = Provider<YtmFeedCacheStore>((_) {
+  return YtmFeedCacheStore();
+});
 
 /// YouTube Music InnerTube API クライアントプロバイダ。
 final ytmInnerTubeClientProvider = Provider<YtmApiClient>((ref) {
@@ -14,38 +24,262 @@ final ytmInnerTubeClientProvider = Provider<YtmApiClient>((ref) {
   );
 });
 
-/// Home フィード棚一覧プロバイダ。
-final ytmHomeShelvesProvider = FutureProvider<List<YtmShelf>>((ref) async {
-  final client = ref.watch(ytmInnerTubeClientProvider);
-  return client.fetchHome();
-});
+abstract class _CachedFeedNotifier<T> extends AsyncNotifier<List<T>> {
+  int _generation = 0;
 
-/// Explore フィード棚一覧プロバイダ。
-final ytmExploreShelvesProvider = FutureProvider<List<YtmShelf>>((ref) async {
-  final client = ref.watch(ytmInnerTubeClientProvider);
-  return client.fetchExplore();
-});
+  String get feedKey;
 
-/// サインイン中アカウントのライブラリ棚一覧プロバイダ。
-final ytmAccountLibraryProvider = FutureProvider<List<YtmShelf>>((ref) async {
-  final signedIn = ref.watch(
-    authControllerProvider.select((s) => s.isSignedIn),
+  bool get requiresAuth => false;
+
+  Future<List<T>> fetchRemote(YtmApiClient client);
+
+  Future<List<T>?> loadFromCache(YtmFeedCacheStore store, String scope);
+
+  Future<void> saveToCache(
+    YtmFeedCacheStore store,
+    String scope,
+    List<T> items,
   );
-  if (!signedIn) {
-    return const [];
-  }
-  return ref.watch(ytmInnerTubeClientProvider).fetchLibrary();
-});
 
-/// サインイン中アカウントの高評価した曲一覧プロバイダ。
-final ytmAccountLikedSongsProvider = FutureProvider<List<YtmTrack>>((
-  ref,
-) async {
-  final signedIn = ref.watch(
-    authControllerProvider.select((s) => s.isSignedIn),
-  );
-  if (!signedIn) {
-    return const [];
+  @override
+  Future<List<T>> build() async {
+    final gen = ++_generation;
+    final authReady = ref.watch(
+      authControllerProvider.select((s) => !s.isLoading),
+    );
+    final scope = ref.watch(
+      authControllerProvider.select((s) => s.feedCacheScope),
+    );
+    final signedIn = ref.watch(
+      authControllerProvider.select((s) => s.isSignedIn),
+    );
+    ref.watch(authControllerProvider.select((s) => s.feedRevision));
+    final client = ref.watch(ytmInnerTubeClientProvider);
+    final cacheStore = ref.watch(ytmFeedCacheStoreProvider);
+
+    if (!authReady) {
+      // 認証読み込み完了時は authReady 変化で build() が自動再実行される
+      return Completer<List<T>>().future;
+    }
+
+    return _loadWithAuth(
+      client: client,
+      cacheStore: cacheStore,
+      scope: scope,
+      signedIn: signedIn,
+      gen: gen,
+    );
   }
-  return ref.watch(ytmInnerTubeClientProvider).fetchLikedSongs();
-});
+
+  Future<List<T>> _loadWithAuth({
+    required YtmApiClient client,
+    required YtmFeedCacheStore cacheStore,
+    required String scope,
+    required bool signedIn,
+    required int gen,
+  }) async {
+    if (requiresAuth && !signedIn) {
+      return const [];
+    }
+
+    final cached = await loadFromCache(cacheStore, scope);
+    if (!ref.mounted || gen != _generation) {
+      return cached ?? const [];
+    }
+
+    if (cached != null && cached.isNotEmpty) {
+      unawaited(
+        _revalidateSilently(
+          client: client,
+          cacheStore: cacheStore,
+          scope: scope,
+          previous: cached,
+          gen: gen,
+        ),
+      );
+      return cached;
+    }
+
+    final fresh = await fetchRemote(client);
+    if (!ref.mounted || gen != _generation) {
+      return fresh;
+    }
+    unawaited(saveToCache(cacheStore, scope, fresh));
+    return fresh;
+  }
+
+  Future<void> _revalidateSilently({
+    required YtmApiClient client,
+    required YtmFeedCacheStore cacheStore,
+    required String scope,
+    required List<T> previous,
+    required int gen,
+  }) async {
+    try {
+      final fresh = await fetchRemote(client);
+      if (!ref.mounted || gen != _generation) return;
+      unawaited(saveToCache(cacheStore, scope, fresh));
+      if (!listEquals(previous, fresh)) {
+        state = AsyncData(fresh);
+      }
+    } catch (_) {
+      // オフラインや一時的エラー時はキャッシュ表示を維持する
+    }
+  }
+
+  /// キャッシュを経由せず最新データを再取得してストレージへ保存する。
+  Future<void> refresh() async {
+    final gen = ++_generation;
+    final YtmAuthState authState;
+    if (ref.read(authControllerProvider).isLoading) {
+      authState = await ref
+          .read(authControllerProvider.notifier)
+          .ensureInitialized();
+      if (!ref.mounted || gen != _generation) return;
+    } else {
+      authState = ref.read(authControllerProvider);
+    }
+
+    if (requiresAuth && !authState.isSignedIn) {
+      state = const AsyncData([]);
+      return;
+    }
+
+    final client = ref.read(ytmInnerTubeClientProvider);
+    final cacheStore = ref.read(ytmFeedCacheStoreProvider);
+    final hadValue = state.hasValue;
+    if (!hadValue) {
+      state = const AsyncLoading();
+    }
+
+    try {
+      final fresh = await fetchRemote(client);
+      if (!ref.mounted || gen != _generation) return;
+      await saveToCache(cacheStore, authState.feedCacheScope, fresh);
+      if (!ref.mounted || gen != _generation) return;
+      state = AsyncData(fresh);
+    } catch (e, st) {
+      if (!ref.mounted || gen != _generation) return;
+      if (!hadValue) {
+        state = AsyncError(e, st);
+      }
+    }
+  }
+}
+
+class YtmHomeShelvesNotifier extends _CachedFeedNotifier<YtmShelf> {
+  @override
+  String get feedKey => 'home';
+
+  @override
+  Future<List<YtmShelf>> fetchRemote(YtmApiClient client) => client.fetchHome();
+
+  @override
+  Future<List<YtmShelf>?> loadFromCache(
+    YtmFeedCacheStore store,
+    String scope,
+  ) => store.loadShelves(scope, feedKey);
+
+  @override
+  Future<void> saveToCache(
+    YtmFeedCacheStore store,
+    String scope,
+    List<YtmShelf> items,
+  ) => store.saveShelves(scope, feedKey, items);
+}
+
+class YtmExploreShelvesNotifier extends _CachedFeedNotifier<YtmShelf> {
+  @override
+  String get feedKey => 'explore';
+
+  @override
+  Future<List<YtmShelf>> fetchRemote(YtmApiClient client) =>
+      client.fetchExplore();
+
+  @override
+  Future<List<YtmShelf>?> loadFromCache(
+    YtmFeedCacheStore store,
+    String scope,
+  ) => store.loadShelves(scope, feedKey);
+
+  @override
+  Future<void> saveToCache(
+    YtmFeedCacheStore store,
+    String scope,
+    List<YtmShelf> items,
+  ) => store.saveShelves(scope, feedKey, items);
+}
+
+class YtmAccountLibraryNotifier extends _CachedFeedNotifier<YtmShelf> {
+  @override
+  String get feedKey => 'library';
+
+  @override
+  bool get requiresAuth => true;
+
+  @override
+  Future<List<YtmShelf>> fetchRemote(YtmApiClient client) =>
+      client.fetchLibrary();
+
+  @override
+  Future<List<YtmShelf>?> loadFromCache(
+    YtmFeedCacheStore store,
+    String scope,
+  ) => store.loadShelves(scope, feedKey);
+
+  @override
+  Future<void> saveToCache(
+    YtmFeedCacheStore store,
+    String scope,
+    List<YtmShelf> items,
+  ) => store.saveShelves(scope, feedKey, items);
+}
+
+class YtmAccountLikedSongsNotifier extends _CachedFeedNotifier<YtmTrack> {
+  @override
+  String get feedKey => 'liked';
+
+  @override
+  bool get requiresAuth => true;
+
+  @override
+  Future<List<YtmTrack>> fetchRemote(YtmApiClient client) =>
+      client.fetchLikedSongs();
+
+  @override
+  Future<List<YtmTrack>?> loadFromCache(
+    YtmFeedCacheStore store,
+    String scope,
+  ) => store.loadTracks(scope, feedKey);
+
+  @override
+  Future<void> saveToCache(
+    YtmFeedCacheStore store,
+    String scope,
+    List<YtmTrack> items,
+  ) => store.saveTracks(scope, feedKey, items);
+}
+
+/// Home フィード棚一覧プロバイダ（認証同期待機＋永続キャッシュ SWR）。
+final ytmHomeShelvesProvider =
+    AsyncNotifierProvider<YtmHomeShelvesNotifier, List<YtmShelf>>(
+      YtmHomeShelvesNotifier.new,
+    );
+
+/// Explore フィード棚一覧プロバイダ（永続キャッシュ SWR）。
+final ytmExploreShelvesProvider =
+    AsyncNotifierProvider<YtmExploreShelvesNotifier, List<YtmShelf>>(
+      YtmExploreShelvesNotifier.new,
+    );
+
+/// サインイン中アカウントのライブラリ棚一覧プロバイダ（永続キャッシュ SWR）。
+final ytmAccountLibraryProvider =
+    AsyncNotifierProvider<YtmAccountLibraryNotifier, List<YtmShelf>>(
+      YtmAccountLibraryNotifier.new,
+    );
+
+/// サインイン中アカウントの高評価した曲一覧プロバイダ（永続キャッシュ SWR）。
+final ytmAccountLikedSongsProvider =
+    AsyncNotifierProvider<YtmAccountLikedSongsNotifier, List<YtmTrack>>(
+      YtmAccountLikedSongsNotifier.new,
+    );

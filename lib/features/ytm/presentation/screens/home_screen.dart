@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
@@ -40,8 +41,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String? _moodError;
   int _moodRequestGen = 0;
 
-  Future<void> _selectMood(String mood) async {
-    if (mood == 'すべて' || _selectedMood == mood) {
+  Future<void> _selectMood(String mood, {bool forceRefresh = false}) async {
+    if (mood == 'すべて' || (!forceRefresh && _selectedMood == mood)) {
       _moodRequestGen++;
       setState(() {
         _selectedMood = null;
@@ -51,18 +52,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
-    final cached = _moodCache[mood];
-    if (cached != null) {
-      _moodRequestGen++;
-      setState(() {
-        _selectedMood = mood;
-        _isLoadingMood = false;
-        _moodError = null;
-      });
-      return;
+    final gen = ++_moodRequestGen;
+    final scope = ref.read(authControllerProvider).feedCacheScope;
+    final cacheStore = ref.read(ytmFeedCacheStoreProvider);
+
+    if (!forceRefresh) {
+      final memoryCached = _moodCache[mood];
+      if (memoryCached != null) {
+        setState(() {
+          _selectedMood = mood;
+          _isLoadingMood = false;
+          _moodError = null;
+        });
+        return;
+      }
+
+      final diskCached = await cacheStore.loadTracks(scope, 'mood_$mood');
+      if (!mounted || gen != _moodRequestGen) return;
+      if (diskCached != null && diskCached.isNotEmpty) {
+        setState(() {
+          _moodCache[mood] = diskCached;
+          _selectedMood = mood;
+          _isLoadingMood = false;
+          _moodError = null;
+        });
+        unawaited(_refreshMoodSilently(mood, scope: scope, gen: gen));
+        return;
+      }
     }
 
-    final gen = ++_moodRequestGen;
     setState(() {
       _selectedMood = mood;
       _isLoadingMood = true;
@@ -74,6 +92,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           .read(ytmInnerTubeClientProvider)
           .search('$mood 音楽', filter: YtmSearchFilter.songs);
       if (!mounted || gen != _moodRequestGen) return;
+      unawaited(cacheStore.saveTracks(scope, 'mood_$mood', results));
       setState(() {
         _moodCache[mood] = results;
         _isLoadingMood = false;
@@ -84,6 +103,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _isLoadingMood = false;
         _moodError = 'ムード楽曲を読み込めませんでした: $e';
       });
+    }
+  }
+
+  Future<void> _refreshMoodSilently(
+    String mood, {
+    required String scope,
+    required int gen,
+  }) async {
+    try {
+      final results = await ref
+          .read(ytmInnerTubeClientProvider)
+          .search('$mood 音楽', filter: YtmSearchFilter.songs);
+      if (!mounted || gen != _moodRequestGen) return;
+      unawaited(
+        ref
+            .read(ytmFeedCacheStoreProvider)
+            .saveTracks(scope, 'mood_$mood', results),
+      );
+      setState(() {
+        _moodCache[mood] = results;
+      });
+    } catch (_) {
+      // キャッシュ済み表示を維持する
     }
   }
 
@@ -148,9 +190,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               final mood = _selectedMood;
               if (mood != null) {
                 _moodCache.remove(mood);
-                unawaited(_selectMood(mood));
+                unawaited(_selectMood(mood, forceRefresh: true));
               } else {
-                ref.invalidate(ytmHomeShelvesProvider);
+                unawaited(ref.read(ytmHomeShelvesProvider.notifier).refresh());
               }
             },
             icon: const Icon(Icons.refresh_rounded),
@@ -163,13 +205,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final mood = _selectedMood;
           if (mood != null) {
             _moodCache.remove(mood);
-            await _selectMood(mood);
+            await _selectMood(mood, forceRefresh: true);
             return;
           }
-          ref.invalidate(ytmHomeShelvesProvider);
-          await ref.read(ytmHomeShelvesProvider.future).catchError((_) {
-            return const <YtmShelf>[];
-          });
+          await ref.read(ytmHomeShelvesProvider.notifier).refresh();
         },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -287,7 +326,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               tooltip: '再読み込み',
               onPressed: () {
                 _moodCache.remove(mood);
-                unawaited(_selectMood(mood));
+                unawaited(_selectMood(mood, forceRefresh: true));
               },
               icon: const Icon(Icons.refresh_rounded),
             ),
@@ -406,7 +445,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const SizedBox(height: 16),
               IconButton.filledTonal(
                 tooltip: '再読み込み',
-                onPressed: () => ref.invalidate(ytmHomeShelvesProvider),
+                onPressed: () => unawaited(
+                  ref.read(ytmHomeShelvesProvider.notifier).refresh(),
+                ),
                 icon: const Icon(Icons.refresh_rounded),
               ),
             ],

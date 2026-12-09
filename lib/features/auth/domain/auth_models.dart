@@ -156,13 +156,27 @@ class YtmAuthState {
     this.credentials,
     this.isLoading = false,
     this.errorMessage,
+    this.feedRevision = 0,
   });
 
   final YtmAuthCredentials? credentials;
   final bool isLoading;
   final String? errorMessage;
+  final int feedRevision;
 
   bool get isSignedIn => credentials?.isValid == true;
+
+  /// アカウント別にフィードキャッシュを分離するための非秘密スコープ文字列。
+  String get feedCacheScope {
+    final creds = credentials;
+    if (creds == null || !creds.isValid) {
+      return 'guest';
+    }
+    if (creds.isServerManaged) {
+      return 'server';
+    }
+    return 'cookie_${_digestScopeHex(creds.sapisid)}';
+  }
 
   YtmAuthState copyWith({
     YtmAuthCredentials? credentials,
@@ -170,6 +184,7 @@ class YtmAuthState {
     bool? isLoading,
     String? errorMessage,
     bool clearErrorMessage = false,
+    int? feedRevision,
   }) {
     return YtmAuthState(
       credentials: clearCredentials ? null : (credentials ?? this.credentials),
@@ -177,6 +192,17 @@ class YtmAuthState {
       errorMessage: clearErrorMessage
           ? null
           : (errorMessage ?? this.errorMessage),
+      feedRevision: feedRevision ?? this.feedRevision,
     );
   }
+}
+
+String _digestScopeHex(String input) {
+  var h1 = 0x811c9dc5;
+  var h2 = 0x00001505;
+  for (final unit in input.codeUnits) {
+    h1 = ((h1 * 33) ^ unit) & 0xffffffff;
+    h2 = ((h2 * 65599) + unit) & 0xffffffff;
+  }
+  return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
 }

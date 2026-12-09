@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/auth/presentation/providers/auth_providers.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
 import '../features/player/presentation/providers/player_providers.dart';
+import '../features/ytm/presentation/providers/ytm_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/search_screen.dart';
@@ -27,6 +29,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   static const List<String> _tabPaths = ['/home', '/search', '/library'];
 
   late final PageController _pageController;
+  ProviderSubscription<({bool ready, bool signedIn, String scope})>?
+  _authWarmUpSubscription;
+  bool _warmedOnce = false;
   bool _isSyncingPage = false;
   int _pageSyncGen = 0;
 
@@ -34,33 +39,69 @@ class _AppShellState extends ConsumerState<AppShell> {
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: widget.targetTabIndex);
+    _authWarmUpSubscription = ref.listenManual(
+      authControllerProvider.select(
+        (s) => (
+          ready: !s.isLoading,
+          signedIn: s.isSignedIn,
+          scope: s.feedCacheScope,
+        ),
+      ),
+      (prev, next) {
+        if (!next.ready) return;
+        if (_warmedOnce &&
+            prev?.ready == next.ready &&
+            prev?.signedIn == next.signedIn &&
+            prev?.scope == next.scope) {
+          return;
+        }
+        _warmedOnce = true;
+        _warmUpAllTabs(signedIn: next.signedIn);
+      },
+      fireImmediately: true,
+    );
+  }
+
+  void _warmUpAllTabs({required bool signedIn}) {
+    ref.read(ytmHomeShelvesProvider);
+    ref.read(ytmExploreShelvesProvider);
+    if (signedIn) {
+      ref.read(ytmAccountLibraryProvider);
+      ref.read(ytmAccountLikedSongsProvider);
+    }
   }
 
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.targetTabIndex != widget.targetTabIndex &&
-        _pageController.hasClients) {
-      final currentPage = _pageController.page?.round();
-      if (currentPage == widget.targetTabIndex) return;
-      final gen = ++_pageSyncGen;
-      _isSyncingPage = true;
-      _pageController
-          .animateToPage(
-            widget.targetTabIndex,
-            duration: AppMotion.medium,
-            curve: AppMotion.standard,
-          )
-          .whenComplete(() {
-            if (_pageSyncGen == gen) {
-              _isSyncingPage = false;
-            }
-          });
+    if (oldWidget.targetTabIndex != widget.targetTabIndex) {
+      if (widget.targetTabIndex != 1) {
+        ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+      if (_pageController.hasClients) {
+        final currentPage = _pageController.page?.round();
+        if (currentPage == widget.targetTabIndex) return;
+        final gen = ++_pageSyncGen;
+        _isSyncingPage = true;
+        _pageController
+            .animateToPage(
+              widget.targetTabIndex,
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
+            )
+            .whenComplete(() {
+              if (_pageSyncGen == gen) {
+                _isSyncingPage = false;
+              }
+            });
+      }
     }
   }
 
   @override
   void dispose() {
+    _authWarmUpSubscription?.close();
     _pageController.dispose();
     super.dispose();
   }
@@ -68,6 +109,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _selectTab(int index) {
     if (index == 1) {
       ref.read(searchTabFocusTriggerProvider.notifier).trigger();
+    } else {
+      ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
+      FocusManager.instance.primaryFocus?.unfocus();
     }
     if (index != widget.targetTabIndex &&
         index >= 0 &&
@@ -91,21 +135,34 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: Stack(
         children: [
           Positioned.fill(
-            child: PageView(
-              controller: _pageController,
-              onPageChanged: (index) {
-                if (_isSyncingPage) return;
-                if (index != widget.targetTabIndex &&
-                    index >= 0 &&
-                    index < _tabPaths.length) {
-                  context.go(_tabPaths[index]);
+            child: NotificationListener<ScrollStartNotification>(
+              onNotification: (notification) {
+                if (notification.dragDetails != null &&
+                    notification.metrics.axis == Axis.horizontal &&
+                    widget.targetTabIndex == 1) {
+                  FocusManager.instance.primaryFocus?.unfocus();
                 }
+                return false;
               },
-              children: const [
-                _KeepAliveTab(child: HomeScreen()),
-                _KeepAliveTab(child: SearchScreen()),
-                _KeepAliveTab(child: LibraryScreen()),
-              ],
+              child: PageView(
+                controller: _pageController,
+                onPageChanged: (index) {
+                  if (_isSyncingPage) return;
+                  if (index != 1) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                  }
+                  if (index != widget.targetTabIndex &&
+                      index >= 0 &&
+                      index < _tabPaths.length) {
+                    context.go(_tabPaths[index]);
+                  }
+                },
+                children: const [
+                  _KeepAliveTab(child: HomeScreen()),
+                  _KeepAliveTab(child: SearchScreen()),
+                  _KeepAliveTab(child: LibraryScreen()),
+                ],
+              ),
             ),
           ),
           AnimatedPositioned(

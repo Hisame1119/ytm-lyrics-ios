@@ -128,15 +128,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       body: RefreshIndicator(
         onRefresh: () async {
           if (authState.isSignedIn) {
-            ref.invalidate(ytmAccountLibraryProvider);
-            ref.invalidate(ytmAccountLikedSongsProvider);
             await Future.wait([
-              ref
-                  .read(ytmAccountLibraryProvider.future)
-                  .catchError((_) => const <YtmShelf>[]),
-              ref
-                  .read(ytmAccountLikedSongsProvider.future)
-                  .catchError((_) => const <YtmTrack>[]),
+              ref.read(ytmAccountLibraryProvider.notifier).refresh(),
+              ref.read(ytmAccountLikedSongsProvider.notifier).refresh(),
             ]);
           }
         },

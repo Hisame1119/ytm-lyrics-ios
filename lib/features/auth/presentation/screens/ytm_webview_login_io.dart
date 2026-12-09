@@ -44,6 +44,57 @@ class _NativeYtmWebViewLoginPageState
   double _progress = 0.0;
   bool _finishing = false;
   bool _manualFallback = false;
+  bool _completingLogin = false;
+  bool _popped = false;
+  Timer? _completingFallbackTimer;
+  Timer? _rapidPollTimer;
+
+  bool _isYtmDestination(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null) return false;
+    final host = uri.host.toLowerCase();
+    return host == 'music.youtube.com' || host.endsWith('.music.youtube.com');
+  }
+
+  void _beginCompletingOverlay() {
+    if (!mounted || _popped) return;
+    if (!_completingLogin) {
+      setState(() => _completingLogin = true);
+    }
+    _completingFallbackTimer?.cancel();
+    _completingFallbackTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || _popped || _finishing) return;
+      if (_completingLogin) {
+        setState(() => _completingLogin = false);
+      }
+    });
+  }
+
+  void _scheduleRapidCookiePoll() {
+    _rapidPollTimer?.cancel();
+    var attempts = 0;
+    const delays = [120, 350, 700];
+    void runNext() {
+      if (!mounted || _popped || attempts >= delays.length) return;
+      final waitMs = delays[attempts++];
+      _rapidPollTimer = Timer(Duration(milliseconds: waitMs), () async {
+        if (!mounted || _popped) return;
+        await _tryCaptureCookies(silent: true);
+        if (mounted && !_popped) {
+          runNext();
+        }
+      });
+    }
+
+    runNext();
+  }
+
+  @override
+  void dispose() {
+    _completingFallbackTimer?.cancel();
+    _rapidPollTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -57,9 +108,34 @@ class _NativeYtmWebViewLoginPageState
               setState(() => _progress = p / 100.0);
             }
           },
+          onNavigationRequest: (NavigationRequest request) async {
+            if (request.isMainFrame && _isYtmDestination(request.url)) {
+              if (_popped) {
+                return NavigationDecision.prevent;
+              }
+              _beginCompletingOverlay();
+              final nativeCookies = await _readNativeYouTubeCookies();
+              if (!mounted || _popped) {
+                return NavigationDecision.prevent;
+              }
+              if (nativeCookies != null &&
+                  YtmAuthCredentials.parseFromCookieHeader(nativeCookies) !=
+                      null) {
+                unawaited(_completeSignIn(nativeCookies));
+                return NavigationDecision.prevent;
+              }
+              _scheduleRapidCookiePoll();
+            }
+            return NavigationDecision.navigate;
+          },
+          onPageStarted: (url) {
+            if (_isYtmDestination(url)) {
+              _beginCompletingOverlay();
+              unawaited(_tryCaptureCookies(silent: true));
+            }
+          },
           onPageFinished: (url) {
-            final uri = Uri.tryParse(url);
-            if (uri != null && uri.host.contains('music.youtube.com')) {
+            if (_isYtmDestination(url)) {
               unawaited(_tryCaptureCookies(silent: true));
             }
           },
@@ -76,15 +152,17 @@ class _NativeYtmWebViewLoginPageState
     await _webController.loadRequest(_loginUri);
   }
 
-  Future<String?> _readCombinedCookies() async {
-    String? nativeCookies;
-    if (Platform.isIOS) {
-      try {
-        nativeCookies = await _cookieChannel.invokeMethod<String>(
-          'getYouTubeCookies',
-        );
-      } catch (_) {}
+  Future<String?> _readNativeYouTubeCookies() async {
+    if (!Platform.isIOS) return null;
+    try {
+      return await _cookieChannel.invokeMethod<String>('getYouTubeCookies');
+    } catch (_) {
+      return null;
     }
+  }
+
+  Future<String?> _readCombinedCookies() async {
+    final nativeCookies = await _readNativeYouTubeCookies();
 
     String? jsCookies;
     try {
@@ -105,35 +183,48 @@ class _NativeYtmWebViewLoginPageState
     return nativeCookies ?? jsCookies;
   }
 
-  Future<void> _tryCaptureCookies({required bool silent}) async {
-    if (_finishing) return;
+  Future<void> _completeSignIn(String rawCookies) async {
+    if (_finishing || _popped) return;
     _finishing = true;
     try {
-      final rawCookies = await _readCombinedCookies();
-      if (!mounted) return;
-      if (rawCookies == null ||
-          YtmAuthCredentials.parseFromCookieHeader(rawCookies) == null) {
-        if (!silent) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'YouTube Music へのログインがまだ完了していません。ホーム画面が表示されたあと「完了」を押してください。',
-              ),
-            ),
-          );
-        }
-        return;
-      }
-
       final ok = await ref
           .read(authControllerProvider.notifier)
           .signInWithCookieHeader(rawCookies);
-      if (mounted && ok) {
-        Navigator.of(context).pop(true);
+      if (!mounted || _popped) return;
+      if (ok) {
+        _popped = true;
+        _completingFallbackTimer?.cancel();
+        _rapidPollTimer?.cancel();
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop(true);
+        }
+      } else {
+        setState(() => _completingLogin = false);
       }
     } finally {
       _finishing = false;
     }
+  }
+
+  Future<void> _tryCaptureCookies({required bool silent}) async {
+    if (_finishing || _popped) return;
+    final rawCookies = await _readCombinedCookies();
+    if (!mounted || _popped) return;
+    if (rawCookies == null ||
+        YtmAuthCredentials.parseFromCookieHeader(rawCookies) == null) {
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'YouTube Music へのログインがまだ完了していません。認証が完了したあと「完了」を押してください。',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    await _completeSignIn(rawCookies);
   }
 
   @override
@@ -165,7 +256,41 @@ class _NativeYtmWebViewLoginPageState
                       )
                     : null,
               ),
-              body: WebViewWidget(controller: _webController),
+              body: Stack(
+                children: [
+                  WebViewWidget(controller: _webController),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      ignoring: !_completingLogin,
+                      child: AnimatedOpacity(
+                        duration: AppMotion.fast,
+                        curve: AppMotion.standard,
+                        opacity: _completingLogin ? 1.0 : 0.0,
+                        child: const ColoredBox(
+                          color: Color(0xEB07070B),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                CircularProgressIndicator(),
+                                SizedBox(height: 16),
+                                Text(
+                                  'YouTube Music と連携しています...',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
     );
   }

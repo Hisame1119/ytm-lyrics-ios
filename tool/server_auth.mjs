@@ -15,7 +15,7 @@ const SAPISID_KEYS = ['SAPISID', '__Secure-3PAPISID', '__Secure-1PAPISID'];
 const SID_KEYS = ['SID', '__Secure-3PSID', '__Secure-1PSID'];
 
 const PC_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
-const PC_LOGIN_POLL_MS = 1500;
+const PC_LOGIN_POLL_MS = 450;
 
 /**
  * Raw Cookie ヘッダ（または Cookie: 接頭辞 / JSON エスケープ文字列）を正規化し、
@@ -357,6 +357,19 @@ function isMusicYtmPageUrl(rawUrl) {
   }
 }
 
+function isYouTubeAuthTransitionUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl);
+    return (
+      u.hostname === 'accounts.youtube.com' &&
+      u.pathname.startsWith('/accounts/SetSID')
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * サーバ側 YTM 認証セッション保存・プロキシ自動ヘッダ注入・PC ブラウザログインを管理する。
  */
@@ -589,7 +602,10 @@ export function createServerAuthManager({ rootDir }) {
         if (!Array.isArray(targets)) return;
 
         const ytmPage = targets.find(
-          (t) => t && t.type === 'page' && isMusicYtmPageUrl(t.url),
+          (t) =>
+            t &&
+            t.type === 'page' &&
+            (isMusicYtmPageUrl(t.url) || isYouTubeAuthTransitionUrl(t.url)),
         );
         if (!ytmPage) return;
 
@@ -616,13 +632,12 @@ export function createServerAuthManager({ rootDir }) {
         }
         if (!parsed) return;
 
-        const profile = await fetchAccountProfileFromUpstream(parsed);
         const session = {
           rawCookie: parsed.rawCookie,
           sapisid: parsed.sapisid,
-          accountName: profile?.accountName || null,
-          accountHandle: profile?.accountHandle || null,
-          avatarUrl: profile?.avatarUrl || null,
+          accountName: null,
+          accountHandle: null,
+          avatarUrl: null,
           savedAt: new Date().toISOString(),
         };
         await persistSession(session);
@@ -631,6 +646,17 @@ export function createServerAuthManager({ rootDir }) {
           message: 'YouTube Music と連携しました',
           closeBrowser: true,
         });
+        void fetchAccountProfileFromUpstream(parsed)
+          .then(async (profile) => {
+            if (!profile || cachedSession?.sapisid !== parsed.sapisid) return;
+            await persistSession({
+              ...cachedSession,
+              accountName: profile.accountName || null,
+              accountHandle: profile.accountHandle || null,
+              avatarUrl: profile.avatarUrl || null,
+            });
+          })
+          .catch(() => {});
       } catch {
         // 次回のポーリングで再試行する
       } finally {

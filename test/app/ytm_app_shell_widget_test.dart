@@ -22,7 +22,9 @@ import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.da
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
@@ -1028,4 +1030,288 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'delayed auth waits before initial Home fetch, preloads Explore/Library/Liked on startup, and restores disk cache',
+    (tester) async {
+      final creds = YtmAuthCredentials(
+        rawCookie: 'SAPISID=delayed_sid; SID=abc',
+        sapisid: 'delayed_sid',
+        accountName: 'Delayed Listener',
+        savedAt: DateTime.utc(2026, 12, 9),
+      );
+
+      final delayedStore = _DelayedAuthCredentialStore(
+        creds: creds,
+        delay: const Duration(milliseconds: 50),
+      );
+      final client = _TrackingAuthYtmClient();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWith((ref) {
+              client.readAuth = () => ref.read(authControllerProvider);
+              return client;
+            }),
+            audioBackendProvider.overrideWithValue(MockAudioBackend()),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(providers: [_WidgetTestLyricsProvider()]),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpWidgetTranslationService(),
+            ),
+            authCredentialStoreProvider.overrideWithValue(delayedStore),
+          ],
+          child: const YtmLyricsApp(),
+        ),
+      );
+      await _pumpFrames(tester, count: 6);
+
+      // 認証読み込み完了前のゲスト取得が発生せず、初回表示からサインイン済みホームが出ること
+      expect(client.homeAuthSnapshots, isNotEmpty);
+      expect(
+        client.homeAuthSnapshots.every((s) => !s.isLoading && s.isSignedIn),
+        isTrue,
+      );
+      expect(find.text('パーソナライズホーム'), findsOneWidget);
+      expect(find.text('あなたへのおすすめ'), findsOneWidget);
+
+      // タブ遷移しなくても Explore / Library / Liked が起動時にプリロードされていること
+      expect(client.exploreCalls, greaterThanOrEqualTo(1));
+      expect(client.libraryCalls, greaterThanOrEqualTo(1));
+      expect(client.likedCalls, greaterThanOrEqualTo(1));
+
+      final prefs = await SharedPreferences.getInstance();
+      final cacheKeys = prefs
+          .getKeys()
+          .where((k) => k.startsWith('ytm_feed_cache_v1_'))
+          .toList();
+      expect(cacheKeys.length, greaterThanOrEqualTo(4));
+
+      // 2回目起動: ネットワーク応答前でも永続キャッシュから即時表示されること
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpFrames(tester, count: 2);
+
+      final slowClient = _TrackingAuthYtmClient(
+        networkDelay: const Duration(milliseconds: 200),
+      );
+      final fastStore = _MemoryAuthCredentialStore(creds);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWith((ref) {
+              slowClient.readAuth = () => ref.read(authControllerProvider);
+              return slowClient;
+            }),
+            audioBackendProvider.overrideWithValue(MockAudioBackend()),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(providers: [_WidgetTestLyricsProvider()]),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpWidgetTranslationService(),
+            ),
+            authCredentialStoreProvider.overrideWithValue(fastStore),
+          ],
+          child: const YtmLyricsApp(),
+        ),
+      );
+      await _pumpFrames(tester, count: 2);
+
+      expect(find.text('あなたへのおすすめ'), findsOneWidget);
+
+      // ライブラリ・検索へ移動してもキャッシュから即座に表示されること
+      await tester.tap(find.byKey(const Key('nav_tab_library')));
+      await _pumpFrames(tester, count: 4);
+      expect(find.text('アカウント棚キャッシュ'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 4);
+      expect(find.text('検索タブ発見棚'), findsOneWidget);
+
+      // バックグラウンド再検証の完了まで進めてタイマーリークが無いこと
+      await _pumpFrames(tester, count: 6);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'search dismisses keyboard across tab/route transitions and top-left back button exits search',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      FocusNode? searchFieldFocus() {
+        final finder = find.descendant(
+          of: find.byType(SearchScreen, skipOffstage: false),
+          matching: find.byType(TextField, skipOffstage: false),
+          skipOffstage: false,
+        );
+        if (finder.evaluate().isEmpty) return null;
+        return tester.widget<TextField>(finder).focusNode;
+      }
+
+      // 検索タブ押下で入力欄にフォーカスが入り、左上戻るボタンが表示されること
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 8);
+      expect(searchFieldFocus()?.hasFocus, isTrue);
+      expect(find.byKey(const Key('search_back_button')), findsOneWidget);
+
+      // 左上戻るボタンでフォーカスが外れ、戻るボタンも閉じること
+      await tester.tap(find.byKey(const Key('search_back_button')));
+      await _pumpFrames(tester, count: 6);
+      expect(searchFieldFocus()?.hasFocus, isFalse);
+      expect(find.byKey(const Key('search_back_button')), findsNothing);
+
+      // 検索実行時は左上戻るボタンが残り、タップで結果クリア＋初期画面へ戻ること
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(SearchScreen),
+          matching: find.byType(TextField),
+        ),
+        'velocity',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _pumpFrames(tester, count: 6);
+      expect(find.text('Midnight Velocity'), findsWidgets);
+      expect(find.byKey(const Key('search_back_button')), findsOneWidget);
+      expect(searchFieldFocus()?.hasFocus, isFalse);
+
+      await tester.tap(find.byKey(const Key('search_back_button')));
+      await _pumpFrames(tester, count: 6);
+      final searchField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(SearchScreen),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(searchField.controller?.text, isEmpty);
+      expect(find.text('トップチャート'), findsOneWidget);
+      expect(find.byKey(const Key('search_back_button')), findsNothing);
+
+      // キーボード表示のままホームタブへ遷移したらフォーカスが外れること
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SearchScreen),
+          matching: find.byType(TextField),
+        ),
+      );
+      await _pumpFrames(tester, count: 4);
+      expect(searchFieldFocus()?.hasFocus, isTrue);
+
+      await tester.tap(find.byKey(const Key('nav_tab_home')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(searchFieldFocus()?.hasFocus, isFalse);
+
+      // 再度検索フォーカス中に設定画面へ push したらフォーカスが外れること
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 8);
+      expect(searchFieldFocus()?.hasFocus, isTrue);
+
+      await tester.tap(find.byTooltip('設定・アカウント').last);
+      await _pumpFrames(tester, count: 8);
+      expect(find.text('設定・アカウント'), findsOneWidget);
+      expect(searchFieldFocus()?.hasFocus, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _DelayedAuthCredentialStore implements AuthCredentialStore {
+  _DelayedAuthCredentialStore({required this.creds, required this.delay});
+
+  YtmAuthCredentials? creds;
+  final Duration delay;
+
+  @override
+  Future<YtmAuthCredentials?> load() async {
+    await Future<void>.delayed(delay);
+    return creds;
+  }
+
+  @override
+  Future<void> save(YtmAuthCredentials credentials) async {
+    creds = credentials;
+  }
+
+  @override
+  Future<void> clear() async {
+    creds = null;
+  }
+}
+
+class _TrackingAuthYtmClient extends _WidgetTestYtmClient {
+  _TrackingAuthYtmClient({this.networkDelay = Duration.zero});
+
+  final Duration networkDelay;
+  YtmAuthState Function()? readAuth;
+  final List<({bool isLoading, bool isSignedIn})> homeAuthSnapshots = [];
+  int exploreCalls = 0;
+  int libraryCalls = 0;
+  int likedCalls = 0;
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async {
+    final auth = readAuth?.call() ?? const YtmAuthState();
+    homeAuthSnapshots.add((
+      isLoading: auth.isLoading,
+      isSignedIn: auth.isSignedIn,
+    ));
+    if (networkDelay > Duration.zero) {
+      await Future<void>.delayed(networkDelay);
+    }
+    if (!auth.isSignedIn) {
+      return const [
+        YtmShelf(title: 'ゲストチャート', items: [_WidgetTestYtmClient._song1]),
+      ];
+    }
+    return const [
+      YtmShelf(
+        title: 'あなたへのおすすめ',
+        items: [
+          YtmTrack(videoId: 'pers_1', title: 'パーソナライズホーム', artist: 'TestWave'),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Future<List<YtmShelf>> fetchExplore({CancelToken? cancelToken}) async {
+    exploreCalls++;
+    if (networkDelay > Duration.zero) {
+      await Future<void>.delayed(networkDelay);
+    }
+    return const [
+      YtmShelf(title: '検索タブ発見棚', items: [_WidgetTestYtmClient._song2]),
+    ];
+  }
+
+  @override
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async {
+    libraryCalls++;
+    if (networkDelay > Duration.zero) {
+      await Future<void>.delayed(networkDelay);
+    }
+    return const [
+      YtmShelf(title: 'アカウント棚キャッシュ', items: [_WidgetTestYtmClient._song1]),
+    ];
+  }
+
+  @override
+  Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async {
+    likedCalls++;
+    if (networkDelay > Duration.zero) {
+      await Future<void>.delayed(networkDelay);
+    }
+    return const [_WidgetTestYtmClient._song2];
+  }
 }

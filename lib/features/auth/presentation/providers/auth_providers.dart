@@ -23,12 +23,19 @@ final webServerAuthClientProvider = Provider<WebServerAuthClient>((ref) {
 class AuthController extends Notifier<YtmAuthState> {
   late AuthCredentialStore _store;
   late WebServerAuthClient _webAuth;
+  Completer<YtmAuthState> _initialLoadCompleter = Completer<YtmAuthState>();
+  int _feedRevision = 0;
+
+  Future<YtmAuthState> ensureInitialized() => _initialLoadCompleter.future;
 
   @override
   YtmAuthState build() {
     _store = ref.watch(authCredentialStoreProvider);
     _webAuth = ref.watch(webServerAuthClientProvider);
-    unawaited(_loadInitialCredentials());
+    _feedRevision = 0;
+    final completer = Completer<YtmAuthState>();
+    _initialLoadCompleter = completer;
+    unawaited(_loadInitialCredentials(completer));
     return const YtmAuthState(isLoading: true);
   }
 
@@ -44,14 +51,19 @@ class AuthController extends Notifier<YtmAuthState> {
     );
   }
 
-  Future<void> _loadInitialCredentials() async {
+  Future<void> _loadInitialCredentials(
+    Completer<YtmAuthState> completer,
+  ) async {
     try {
       final serverStatus = await _webAuth.fetchSession();
       if (!ref.mounted) return;
       if (serverStatus.available && serverStatus.signedIn) {
         final serverCreds = _credsFromServerStatus(serverStatus);
-        state = YtmAuthState(credentials: serverCreds, isLoading: false);
-        _invalidateYtmFeeds();
+        state = YtmAuthState(
+          credentials: serverCreds,
+          isLoading: false,
+          feedRevision: _feedRevision,
+        );
         if (serverCreds.accountName?.isEmpty ?? true) {
           unawaited(_refreshProfileSilently(serverCreds));
         }
@@ -60,15 +72,23 @@ class AuthController extends Notifier<YtmAuthState> {
 
       final creds = await _store.load();
       if (!ref.mounted) return;
-      state = YtmAuthState(credentials: creds, isLoading: false);
-      if (creds != null &&
-          creds.isValid &&
-          (creds.accountName?.isEmpty ?? true)) {
-        unawaited(_refreshProfileSilently(creds));
+      state = YtmAuthState(
+        credentials: creds,
+        isLoading: false,
+        feedRevision: _feedRevision,
+      );
+      if (creds != null && creds.isValid) {
+        if (creds.accountName?.isEmpty ?? true) {
+          unawaited(_refreshProfileSilently(creds));
+        }
       }
     } catch (_) {
       if (!ref.mounted) return;
-      state = const YtmAuthState(isLoading: false);
+      state = YtmAuthState(isLoading: false, feedRevision: _feedRevision);
+    } finally {
+      if (!completer.isCompleted) {
+        completer.complete(state);
+      }
     }
   }
 
@@ -80,6 +100,7 @@ class AuthController extends Notifier<YtmAuthState> {
     }
 
     final prevCreds = state.credentials;
+    final prevScope = state.feedCacheScope;
     if (status.signedIn) {
       final nextCreds = _credsFromServerStatus(status);
       final changed =
@@ -87,13 +108,26 @@ class AuthController extends Notifier<YtmAuthState> {
           !prevCreds.isServerManaged ||
           prevCreds.accountName != nextCreds.accountName ||
           prevCreds.accountHandle != nextCreds.accountHandle;
-      state = YtmAuthState(credentials: nextCreds, isLoading: false);
       if (changed) {
-        _invalidateYtmFeeds();
+        if (prevCreds != null && prevCreds.isServerManaged) {
+          await ref.read(ytmFeedCacheStoreProvider).clearScope(prevScope);
+          if (!ref.mounted) return status;
+        }
+        ++_feedRevision;
       }
+      state = YtmAuthState(
+        credentials: nextCreds,
+        isLoading: false,
+        feedRevision: _feedRevision,
+      );
     } else if (prevCreds?.isServerManaged == true) {
-      state = const YtmAuthState(credentials: null, isLoading: false);
-      _invalidateYtmFeeds();
+      await ref.read(ytmFeedCacheStoreProvider).clearScope(prevScope);
+      if (!ref.mounted) return status;
+      state = YtmAuthState(
+        credentials: null,
+        isLoading: false,
+        feedRevision: ++_feedRevision,
+      );
     }
     return status;
   }
@@ -171,23 +205,25 @@ class AuthController extends Notifier<YtmAuthState> {
       unawaited(_webAuth.saveCookieToServer(finalCreds.rawCookie));
     }
     if (!ref.mounted) return false;
-    state = YtmAuthState(credentials: finalCreds, isLoading: false);
-    _invalidateYtmFeeds();
+    state = YtmAuthState(
+      credentials: finalCreds,
+      isLoading: false,
+      feedRevision: ++_feedRevision,
+    );
     return true;
   }
 
   Future<void> signOut() async {
+    final prevScope = state.feedCacheScope;
     await _store.clear();
     await _webAuth.clearServerSession();
+    await ref.read(ytmFeedCacheStoreProvider).clearScope(prevScope);
     if (!ref.mounted) return;
-    state = const YtmAuthState(credentials: null, isLoading: false);
-    _invalidateYtmFeeds();
-  }
-
-  void _invalidateYtmFeeds() {
-    ref.invalidate(ytmHomeShelvesProvider);
-    ref.invalidate(ytmAccountLibraryProvider);
-    ref.invalidate(ytmAccountLikedSongsProvider);
+    state = YtmAuthState(
+      credentials: null,
+      isLoading: false,
+      feedRevision: ++_feedRevision,
+    );
   }
 }
 

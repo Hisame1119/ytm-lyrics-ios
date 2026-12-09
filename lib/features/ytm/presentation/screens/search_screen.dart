@@ -93,11 +93,58 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _hasSearched = false;
   bool _isSearching = false;
   bool _categoriesExpanded = false;
+  bool _isSearchFocused = false;
   String? _errorMessage;
   int _searchGeneration = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _searchFocusNode.addListener(_onSearchFocusChanged);
+    _scheduleConsumePendingFocus();
+  }
+
+  void _scheduleConsumePendingFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notifier = ref.read(searchTabFocusTriggerProvider.notifier);
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+        notifier.clearPending();
+        return;
+      }
+      if (notifier.consumePending() && _searchFocusNode.canRequestFocus) {
+        _searchFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _onSearchFocusChanged() {
+    final focused = _searchFocusNode.hasFocus;
+    if (focused != _isSearchFocused && mounted) {
+      setState(() => _isSearchFocused = focused);
+    }
+  }
+
+  void _dismissKeyboard() {
+    _searchFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  void _exitSearch() {
+    _dismissKeyboard();
+    _searchGeneration++;
+    _queryController.clear();
+    setState(() {
+      _hasSearched = false;
+      _isSearching = false;
+      _results = const [];
+      _errorMessage = null;
+    });
+  }
+
+  @override
   void dispose() {
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
     _queryController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -115,6 +162,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       return;
     }
 
+    _dismissKeyboard();
     final gen = ++_searchGeneration;
     setState(() {
       _hasSearched = true;
@@ -157,12 +205,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen<int>(searchTabFocusTriggerProvider, (prev, next) {
-      if (prev == next) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _searchFocusNode.canRequestFocus) {
-          _searchFocusNode.requestFocus();
-        }
-      });
+      if (prev != next) {
+        _scheduleConsumePendingFocus();
+      }
     });
 
     final searchHistory = ref.watch(
@@ -178,55 +223,20 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         ) +
         MediaQuery.paddingOf(context).bottom;
     final exploreAsync = ref.watch(ytmExploreShelvesProvider);
+    final showBack =
+        _isSearchFocused || _hasSearched || _queryController.text.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 14,
-        title: Container(
-          height: 42,
-          decoration: BoxDecoration(
-            color: const Color(0xFF1A1A22),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-          ),
-          child: Row(
-            children: [
-              const SizedBox(width: 12),
-              Icon(
-                Icons.search_rounded,
-                size: 20,
-                color: Colors.white.withValues(alpha: 0.65),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _queryController,
-                  focusNode: _searchFocusNode,
-                  textInputAction: TextInputAction.search,
-                  style: const TextStyle(color: Colors.white, fontSize: 14.5),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    hintText: 'アーティスト、曲、アルバムを検索',
-                    hintStyle: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.48),
-                      fontSize: 14,
-                    ),
-                    border: InputBorder.none,
-                  ),
-                  onChanged: (val) {
-                    setState(() {
-                      if (val.trim().isEmpty && _hasSearched) {
-                        _hasSearched = false;
-                        _results = const [];
-                        _errorMessage = null;
-                      }
-                    });
-                  },
-                  onSubmitted: (value) => unawaited(_executeSearch(value)),
-                ),
-              ),
-              AnimatedSwitcher(
+        automaticallyImplyLeading: false,
+        titleSpacing: 12,
+        title: Row(
+          children: [
+            AnimatedSize(
+              duration: AppMotion.fast,
+              curve: AppMotion.standard,
+              alignment: Alignment.centerLeft,
+              child: AnimatedSwitcher(
                 duration: AppMotion.fast,
                 switchInCurve: AppMotion.standard,
                 switchOutCurve: AppMotion.exit,
@@ -242,59 +252,169 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     ),
                   );
                 },
-                child: _queryController.text.isNotEmpty
-                    ? IconButton(
-                        key: const ValueKey('search_clear_visible'),
-                        tooltip: 'クリア',
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 34,
-                          minHeight: 34,
+                child: showBack
+                    ? Padding(
+                        key: const ValueKey('search_back_visible'),
+                        padding: const EdgeInsets.only(right: 6),
+                        child: TactileScaleTap(
+                          pressedScale: 0.90,
+                          child: IconButton(
+                            key: const Key('search_back_button'),
+                            tooltip: '検索を閉じる',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 36,
+                              height: 36,
+                            ),
+                            onPressed: _exitSearch,
+                            icon: const Icon(
+                              Icons.arrow_back_ios_new_rounded,
+                              size: 19,
+                            ),
+                          ),
                         ),
-                        onPressed: () {
-                          _queryController.clear();
-                          setState(() {
-                            _hasSearched = false;
-                            _results = const [];
-                            _errorMessage = null;
-                          });
-                        },
-                        icon: const Icon(Icons.close_rounded, size: 18),
                       )
                     : const SizedBox.shrink(
-                        key: ValueKey('search_clear_empty'),
+                        key: ValueKey('search_back_hidden'),
                       ),
               ),
-              IconButton(
-                tooltip: '検索実行',
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                onPressed: () =>
-                    unawaited(_executeSearch(_queryController.text)),
-                icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+            ),
+            Expanded(
+              child: AnimatedContainer(
+                duration: AppMotion.fast,
+                curve: AppMotion.standard,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1A22),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: Colors.white.withValues(
+                      alpha: _isSearchFocused ? 0.28 : 0.10,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 12),
+                    Icon(
+                      Icons.search_rounded,
+                      size: 20,
+                      color: Colors.white.withValues(alpha: 0.65),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _queryController,
+                        focusNode: _searchFocusNode,
+                        textInputAction: TextInputAction.search,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.5,
+                        ),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 10,
+                          ),
+                          hintText: 'アーティスト、曲、アルバムを検索',
+                          hintStyle: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.48),
+                            fontSize: 14,
+                          ),
+                          border: InputBorder.none,
+                        ),
+                        onChanged: (val) {
+                          setState(() {
+                            if (val.trim().isEmpty && _hasSearched) {
+                              _hasSearched = false;
+                              _results = const [];
+                              _errorMessage = null;
+                            }
+                          });
+                        },
+                        onSubmitted: (value) =>
+                            unawaited(_executeSearch(value)),
+                      ),
+                    ),
+                    AnimatedSwitcher(
+                      duration: AppMotion.fast,
+                      switchInCurve: AppMotion.standard,
+                      switchOutCurve: AppMotion.exit,
+                      transitionBuilder: (child, animation) {
+                        return FadeTransition(
+                          opacity: animation,
+                          child: ScaleTransition(
+                            scale: Tween<double>(
+                              begin: 0.78,
+                              end: 1.0,
+                            ).animate(animation),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: _queryController.text.isNotEmpty
+                          ? IconButton(
+                              key: const ValueKey('search_clear_visible'),
+                              tooltip: 'クリア',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
+                              ),
+                              onPressed: () {
+                                _queryController.clear();
+                                setState(() {
+                                  _hasSearched = false;
+                                  _results = const [];
+                                  _errorMessage = null;
+                                });
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                            )
+                          : const SizedBox.shrink(
+                              key: ValueKey('search_clear_empty'),
+                            ),
+                    ),
+                    IconButton(
+                      tooltip: '検索実行',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      onPressed: () =>
+                          unawaited(_executeSearch(_queryController.text)),
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
         actions: const [AccountSettingsButton()],
       ),
-      body: Column(
-        children: [
-          _buildFilterBar(),
-          const Divider(height: 1),
-          Expanded(
-            child: SmoothContentSwitcher(
-              alignment: Alignment.topCenter,
-              child: _hasSearched
-                  ? _buildSearchResultsBody(bottomInset)
-                  : _buildDiscoveryAndHistoryBody(
-                      searchHistory,
-                      exploreAsync,
-                      bottomInset,
-                    ),
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _dismissKeyboard,
+        child: Column(
+          children: [
+            _buildFilterBar(),
+            const Divider(height: 1),
+            Expanded(
+              child: SmoothContentSwitcher(
+                alignment: Alignment.topCenter,
+                child: _hasSearched
+                    ? _buildSearchResultsBody(bottomInset)
+                    : _buildDiscoveryAndHistoryBody(
+                        searchHistory,
+                        exploreAsync,
+                        bottomInset,
+                      ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -338,6 +458,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(999),
                       onTap: () {
+                        _dismissKeyboard();
                         if (_filter == f) return;
                         setState(() => _filter = f);
                         if (_queryController.text.trim().isNotEmpty) {
@@ -374,12 +495,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return RefreshIndicator(
       key: const ValueKey<String>('search_idle'),
       onRefresh: () async {
-        ref.invalidate(ytmExploreShelvesProvider);
-        await ref.read(ytmExploreShelvesProvider.future).catchError((_) {
-          return const <YtmShelf>[];
-        });
+        await ref.read(ytmExploreShelvesProvider.notifier).refresh();
       },
       child: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.only(bottom: bottomInset),
         children: [
@@ -462,8 +581,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     const SizedBox(height: 10),
                     IconButton.filledTonal(
                       tooltip: '再読み込み',
-                      onPressed: () =>
-                          ref.invalidate(ytmExploreShelvesProvider),
+                      onPressed: () => unawaited(
+                        ref.read(ytmExploreShelvesProvider.notifier).refresh(),
+                      ),
                       icon: const Icon(Icons.refresh_rounded),
                     ),
                   ],
@@ -678,6 +798,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       key: ValueKey<String>(
         'search_results_${_filter.name}_${_results.length}',
       ),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.fromLTRB(0, 8, 0, bottomInset),
       itemCount: _results.length,
       itemBuilder: (context, index) {

@@ -327,10 +327,28 @@ final playerOverlayControllerProvider = Provider<PlayerOverlayController>((
 });
 
 class SearchTabFocusTrigger extends Notifier<int> {
-  @override
-  int build() => 0;
+  bool _pendingFocus = false;
 
-  void trigger() => state++;
+  @override
+  int build() {
+    _pendingFocus = false;
+    return 0;
+  }
+
+  void trigger() {
+    _pendingFocus = true;
+    state++;
+  }
+
+  bool consumePending() {
+    if (!_pendingFocus) return false;
+    _pendingFocus = false;
+    return true;
+  }
+
+  void clearPending() {
+    _pendingFocus = false;
+  }
 }
 
 final searchTabFocusTriggerProvider =

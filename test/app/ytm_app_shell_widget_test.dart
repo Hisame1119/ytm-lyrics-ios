@@ -26,6 +26,8 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
+  final List<String> searchedQueries = [];
+
   static const _song1 = YtmTrack(
     videoId: 'wt_song_1',
     title: 'Midnight Velocity',
@@ -68,6 +70,7 @@ class _WidgetTestYtmClient implements YtmApiClient {
     YtmSearchFilter filter = YtmSearchFilter.songs,
     CancelToken? cancelToken,
   }) async {
+    searchedQueries.add(query);
     return const [_song1, _song2];
   }
 
@@ -282,10 +285,13 @@ Widget _buildTestApp(
   MockAudioBackend backend, {
   AuthCredentialStore? authStore,
   WebServerAuthClient? webAuthClient,
+  YtmApiClient? ytmClient,
 }) {
   return ProviderScope(
     overrides: [
-      ytmInnerTubeClientProvider.overrideWithValue(_WidgetTestYtmClient()),
+      ytmInnerTubeClientProvider.overrideWithValue(
+        ytmClient ?? _WidgetTestYtmClient(),
+      ),
       audioBackendProvider.overrideWithValue(backend),
       lyricsRepositoryProvider.overrideWithValue(
         LyricsRepository(providers: [_WidgetTestLyricsProvider()]),
@@ -687,6 +693,143 @@ void main() {
       expect(find.text('PC Linked User'), findsOneWidget);
       expect(find.text('PC サーバ連携中'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  Future<void> exerciseFusedUiFlow(
+    WidgetTester tester, {
+    required Size viewport,
+    required bool expectLyricsAutoFade,
+  }) async {
+    tester.view.physicalSize = viewport;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final backend = MockAudioBackend();
+    final ytmClient = _WidgetTestYtmClient();
+    await tester.pumpWidget(_buildTestApp(backend, ytmClient: ytmClient));
+    await _pumpFrames(tester);
+
+    // フローティングガラスナビ & Home 3x3 スピードダイヤル
+    expect(find.byKey(const Key('floating_glass_nav_bar')), findsOneWidget);
+    expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
+
+    // ムードチップで検索切り替え & 再タップ解除
+    await tester.tap(find.byKey(const Key('home_mood_chip_リラックス')));
+    await _pumpFrames(tester, count: 6);
+    expect(ytmClient.searchedQueries, contains('リラックス 音楽'));
+    expect(find.text('リラックス のスピードダイヤル'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('home_mood_chip_リラックス')));
+    await _pumpFrames(tester, count: 6);
+    expect(find.text('クイックピック'), findsOneWidget);
+
+    // Search タブで 2 列カラーカテゴリ（初期4件 -> 8件展開 -> タップ検索）
+    await tester.tap(find.byKey(const Key('nav_tab_search')));
+    await _pumpFrames(tester, count: 8);
+    expect(find.byKey(const Key('search_category_grid')), findsOneWidget);
+    expect(find.text('K-Pop'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('search_category_expand_btn')));
+    await _pumpFrames(tester, count: 6);
+    expect(find.text('K-Pop'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('search_category_アニメ')));
+    await _pumpFrames(tester, count: 6);
+    expect(ytmClient.searchedQueries, contains('アニメ ソング'));
+    expect(find.text('Midnight Velocity'), findsWidgets);
+
+    // 全画面プレイヤー展開 & Apple風カプセルシークバー
+    await tester.tap(find.text('Midnight Velocity').first);
+    await _pumpFrames(tester, count: 10);
+    expect(find.byKey(const Key('player_capsule_scrub_bar')), findsOneWidget);
+
+    // 透過グラスキュー & 次をクリア
+    await tester.tap(find.byKey(const Key('player_queue_btn')));
+    await _pumpFrames(tester, count: 8);
+    expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('queue_glass_sheet')),
+        matching: find.text('Dawn Horizon'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('queue_clear_upcoming_pill')));
+    await _pumpFrames(tester, count: 4);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('queue_glass_sheet')),
+        matching: find.text('Dawn Horizon'),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.byTooltip('キューを閉じる'));
+    await _pumpFrames(tester, count: 8);
+
+    // モバイル時: 歌詞表示モードで無操作 4 秒自動フェードアウト & タップ復帰
+    if (expectLyricsAutoFade) {
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      final controlsFinder = find.byKey(const Key('lyrics_floating_controls'));
+      expect(controlsFinder, findsOneWidget);
+      expect(tester.widget<AnimatedOpacity>(controlsFinder).opacity, 1.0);
+
+      await tester.pump(const Duration(seconds: 4));
+      await _pumpFrames(tester, count: 6);
+      expect(tester.widget<AnimatedOpacity>(controlsFinder).opacity, 0.0);
+
+      await tester.tap(find.byType(LyricsView));
+      await _pumpFrames(tester, count: 6);
+      expect(tester.widget<AnimatedOpacity>(controlsFinder).opacity, 1.0);
+    }
+
+    // 格納してフローティングミニプレイヤーのまま Library タブ（フィルタ + グリッド切替）
+    await tester.tap(find.byTooltip('閉じる'));
+    await _pumpFrames(tester, count: 10);
+    expect(find.byType(FullScreenPlayerScreen), findsNothing);
+    expect(find.byType(MiniPlayer), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('nav_tab_library')));
+    await _pumpFrames(tester, count: 8);
+    await tester.tap(find.byKey(const Key('library_filter_recent')));
+    await _pumpFrames(tester, count: 4);
+    expect(find.text('最近再生した曲'), findsOneWidget);
+    expect(find.text('ローカル検証・歌詞ツール'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
+    await _pumpFrames(tester, count: 4);
+    expect(find.byKey(const Key('library_grid_view')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
+    await _pumpFrames(tester, count: 4);
+    expect(find.byKey(const Key('library_grid_view')), findsNothing);
+
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets(
+    'fused Apple x YTM UI works cleanly with lyrics auto-fade at mobile 390x844',
+    (tester) async {
+      await exerciseFusedUiFlow(
+        tester,
+        viewport: const Size(390, 844),
+        expectLyricsAutoFade: true,
+      );
+    },
+  );
+
+  testWidgets(
+    'fused Apple x YTM UI renders without overflow at desktop 800x600',
+    (tester) async {
+      await exerciseFusedUiFlow(
+        tester,
+        viewport: const Size(800, 600),
+        expectLyricsAutoFade: false,
+      );
     },
   );
 }

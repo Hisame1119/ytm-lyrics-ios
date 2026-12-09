@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
@@ -142,6 +143,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final hasTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack != null),
     );
+    final bottomInset =
+        PlayerArtworkLayout.floatingBottomInset(
+          isMainTabRoute: false,
+          hasTrack: hasTrack,
+        ) +
+        MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       appBar: AppBar(
@@ -151,7 +158,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
       body: ListView(
-        padding: EdgeInsets.fromLTRB(16, 8, 16, hasTrack ? 96 : 36),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset),
         children: [
           _SectionCard(
             title: 'YouTube Music アカウント',

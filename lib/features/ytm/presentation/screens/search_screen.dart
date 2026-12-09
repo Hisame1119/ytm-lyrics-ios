@@ -12,7 +12,21 @@ import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 
-/// 検索タブ画面（検索欄直結・アイコンフィルタ・履歴・未入力時のおすすめ発見棚）。
+class _SearchCategoryItem {
+  const _SearchCategoryItem({
+    required this.title,
+    required this.query,
+    required this.colors,
+    required this.icon,
+  });
+
+  final String title;
+  final String query;
+  final List<Color> colors;
+  final IconData icon;
+}
+
+/// 検索タブ画面（検索欄直結・アイコンフィルタ・履歴・Apple風2列カラーカテゴリ・発見棚）。
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
 
@@ -21,12 +35,64 @@ class SearchScreen extends ConsumerStatefulWidget {
 }
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
+  static const List<_SearchCategoryItem> _categories = [
+    _SearchCategoryItem(
+      title: 'J-Pop',
+      query: 'J-Pop',
+      colors: [Color(0xFF2563EB), Color(0xFF7C3AED)],
+      icon: Icons.music_note_rounded,
+    ),
+    _SearchCategoryItem(
+      title: 'アニメ',
+      query: 'アニメ ソング',
+      colors: [Color(0xFFEC4899), Color(0xFFF97316)],
+      icon: Icons.auto_awesome_rounded,
+    ),
+    _SearchCategoryItem(
+      title: 'ヒッツ・チャート',
+      query: '最新 ヒットチャート',
+      colors: [Color(0xFFE11D48), Color(0xFFFB7185)],
+      icon: Icons.trending_up_rounded,
+    ),
+    _SearchCategoryItem(
+      title: 'J-ロック',
+      query: 'J-Rock',
+      colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
+      icon: Icons.electric_bolt_rounded,
+    ),
+    _SearchCategoryItem(
+      title: 'チル・リラックス',
+      query: 'チル リラックス 音楽',
+      colors: [Color(0xFF059669), Color(0xFF14B8A6)],
+      icon: Icons.spa_rounded,
+    ),
+    _SearchCategoryItem(
+      title: 'K-Pop',
+      query: 'K-Pop',
+      colors: [Color(0xFF9333EA), Color(0xFFEC4899)],
+      icon: Icons.stars_rounded,
+    ),
+    _SearchCategoryItem(
+      title: '洋楽ポップス',
+      query: '洋楽 ポップス',
+      colors: [Color(0xFFD97706), Color(0xFFEF4444)],
+      icon: Icons.public_rounded,
+    ),
+    _SearchCategoryItem(
+      title: 'ボーカロイド',
+      query: 'ボカロ ボーカロイド',
+      colors: [Color(0xFF06B6D4), Color(0xFF3B82F6)],
+      icon: Icons.graphic_eq_rounded,
+    ),
+  ];
+
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   YtmSearchFilter _filter = YtmSearchFilter.songs;
   List<YtmTrack> _results = const [];
   bool _hasSearched = false;
   bool _isSearching = false;
+  bool _categoriesExpanded = false;
   String? _errorMessage;
   int _searchGeneration = 0;
 
@@ -102,6 +168,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final searchHistory = ref.watch(
       playerControllerProvider.select((s) => s.searchHistory),
     );
+    final hasTrack = ref.watch(
+      playerControllerProvider.select((s) => s.currentTrack != null),
+    );
+    final bottomInset =
+        PlayerArtworkLayout.floatingBottomInset(
+          isMainTabRoute: true,
+          hasTrack: hasTrack,
+        ) +
+        MediaQuery.paddingOf(context).bottom;
     final exploreAsync = ref.watch(ytmExploreShelvesProvider);
 
     return Scaffold(
@@ -132,7 +207,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   decoration: InputDecoration(
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    hintText: '曲、アーティスト、アルバムを検索',
+                    hintText: 'アーティスト、曲、アルバムを検索',
                     hintStyle: TextStyle(
                       color: Colors.white.withValues(alpha: 0.48),
                       fontSize: 14,
@@ -190,8 +265,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             child: SmoothContentSwitcher(
               alignment: Alignment.topCenter,
               child: _hasSearched
-                  ? _buildSearchResultsBody()
-                  : _buildDiscoveryAndHistoryBody(searchHistory, exploreAsync),
+                  ? _buildSearchResultsBody(bottomInset)
+                  : _buildDiscoveryAndHistoryBody(
+                      searchHistory,
+                      exploreAsync,
+                      bottomInset,
+                    ),
             ),
           ),
         ],
@@ -260,9 +339,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _buildDiscoveryAndHistoryBody(
     List<String> history,
     AsyncValue<List<YtmShelf>> exploreAsync,
+    double bottomInset,
   ) {
     return RefreshIndicator(
-      key: ValueKey<String>('search_idle_${history.length}'),
+      key: ValueKey<String>(
+        'search_idle_${history.length}_$_categoriesExpanded',
+      ),
       onRefresh: () async {
         ref.invalidate(ytmExploreShelvesProvider);
         await ref.read(ytmExploreShelvesProvider.future).catchError((_) {
@@ -271,7 +353,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: EdgeInsets.only(bottom: bottomInset),
         children: [
           if (history.isNotEmpty) ...[
             Padding(
@@ -324,6 +406,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             const Divider(height: 16, color: Colors.white12),
           ],
+          _buildCategoryGridSection(context),
           exploreAsync.when(
             loading: () => const Padding(
               padding: EdgeInsets.symmetric(vertical: 48),
@@ -368,7 +451,136 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 
-  Widget _buildSearchResultsBody() {
+  Widget _buildCategoryGridSection(BuildContext context) {
+    final visibleCategories = _categoriesExpanded
+        ? _categories
+        : _categories.take(4).toList(growable: false);
+
+    return Column(
+      key: const Key('search_category_grid'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'カテゴリから探す',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              TextButton(
+                key: const Key('search_category_expand_btn'),
+                onPressed: () =>
+                    setState(() => _categoriesExpanded = !_categoriesExpanded),
+                child: Text(_categoriesExpanded ? '折りたたむ' : 'すべて表示'),
+              ),
+            ],
+          ),
+        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final crossAxisCount = constraints.maxWidth >= 640 ? 4 : 2;
+            const spacing = 10.0;
+            const cardHeight = 66.0;
+            final rows =
+                (visibleCategories.length + crossAxisCount - 1) ~/
+                crossAxisCount;
+            final totalHeight = rows * cardHeight + (rows - 1) * spacing;
+            final cellWidth =
+                (constraints.maxWidth - 32 - spacing * (crossAxisCount - 1)) /
+                crossAxisCount;
+            final aspectRatio = (cellWidth / cardHeight).clamp(1.2, 4.0);
+
+            return SizedBox(
+              height: totalHeight,
+              child: GridView.builder(
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: crossAxisCount,
+                  crossAxisSpacing: spacing,
+                  mainAxisSpacing: spacing,
+                  childAspectRatio: aspectRatio,
+                ),
+                itemCount: visibleCategories.length,
+                itemBuilder: (context, index) {
+                  final cat = visibleCategories[index];
+                  return TactileScaleTap(
+                    pressedScale: 0.96,
+                    child: Material(
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      color: Colors.transparent,
+                      child: InkWell(
+                        key: Key('search_category_${cat.title}'),
+                        onTap: () {
+                          _queryController.text = cat.query;
+                          _queryController.selection = TextSelection.collapsed(
+                            offset: cat.query.length,
+                          );
+                          unawaited(_executeSearch(cat.query));
+                        },
+                        child: Ink(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: cat.colors,
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                right: -8,
+                                bottom: -8,
+                                child: Transform.rotate(
+                                  angle: -0.25,
+                                  child: Icon(
+                                    cat.icon,
+                                    size: 52,
+                                    color: Colors.white.withValues(alpha: 0.24),
+                                  ),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Align(
+                                  alignment: Alignment.topLeft,
+                                  child: Text(
+                                    cat.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+      ],
+    );
+  }
+
+  Widget _buildSearchResultsBody(double bottomInset) {
     if (_isSearching) {
       return const Center(
         key: ValueKey('search_loading'),
@@ -411,7 +623,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       key: ValueKey<String>(
         'search_results_${_filter.name}_${_results.length}',
       ),
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: EdgeInsets.fromLTRB(0, 8, 0, bottomInset),
       itemCount: _results.length,
       itemBuilder: (context, index) {
         return StaggeredFadeSlide(

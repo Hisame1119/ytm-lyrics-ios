@@ -2,11 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
-import '../features/player/presentation/providers/player_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/search_screen.dart';
+import 'ui_glass.dart';
 import 'ui_motion.dart';
 
 /// 横スワイプ連動の 3 タブ（ホーム・検索・ライブラリ）統合シェル。
@@ -57,16 +58,29 @@ class _AppShellState extends ConsumerState<AppShell> {
     super.dispose();
   }
 
+  void _selectTab(int index) {
+    if (index == 1) {
+      ref.read(searchTabFocusTriggerProvider.notifier).trigger();
+    }
+    if (index != widget.targetTabIndex &&
+        index >= 0 &&
+        index < _tabPaths.length) {
+      context.go(_tabPaths[index]);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.currentTrack != null),
+    final lowPowerMode = ref.watch(
+      lyricsSettingsProvider.select((s) => s.lowPowerMode),
     );
+    final safePadding = MediaQuery.paddingOf(context);
+    final selectedIndex = widget.targetTabIndex.clamp(0, 2);
 
     return Scaffold(
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(
+          Positioned.fill(
             child: PageView(
               controller: _pageController,
               onPageChanged: (index) {
@@ -84,51 +98,166 @@ class _AppShellState extends ConsumerState<AppShell> {
               ],
             ),
           ),
-          AnimatedContainer(
-            duration: AppMotion.fast,
-            height: hasTrack ? PlayerArtworkLayout.miniPlayerHeight : 0,
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom:
+                safePadding.bottom +
+                PlayerArtworkLayout.floatingNavBottomMargin,
+            child: _FloatingGlassNavBar(
+              selectedIndex: selectedIndex,
+              lowPowerMode: lowPowerMode,
+              onSelectTab: _selectTab,
+            ),
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        height: PlayerArtworkLayout.mainNavBarHeight,
-        selectedIndex: widget.targetTabIndex.clamp(0, 2),
-        backgroundColor: const Color(0xFF0E0E13),
-        indicatorColor: const Color(0xFFFF0033).withValues(alpha: 0.24),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-        onDestinationSelected: (index) {
-          if (index == 1) {
-            ref.read(searchTabFocusTriggerProvider.notifier).trigger();
-          }
-          if (index != widget.targetTabIndex &&
-              index >= 0 &&
-              index < _tabPaths.length) {
-            context.go(_tabPaths[index]);
-          }
-        },
-        destinations: const [
-          NavigationDestination(
-            key: Key('nav_tab_home'),
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: 'ホーム',
-            tooltip: 'ホーム',
+    );
+  }
+}
+
+class _FloatingGlassNavBar extends StatelessWidget {
+  const _FloatingGlassNavBar({
+    required this.selectedIndex,
+    required this.lowPowerMode,
+    required this.onSelectTab,
+  });
+
+  final int selectedIndex;
+  final bool lowPowerMode;
+  final ValueChanged<int> onSelectTab;
+
+  static const Color _accentColor = Color(0xFFFF2D55);
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: PlayerArtworkLayout.floatingHorizontalMargin,
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: PlayerArtworkLayout.floatingMaxWidth,
           ),
-          NavigationDestination(
-            key: Key('nav_tab_search'),
-            icon: Icon(Icons.search_outlined),
-            selectedIcon: Icon(Icons.search_rounded),
-            label: '検索',
-            tooltip: '検索',
+          child: SizedBox(
+            height: PlayerArtworkLayout.floatingNavHeight,
+            child: FrostedGlassSurface(
+              key: const Key('floating_glass_nav_bar'),
+              borderRadius: BorderRadius.circular(999),
+              lowPowerMode: lowPowerMode,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                children: [
+                  _NavPillTabItem(
+                    tabKey: const Key('nav_tab_home'),
+                    icon: Icons.home_outlined,
+                    selectedIcon: Icons.home_rounded,
+                    label: 'ホーム',
+                    selected: selectedIndex == 0,
+                    accentColor: _accentColor,
+                    onTap: () => onSelectTab(0),
+                  ),
+                  _NavPillTabItem(
+                    tabKey: const Key('nav_tab_search'),
+                    icon: Icons.search_outlined,
+                    selectedIcon: Icons.search_rounded,
+                    label: '検索',
+                    selected: selectedIndex == 1,
+                    accentColor: _accentColor,
+                    onTap: () => onSelectTab(1),
+                  ),
+                  _NavPillTabItem(
+                    tabKey: const Key('nav_tab_library'),
+                    icon: Icons.library_music_outlined,
+                    selectedIcon: Icons.library_music_rounded,
+                    label: 'ライブラリ',
+                    selected: selectedIndex == 2,
+                    accentColor: _accentColor,
+                    onTap: () => onSelectTab(2),
+                  ),
+                ],
+              ),
+            ),
           ),
-          NavigationDestination(
-            key: Key('nav_tab_library'),
-            icon: Icon(Icons.library_music_outlined),
-            selectedIcon: Icon(Icons.library_music_rounded),
-            label: 'ライブラリ',
-            tooltip: 'ライブラリ',
+        ),
+      ),
+    );
+  }
+}
+
+class _NavPillTabItem extends StatelessWidget {
+  const _NavPillTabItem({
+    required this.tabKey,
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.selected,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final Key tabKey;
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final bool selected;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fgColor = selected
+        ? accentColor
+        : Colors.white.withValues(alpha: 0.72);
+
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        label: label,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: tabKey,
+            borderRadius: BorderRadius.circular(999),
+            onTap: onTap,
+            child: AnimatedContainer(
+              duration: AppMotion.fast,
+              curve: AppMotion.standard,
+              decoration: BoxDecoration(
+                color: selected
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    selected ? selectedIcon : icon,
+                    size: 22,
+                    color: fgColor,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      height: 1.15,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: fgColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ],
+        ),
       ),
     );
   }

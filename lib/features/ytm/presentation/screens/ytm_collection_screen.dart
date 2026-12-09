@@ -91,6 +91,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final hasTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack != null),
     );
+    final bottomInset =
+        PlayerArtworkLayout.floatingBottomInset(
+          isMainTabRoute: false,
+          hasTrack: hasTrack,
+        ) +
+        MediaQuery.paddingOf(context).bottom;
     final playable = [
       for (final t in _tracks)
         if (t.isPlayable) t,
@@ -142,51 +148,78 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                   ],
                   if (playable.isNotEmpty) ...[
                     const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        TactileScaleTap(
-                          pressedScale: 0.92,
-                          child: SizedBox(
-                            width: 48,
-                            height: 48,
-                            child: FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: Colors.black,
-                                padding: EdgeInsets.zero,
-                                shape: const CircleBorder(),
-                              ),
-                              onPressed: () => _playAll(playable),
-                              child: const Tooltip(
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TactileScaleTap(
+                              pressedScale: 0.94,
+                              child: Tooltip(
                                 message: 'すべて再生',
-                                child: Icon(Icons.play_arrow_rounded, size: 28),
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.white.withValues(
+                                      alpha: 0.14,
+                                    ),
+                                    foregroundColor: Colors.white,
+                                    shape: const StadiumBorder(),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                  ),
+                                  onPressed: () => _playAll(playable),
+                                  icon: const Icon(
+                                    Icons.play_arrow_rounded,
+                                    size: 22,
+                                    color: Color(0xFFFF2D55),
+                                  ),
+                                  label: const Text(
+                                    '再生',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 14),
-                        TactileScaleTap(
-                          pressedScale: 0.92,
-                          child: Container(
-                            width: 48,
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.12),
-                              shape: BoxShape.circle,
-                            ),
-                            child: IconButton(
-                              tooltip: 'シャッフル再生',
-                              onPressed: () =>
-                                  _playAll(playable, shuffle: true),
-                              icon: const Icon(
-                                Icons.shuffle_rounded,
-                                color: Colors.white,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TactileScaleTap(
+                              pressedScale: 0.94,
+                              child: Tooltip(
+                                message: 'シャッフル再生',
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.white.withValues(
+                                      alpha: 0.14,
+                                    ),
+                                    foregroundColor: Colors.white,
+                                    shape: const StadiumBorder(),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                  ),
+                                  onPressed: () =>
+                                      _playAll(playable, shuffle: true),
+                                  icon: const Icon(
+                                    Icons.shuffle_rounded,
+                                    size: 20,
+                                    color: Color(0xFFFF2D55),
+                                  ),
+                                  label: const Text(
+                                    'シャッフル',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ],
@@ -227,7 +260,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             )
           else
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(0, 6, 0, hasTrack ? 96 : 28),
+              padding: EdgeInsets.fromLTRB(0, 6, 0, bottomInset),
               sliver: SliverList.builder(
                 itemCount: _tracks.length,
                 itemBuilder: (context, index) {

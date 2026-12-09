@@ -90,9 +90,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
             final progress = _expandController.value.clamp(0.0, 1.0);
             final curved = AppMotion.standard.transform(progress);
             final miniOpacity = (1.0 - (progress / 0.28)).clamp(0.0, 1.0);
-            final miniBottom =
-                (isMainTabRoute ? PlayerArtworkLayout.mainNavBarHeight : 0.0) +
-                safePadding.bottom;
+            final miniBottom = PlayerArtworkLayout.computeMiniBottom(
+              safePadding: safePadding,
+              isMainTabRoute: isMainTabRoute,
+            );
 
             final miniArtRect = PlayerArtworkLayout.computeMiniArtworkRect(
               viewportSize: viewportSize,
@@ -110,9 +111,9 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
             final startRect = sourceRect ?? miniArtRect;
             final startRadius = sourceRect != null
                 ? overlay.flightSourceRadius
-                : 8.0;
+                : 10.0;
             final endRadius = (!overlay.showLyrics || viewportSize.width >= 840)
-                ? 16.0
+                ? 18.0
                 : 8.0;
 
             final flyingRect = Rect.lerp(startRect, expandedArtRect, curved)!;
@@ -128,21 +129,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               child: Stack(
                 children: [
                   child!,
-                  if (currentTrack != null && progress < 1.0) ...[
-                    if (!isMainTabRoute && safePadding.bottom > 0)
-                      Positioned(
-                        key: const ValueKey('overlay_mini_bottom_fill'),
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        height: safePadding.bottom,
-                        child: IgnorePointer(
-                          child: Opacity(
-                            opacity: miniOpacity,
-                            child: const ColoredBox(color: Color(0xFF191922)),
-                          ),
-                        ),
-                      ),
+                  if (currentTrack != null && progress < 1.0)
                     Positioned(
                       key: const ValueKey('overlay_mini_player'),
                       left: 0,
@@ -152,11 +139,24 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                         ignoring: progress > 0.1,
                         child: Opacity(
                           opacity: miniOpacity,
-                          child: MiniPlayer(hideArtwork: progress > 0.0),
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: PlayerArtworkLayout
+                                    .floatingHorizontalMargin,
+                              ),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth:
+                                      PlayerArtworkLayout.floatingMaxWidth,
+                                ),
+                                child: MiniPlayer(hideArtwork: progress > 0.0),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ],
                   if (currentTrack != null && progress > 0.0)
                     Positioned.fill(
                       key: const ValueKey('overlay_full_player'),

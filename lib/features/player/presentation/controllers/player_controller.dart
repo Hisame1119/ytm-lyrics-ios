@@ -410,6 +410,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
     state = state.copyWith(queue: [...state.queue, track]);
   }
 
+  /// 現在再生中の楽曲より後のキューを削除する。
+  void clearUpcomingQueue() {
+    if (state.currentIndex < 0 ||
+        state.currentIndex >= state.queue.length - 1) {
+      return;
+    }
+    state = state.copyWith(
+      queue: state.queue.sublist(0, state.currentIndex + 1),
+    );
+  }
+
   /// キュー内のインデックスを指定して再生する。
   Future<void> playQueueIndex(int index) async {
     if (index < 0 || index >= state.queue.length) return;

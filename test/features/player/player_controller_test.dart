@@ -524,6 +524,51 @@ void main() {
       '안녕하세요',
     );
   });
+
+  test(
+    'clearUpcomingQueue keeps tracks up to currentIndex and drops remaining',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+
+      // 空キューでの呼び出しは無害な no-op
+      controller.clearUpcomingQueue();
+      expect(container.read(playerControllerProvider).queue, isEmpty);
+
+      const trackC = YtmTrack(
+        videoId: 'track_c',
+        title: 'Track C',
+        artist: 'Artist Gamma',
+        durationSeconds: 180,
+      );
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      controller.addToQueue(trackC);
+
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+      expect(container.read(playerControllerProvider).queue.length, 3);
+
+      controller.clearUpcomingQueue();
+      final state = container.read(playerControllerProvider);
+      expect(state.currentIndex, 1);
+      expect(state.queue.map((t) => t.videoId).toList(), [
+        'track_a',
+        'track_b',
+      ]);
+
+      // 末尾にいる状態で再度呼んでも変化しない
+      controller.clearUpcomingQueue();
+      expect(
+        container
+            .read(playerControllerProvider)
+            .queue
+            .map((t) => t.videoId)
+            .toList(),
+        ['track_a', 'track_b'],
+      );
+    },
+  );
 }
 
 class _SpyLyricsTranslationService extends LyricsTranslationService {

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
@@ -39,27 +41,37 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     Color(0xFF1F223D),
     Color(0xFF0C0E16),
   ];
+  static const Duration _lyricsAutoFadeDelay = Duration(seconds: 4);
 
   late final Ticker _syncTicker;
   late final AnimationController _drawerController;
   late final PageController _drawerPageController;
+  late final PlayerOverlayController _overlayController;
   PageController? _artworkPageController;
 
   double? _draggingSliderMs;
+  bool _isDraggingScrub = false;
   String? _lastTrackVideoId;
   int _lastSyncedQueueIndex = -1;
   int _drawerTabIndex = 0;
   bool _isSyncingArtworkPage = false;
   bool _isSyncingDrawerPage = false;
+  bool _lyricsControlsVisible = true;
+  bool _lastShowLyrics = false;
+  bool _lastIsPlaying = false;
+  bool _pointerDownControlsWereHidden = false;
+  Timer? _lyricsAutoFadeTimer;
   _VerticalDragTarget _verticalDragTarget = _VerticalDragTarget.none;
 
   @override
   void initState() {
     super.initState();
+    _overlayController = ref.read(playerOverlayControllerProvider);
+    _overlayController.addListener(_onOverlayChanged);
     _drawerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 300),
-    );
+    )..addListener(_onDrawerAnimationChanged);
     _drawerPageController = PageController(initialPage: 0);
     _syncTicker = createTicker((_) {
       if (!mounted || _draggingSliderMs != null) return;
@@ -68,15 +80,126 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       final backendPos = ref.read(audioBackendProvider).currentPositionMs;
       ref.read(playerPositionNotifierProvider).value = backendPos;
     });
+    _lastShowLyrics = _overlayController.showLyrics;
+    _lastIsPlaying = ref.read(playerControllerProvider).isPlaying;
+    if (_lastShowLyrics && _lastIsPlaying) {
+      _restartLyricsAutoFadeTimer();
+    }
   }
 
   @override
   void dispose() {
+    _lyricsAutoFadeTimer?.cancel();
+    _lyricsAutoFadeTimer = null;
+    _overlayController.removeListener(_onOverlayChanged);
+    _drawerController.removeListener(_onDrawerAnimationChanged);
     _syncTicker.dispose();
     _drawerController.dispose();
     _drawerPageController.dispose();
     _artworkPageController?.dispose();
     super.dispose();
+  }
+
+  void _onOverlayChanged() {
+    _syncLyricsAutoFadeRule();
+  }
+
+  void _onDrawerAnimationChanged() {
+    if (_drawerController.value > 0.01 &&
+        (_lyricsAutoFadeTimer != null || !_lyricsControlsVisible)) {
+      _syncLyricsAutoFadeRule();
+    }
+  }
+
+  void _cancelLyricsAutoFadeTimer() {
+    _lyricsAutoFadeTimer?.cancel();
+    _lyricsAutoFadeTimer = null;
+  }
+
+  void _restartLyricsAutoFadeTimer() {
+    _cancelLyricsAutoFadeTimer();
+    _lyricsAutoFadeTimer = Timer(_lyricsAutoFadeDelay, () {
+      if (!mounted) return;
+      final showLyrics = _overlayController.showLyrics;
+      final isPlaying = ref.read(playerControllerProvider).isPlaying;
+      final drawerOpen = _drawerController.value > 0.01;
+      if (showLyrics && isPlaying && !drawerOpen && _draggingSliderMs == null) {
+        if (_lyricsControlsVisible) {
+          setState(() => _lyricsControlsVisible = false);
+        }
+      }
+    });
+  }
+
+  void _syncLyricsAutoFadeRule({bool forceRestart = false}) {
+    if (!mounted) return;
+    final showLyrics = _overlayController.showLyrics;
+    final isPlaying = ref.read(playerControllerProvider).isPlaying;
+    final drawerOpen = _drawerController.value > 0.01;
+    final scrubbing = _draggingSliderMs != null;
+
+    if (!showLyrics || !isPlaying || drawerOpen || scrubbing) {
+      _cancelLyricsAutoFadeTimer();
+      _lastShowLyrics = showLyrics;
+      _lastIsPlaying = isPlaying;
+      if (!_lyricsControlsVisible) {
+        setState(() => _lyricsControlsVisible = true);
+      }
+      return;
+    }
+
+    final openedLyrics = !_lastShowLyrics && showLyrics;
+    final resumedPlaying = !_lastIsPlaying && isPlaying;
+    _lastShowLyrics = showLyrics;
+    _lastIsPlaying = isPlaying;
+
+    if (openedLyrics) {
+      if (!_lyricsControlsVisible) {
+        setState(() => _lyricsControlsVisible = true);
+      }
+      _restartLyricsAutoFadeTimer();
+      return;
+    }
+
+    if (forceRestart || resumedPlaying) {
+      if (!_lyricsControlsVisible) {
+        setState(() => _lyricsControlsVisible = true);
+      }
+      _restartLyricsAutoFadeTimer();
+      return;
+    }
+
+    if (_lyricsControlsVisible && _lyricsAutoFadeTimer == null) {
+      _restartLyricsAutoFadeTimer();
+    }
+  }
+
+  void _extendLyricsControlsIfVisible() {
+    if (!_overlayController.showLyrics || !_lyricsControlsVisible) return;
+    _syncLyricsAutoFadeRule(forceRestart: true);
+  }
+
+  void _revealLyricsControls() {
+    if (!_overlayController.showLyrics) return;
+    if (!_lyricsControlsVisible) {
+      setState(() => _lyricsControlsVisible = true);
+    }
+    _syncLyricsAutoFadeRule(forceRestart: true);
+  }
+
+  void _handleLyricsBlankTap() {
+    if (!_overlayController.showLyrics) return;
+    final isPlaying = ref.read(playerControllerProvider).isPlaying;
+    if (_pointerDownControlsWereHidden || !_lyricsControlsVisible) {
+      _revealLyricsControls();
+      return;
+    }
+    if (isPlaying) {
+      _cancelLyricsAutoFadeTimer();
+      setState(() => _lyricsControlsVisible = false);
+    } else {
+      _syncLyricsAutoFadeRule(forceRestart: true);
+    }
   }
 
   void _syncTickerState(bool isPlaying) {
@@ -143,14 +266,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       duration: const Duration(milliseconds: 300),
       curve: AppMotion.standard,
     );
+    _syncLyricsAutoFadeRule();
   }
 
   void _closeDrawer() {
-    _drawerController.animateTo(
-      0.0,
-      duration: const Duration(milliseconds: 240),
-      curve: AppMotion.standard,
-    );
+    _drawerController
+        .animateTo(
+          0.0,
+          duration: const Duration(milliseconds: 240),
+          curve: AppMotion.standard,
+        )
+        .whenComplete(() => _syncLyricsAutoFadeRule(forceRestart: true));
   }
 
   void _selectDrawerTab(int tabIndex) {
@@ -478,6 +604,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(playerControllerProvider.select((s) => s.isPlaying), (
+      _,
+      _,
+    ) {
+      _syncLyricsAutoFadeRule();
+    });
     final playerState = ref.watch(playerControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
@@ -488,6 +620,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (track?.videoId != _lastTrackVideoId) {
       _lastTrackVideoId = track?.videoId;
       _draggingSliderMs = null;
+      _isDraggingScrub = false;
     }
 
     final pendingDrawerTab = overlay.consumePendingDrawerTab();
@@ -548,7 +681,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(
-                            alpha: showLyrics ? 0.34 : 0.24,
+                            alpha: showLyrics ? 0.30 : 0.22,
                           ),
                         ),
                       ),
@@ -584,6 +717,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       safePadding: safePadding,
                       drawerTravel: drawerTravel,
                       playerState: playerState,
+                      settings: settings,
                       track: track,
                     ),
                   ],
@@ -637,7 +771,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             _buildSwipeableArtworkCarousel(
               playerState: playerState,
               artSize: artSize,
-              borderRadius: 16,
+              borderRadius: 18,
             ),
             if (playerState.errorMessage != null)
               ConstrainedBox(
@@ -702,7 +836,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 _buildSwipeableArtworkCarousel(
                   playerState: playerState,
                   artSize: artSize,
-                  borderRadius: 16,
+                  borderRadius: 18,
                 ),
                 if (playerState.errorMessage != null)
                   ConstrainedBox(
@@ -746,7 +880,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           flex: 6,
           child: Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: _buildLyricsPanel(context, playerState, settings),
+            child: _buildLyricsPanel(
+              context,
+              playerState,
+              settings,
+              fadeToolbarWithControls: false,
+            ),
           ),
         ),
       ],
@@ -794,7 +933,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             _buildSwipeableArtworkCarousel(
               playerState: playerState,
               artSize: artSize,
-              borderRadius: 16,
+              borderRadius: 18,
             ),
             if (playerState.errorMessage != null)
               _buildErrorBanner(playerState),
@@ -825,54 +964,114 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     }
 
-    return Column(
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onVerticalDragUpdate: (details) {
-            if (details.delta.dy > 0 || overlay.progress < 1.0) {
-              overlay.dragUpdate(details.delta.dy, viewportSize.height);
-            }
-          },
-          onVerticalDragEnd: (details) =>
-              overlay.dragEnd(details.primaryVelocity ?? 0),
-          child: _buildTopHeaderBar(
-            context,
-            playerState,
-            overlay,
-            track,
-            showCompactMeta: true,
-          ),
-        ),
-        if (playerState.errorMessage != null) _buildErrorBanner(playerState),
-        Expanded(child: _buildLyricsPanel(context, playerState, settings)),
-        GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onVerticalDragUpdate: (details) => _handleMainBodyVerticalUpdate(
-            details,
-            viewportHeight: viewportSize.height,
-            drawerTravel: drawerTravel,
-            overlay: overlay,
-            allowOpenDrawer: true,
-          ),
-          onVerticalDragEnd: (details) =>
-              _handleMainBodyVerticalEnd(details, overlay: overlay),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.38),
-              border: Border(
-                top: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        Column(
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragUpdate: (details) {
+                if (details.delta.dy > 0 || overlay.progress < 1.0) {
+                  overlay.dragUpdate(details.delta.dy, viewportSize.height);
+                }
+              },
+              onVerticalDragEnd: (details) =>
+                  overlay.dragEnd(details.primaryVelocity ?? 0),
+              child: _buildTopHeaderBar(
+                context,
+                playerState,
+                overlay,
+                track,
+                showCompactMeta: true,
               ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildScrubBar(context, playerState),
-                _buildTransportControls(context, playerState, compact: true),
-                const SizedBox(height: 2),
-                _buildBottomActionBar(overlay),
-              ],
+            if (playerState.errorMessage != null)
+              _buildErrorBanner(playerState),
+            Expanded(
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) {
+                  _pointerDownControlsWereHidden = !_lyricsControlsVisible;
+                  _extendLyricsControlsIfVisible();
+                },
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _handleLyricsBlankTap,
+                  child: _buildLyricsPanel(
+                    context,
+                    playerState,
+                    settings,
+                    fadeToolbarWithControls: true,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            ignoring: !_lyricsControlsVisible,
+            child: AnimatedOpacity(
+              key: const Key('lyrics_floating_controls'),
+              opacity: _lyricsControlsVisible ? 1.0 : 0.0,
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
+              child: AnimatedSlide(
+                offset: _lyricsControlsVisible
+                    ? Offset.zero
+                    : const Offset(0, 0.25),
+                duration: AppMotion.medium,
+                curve: AppMotion.standard,
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (_) => _extendLyricsControlsIfVisible(),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragUpdate: (details) =>
+                        _handleMainBodyVerticalUpdate(
+                          details,
+                          viewportHeight: viewportSize.height,
+                          drawerTravel: drawerTravel,
+                          overlay: overlay,
+                          allowOpenDrawer: true,
+                        ),
+                    onVerticalDragEnd: (details) =>
+                        _handleMainBodyVerticalEnd(details, overlay: overlay),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.45),
+                          ],
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 18, 14, 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildScrubBar(context, playerState),
+                            _buildTransportControls(
+                              context,
+                              playerState,
+                              compact: true,
+                            ),
+                            const SizedBox(height: 2),
+                            _buildBottomActionBar(overlay),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -963,36 +1162,34 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
 
     return SizedBox(
-      height: PlayerArtworkLayout.headerHeight,
+      height: PlayerArtworkLayout.artworkHeaderHeight,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
           children: [
-            IconButton(
+            _HeaderCircleIconButton(
               tooltip: '閉じる',
               onPressed: overlay.collapse,
-              icon: const Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 30,
-                color: Colors.white,
-              ),
+              icon: Icons.keyboard_arrow_down_rounded,
+              iconSize: 22,
             ),
             Expanded(
               child: Center(
                 child: Container(
-                  width: 36,
-                  height: 4,
+                  width: 38,
+                  height: 4.5,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.28),
-                    borderRadius: BorderRadius.circular(2),
+                    color: Colors.white.withValues(alpha: 0.30),
+                    borderRadius: BorderRadius.circular(999),
                   ),
                 ),
               ),
             ),
-            IconButton(
+            _HeaderCircleIconButton(
               tooltip: '歌詞設定',
               onPressed: () => unawaited(_showOffsetSheet(context)),
-              icon: const Icon(Icons.tune_rounded, color: Colors.white),
+              icon: Icons.tune_rounded,
+              iconSize: 18,
             ),
           ],
         ),
@@ -1049,21 +1246,31 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               );
             },
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(borderRadius),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    blurRadius: 24,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: YtmArtwork(
-                artworkUrl: item.artworkUrl,
-                size: artSize,
-                borderRadius: BorderRadius.circular(borderRadius),
+            child: AnimatedScale(
+              scale:
+                  (isCurrent &&
+                      !widget.hideActiveArtwork &&
+                      !playerState.isPlaying)
+                  ? 0.94
+                  : 1.0,
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(borderRadius),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.48),
+                      blurRadius: 28,
+                      offset: const Offset(0, 12),
+                    ),
+                  ],
+                ),
+                child: YtmArtwork(
+                  artworkUrl: item.artworkUrl,
+                  size: artSize,
+                  borderRadius: BorderRadius.circular(borderRadius),
+                ),
               ),
             ),
           );
@@ -1134,29 +1341,45 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   ) {
     return TactileScaleTap(
       pressedScale: 0.88,
-      child: IconButton(
-        tooltip: playerState.isCurrentLiked ? 'いいね解除' : 'いいね',
-        onPressed: () => unawaited(controller.toggleLike(track)),
-        icon: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          switchInCurve: AppMotion.standard,
-          transitionBuilder: (child, animation) {
-            return FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
-                child: child,
-              ),
-            );
-          },
-          child: Icon(
-            playerState.isCurrentLiked
-                ? Icons.favorite_rounded
-                : Icons.favorite_border_rounded,
-            key: ValueKey<bool>(playerState.isCurrentLiked),
-            color: playerState.isCurrentLiked
-                ? const Color(0xFFFF4D6D)
-                : Colors.white,
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: playerState.isCurrentLiked
+              ? const Color(0xFFFF2D55).withValues(alpha: 0.22)
+              : Colors.white.withValues(alpha: 0.12),
+          shape: BoxShape.circle,
+        ),
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          tooltip: playerState.isCurrentLiked ? 'いいね解除' : 'いいね',
+          onPressed: () => unawaited(controller.toggleLike(track)),
+          icon: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            switchInCurve: AppMotion.standard,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(
+                    begin: 0.72,
+                    end: 1.0,
+                  ).animate(animation),
+                  child: child,
+                ),
+              );
+            },
+            child: Icon(
+              playerState.isCurrentLiked
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              key: ValueKey<bool>(playerState.isCurrentLiked),
+              size: 19,
+              color: playerState.isCurrentLiked
+                  ? const Color(0xFFFF4D6D)
+                  : Colors.white,
+            ),
           ),
         ),
       ),
@@ -1211,8 +1434,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Widget _buildLyricsPanel(
     BuildContext context,
     PlayerQueueState playerState,
-    LyricsSettingsState settings,
-  ) {
+    LyricsSettingsState settings, {
+    required bool fadeToolbarWithControls,
+  }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
@@ -1252,20 +1476,53 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     } else {
       final doc = outcome.document;
+      final toolbar = _buildLyricsIconToolbar(
+        context,
+        doc,
+        settings,
+        playerState,
+      );
       innerChild = Column(
         key: ValueKey<String>('lyrics_doc_${doc.videoId}_${doc.source.name}'),
         children: [
-          _buildLyricsIconToolbar(context, doc, settings, playerState),
+          if (fadeToolbarWithControls)
+            IgnorePointer(
+              ignoring: !_lyricsControlsVisible,
+              child: AnimatedOpacity(
+                opacity: _lyricsControlsVisible ? 1.0 : 0.0,
+                duration: AppMotion.medium,
+                curve: AppMotion.standard,
+                child: toolbar,
+              ),
+            )
+          else
+            toolbar,
           Expanded(
-            child: LyricsView(
-              document: doc,
-              positionMsListenable: positionNotifier,
-              offsetMs: settings.offsetMs,
-              showTranslation: settings.showTranslation,
-              showTransliteration: settings.showTransliteration,
-              lowPowerMode: settings.lowPowerMode,
-              onSeekToMs: (ms) => unawaited(controller.seekToMs(ms)),
-              onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                final isUserDrag =
+                    (notification is ScrollStartNotification &&
+                        notification.dragDetails != null) ||
+                    (notification is UserScrollNotification &&
+                        notification.direction != ScrollDirection.idle);
+                if (isUserDrag) {
+                  _revealLyricsControls();
+                }
+                return false;
+              },
+              child: LyricsView(
+                document: doc,
+                positionMsListenable: positionNotifier,
+                offsetMs: settings.offsetMs,
+                showTranslation: settings.showTranslation,
+                showTransliteration: settings.showTransliteration,
+                lowPowerMode: settings.lowPowerMode,
+                onSeekToMs: (ms) {
+                  _revealLyricsControls();
+                  unawaited(controller.seekToMs(ms));
+                },
+                onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
+              ),
             ),
           ),
         ],
@@ -1428,6 +1685,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required EdgeInsets safePadding,
     required double drawerTravel,
     required PlayerQueueState playerState,
+    required LyricsSettingsState settings,
     required YtmTrack track,
   }) {
     return AnimatedBuilder(
@@ -1447,7 +1705,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               child: GestureDetector(
                 onTap: _closeDrawer,
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.55 * v),
+                  color: Colors.black.withValues(alpha: 0.22 * v),
                 ),
               ),
             ),
@@ -1539,12 +1797,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               bottom: 0,
               child: Transform.translate(
                 offset: Offset(0, sheetOffsetY),
-                child: Material(
-                  color: const Color(0xF5121218),
+                child: FrostedGlassSurface(
+                  key: const Key('queue_glass_sheet'),
                   borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(22),
+                    top: Radius.circular(26),
                   ),
-                  clipBehavior: Clip.antiAlias,
+                  blurSigma: 26,
+                  tintColor: const Color(0xFF101018)
+                      .withValues(alpha: settings.lowPowerMode ? 0.90 : 0.62),
+                  borderColor: Colors.white.withValues(alpha: 0.16),
+                  lowPowerMode: settings.lowPowerMode,
                   child: Column(
                     children: [
                       GestureDetector(
@@ -1630,8 +1892,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                             setState(() => _drawerTabIndex = idx);
                           },
                           children: [
-                            _buildQueueList(context, playerState),
-                            _buildRelatedList(context, playerState),
+                            _buildQueueList(
+                              context,
+                              playerState,
+                              safePadding: safePadding,
+                            ),
+                            _buildRelatedList(
+                              context,
+                              playerState,
+                              safePadding: safePadding,
+                            ),
                           ],
                         ),
                       ),
@@ -1646,38 +1916,114 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  Widget _buildQueueList(BuildContext context, PlayerQueueState playerState) {
+  Widget _buildQueueList(
+    BuildContext context,
+    PlayerQueueState playerState, {
+    required EdgeInsets safePadding,
+  }) {
     final queue = playerState.queue;
+    final controller = ref.read(playerControllerProvider.notifier);
+    final canClearUpcoming =
+        playerState.currentIndex >= 0 &&
+        playerState.currentIndex < queue.length - 1;
+    final repeatLabel = switch (playerState.repeatMode) {
+      PlayerRepeatMode.off => 'リピート',
+      PlayerRepeatMode.all => '全曲リピート',
+      PlayerRepeatMode.one => '1曲リピート',
+    };
+
+    final quickControls = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      child: Row(
+        children: [
+          _QueueControlPill(
+            buttonKey: const Key('queue_shuffle_pill'),
+            icon: Icons.shuffle_rounded,
+            label: 'シャッフル',
+            active: playerState.shuffle,
+            onTap: controller.toggleShuffle,
+          ),
+          const SizedBox(width: 8),
+          _QueueControlPill(
+            buttonKey: const Key('queue_repeat_pill'),
+            icon: playerState.repeatMode == PlayerRepeatMode.one
+                ? Icons.repeat_one_rounded
+                : Icons.repeat_rounded,
+            label: repeatLabel,
+            active: playerState.repeatMode != PlayerRepeatMode.off,
+            onTap: controller.cycleRepeatMode,
+          ),
+          const SizedBox(width: 8),
+          _QueueControlPill(
+            buttonKey: const Key('queue_clear_upcoming_pill'),
+            icon: Icons.playlist_remove_rounded,
+            label: '次をクリア',
+            active: false,
+            enabled: canClearUpcoming,
+            onTap: canClearUpcoming ? controller.clearUpcomingQueue : null,
+          ),
+        ],
+      ),
+    );
+
     if (queue.isEmpty) {
-      return const Center(child: Text('再生キューは空です'));
+      return Column(
+        children: [
+          quickControls,
+          const Expanded(child: Center(child: Text('再生キューは空です'))),
+        ],
+      );
     }
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: queue.length,
-      itemBuilder: (context, index) {
-        final item = queue[index];
-        final isActive = index == playerState.currentIndex;
-        return Container(
-          color: isActive ? Colors.white.withValues(alpha: 0.09) : null,
-          child: YtmTrackTile(
-            track: item,
-            queueContext: queue,
-            openPlayerOnPlay: false,
-            onTap: () {
-              unawaited(
-                ref
-                    .read(playerControllerProvider.notifier)
-                    .playQueueIndex(index),
+
+    return Column(
+      children: [
+        quickControls,
+        Expanded(
+          child: ListView.builder(
+            padding: EdgeInsets.fromLTRB(
+              0,
+              4,
+              0,
+              math.max(16.0, safePadding.bottom + 12.0),
+            ),
+            itemCount: queue.length,
+            itemBuilder: (context, index) {
+              final item = queue[index];
+              final isActive = index == playerState.currentIndex;
+              return Container(
+                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? Colors.white.withValues(alpha: 0.12)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: YtmTrackTile(
+                  track: item,
+                  queueContext: queue,
+                  openPlayerOnPlay: false,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  onTap: () {
+                    unawaited(controller.playQueueIndex(index));
+                    _closeDrawer();
+                  },
+                ),
               );
-              _closeDrawer();
             },
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 
-  Widget _buildRelatedList(BuildContext context, PlayerQueueState playerState) {
+  Widget _buildRelatedList(
+    BuildContext context,
+    PlayerQueueState playerState, {
+    required EdgeInsets safePadding,
+  }) {
     if (playerState.isLoadingRelated) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -1690,7 +2036,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: EdgeInsets.only(
+        bottom: math.max(24.0, safePadding.bottom + 12.0),
+      ),
       itemCount: playerState.relatedShelves.length,
       itemBuilder: (context, index) {
         return YtmShelfSection(
@@ -1718,56 +2066,47 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final displayPosMs = hasDuration
             ? sliderVal.round()
             : (posMs < 0 ? 0 : posMs);
+        final progress = hasDuration
+            ? (sliderVal / maxMs).clamp(0.0, 1.0)
+            : 0.0;
+        final remainingText = hasDuration
+            ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
+            : '0:00';
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 3,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                activeTrackColor: Colors.white,
-                inactiveTrackColor: Colors.white.withValues(alpha: 0.24),
-                thumbColor: Colors.white,
-              ),
-              child: Slider(
-                value: sliderVal,
-                max: maxMs,
-                onChanged: hasDuration
-                    ? (val) => setState(() => _draggingSliderMs = val)
-                    : null,
-                onChangeEnd: hasDuration
-                    ? (val) {
-                        setState(() => _draggingSliderMs = null);
-                        unawaited(controller.seekToMs(val.round()));
-                      }
-                    : null,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    _formatTimeMs(displayPosMs),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.white.withValues(alpha: 0.72),
-                    ),
-                  ),
-                  Text(
-                    _formatTimeMs(durationMs),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.white.withValues(alpha: 0.72),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        return _AppleCapsuleScrubBar(
+          key: const Key('player_capsule_scrub_bar'),
+          progress: progress,
+          isScrubbing: _draggingSliderMs != null,
+          enabled: hasDuration,
+          elapsedText: _formatTimeMs(displayPosMs),
+          remainingText: remainingText,
+          onScrubStart: (ratio) {
+            if (!hasDuration) return;
+            _isDraggingScrub = true;
+            setState(() => _draggingSliderMs = ratio * maxMs);
+            _syncLyricsAutoFadeRule();
+          },
+          onScrubUpdate: (ratio) {
+            if (!hasDuration) return;
+            setState(() => _draggingSliderMs = ratio * maxMs);
+          },
+          onScrubEnd: (ratio) {
+            if (!hasDuration) return;
+            final targetMs = (_draggingSliderMs ?? (ratio * maxMs))
+                .clamp(0.0, maxMs)
+                .round();
+            _isDraggingScrub = false;
+            setState(() => _draggingSliderMs = null);
+            unawaited(controller.seekToMs(targetMs));
+            _syncLyricsAutoFadeRule(forceRestart: true);
+          },
+          onScrubCancel: () {
+            if (_isDraggingScrub) return;
+            if (_draggingSliderMs != null) {
+              setState(() => _draggingSliderMs = null);
+              _syncLyricsAutoFadeRule(forceRestart: true);
+            }
+          },
         );
       },
     );
@@ -1786,16 +2125,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        IconButton(
+        _FrostedTransportToggleButton(
           tooltip: 'シャッフル',
+          icon: Icons.shuffle_rounded,
+          iconSize: compact ? 19 : 22,
+          active: playerState.shuffle,
           onPressed: controller.toggleShuffle,
-          icon: Icon(
-            Icons.shuffle_rounded,
-            size: compact ? 20 : 24,
-            color: playerState.shuffle
-                ? const Color(0xFFFF4D6D)
-                : Colors.white.withValues(alpha: 0.72),
-          ),
         ),
         IconButton(
           tooltip: '前の曲',
@@ -1864,20 +2199,269 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             color: Colors.white,
           ),
         ),
-        IconButton(
+        _FrostedTransportToggleButton(
           tooltip: playerState.repeatMode.label,
+          icon: playerState.repeatMode == PlayerRepeatMode.one
+              ? Icons.repeat_one_rounded
+              : Icons.repeat_rounded,
+          iconSize: compact ? 19 : 22,
+          active: playerState.repeatMode != PlayerRepeatMode.off,
           onPressed: controller.cycleRepeatMode,
-          icon: Icon(
-            playerState.repeatMode == PlayerRepeatMode.one
-                ? Icons.repeat_one_rounded
-                : Icons.repeat_rounded,
-            size: compact ? 20 : 24,
-            color: playerState.repeatMode == PlayerRepeatMode.off
-                ? Colors.white.withValues(alpha: 0.72)
-                : const Color(0xFFFF4D6D),
-          ),
         ),
       ],
+    );
+  }
+}
+
+class _HeaderCircleIconButton extends StatelessWidget {
+  const _HeaderCircleIconButton({
+    required this.tooltip,
+    required this.onPressed,
+    required this.icon,
+    required this.iconSize,
+  });
+
+  final String tooltip;
+  final VoidCallback onPressed;
+  final IconData icon;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.10),
+        shape: BoxShape.circle,
+      ),
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, size: iconSize, color: Colors.white),
+      ),
+    );
+  }
+}
+
+class _FrostedTransportToggleButton extends StatelessWidget {
+  const _FrostedTransportToggleButton({
+    required this.tooltip,
+    required this.icon,
+    required this.iconSize,
+    required this.active,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final double iconSize;
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: active
+            ? Colors.white.withValues(alpha: 0.18)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(999),
+        border: active
+            ? Border.all(color: Colors.white.withValues(alpha: 0.24))
+            : null,
+      ),
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(
+          icon,
+          size: iconSize,
+          color: active
+              ? const Color(0xFFFF4D6D)
+              : Colors.white.withValues(alpha: 0.72),
+        ),
+      ),
+    );
+  }
+}
+
+class _AppleCapsuleScrubBar extends StatelessWidget {
+  const _AppleCapsuleScrubBar({
+    super.key,
+    required this.progress,
+    required this.isScrubbing,
+    required this.enabled,
+    required this.elapsedText,
+    required this.remainingText,
+    required this.onScrubStart,
+    required this.onScrubUpdate,
+    required this.onScrubEnd,
+    required this.onScrubCancel,
+  });
+
+  final double progress;
+  final bool isScrubbing;
+  final bool enabled;
+  final String elapsedText;
+  final String remainingText;
+  final ValueChanged<double> onScrubStart;
+  final ValueChanged<double> onScrubUpdate;
+  final ValueChanged<double> onScrubEnd;
+  final VoidCallback onScrubCancel;
+
+  double _ratioFromDx(double dx, double width) {
+    if (width <= 0) return 0.0;
+    return (dx / width).clamp(0.0, 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trackHeight = isScrubbing ? 10.0 : 5.5;
+    final labelStyle = TextStyle(
+      fontSize: 11.5,
+      fontFeatures: const [FontFeature.tabularFigures()],
+      color: Colors.white.withValues(alpha: isScrubbing ? 0.92 : 0.70),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: enabled
+                  ? (d) => onScrubStart(_ratioFromDx(d.localPosition.dx, width))
+                  : null,
+              onTapUp: enabled
+                  ? (d) => onScrubEnd(_ratioFromDx(d.localPosition.dx, width))
+                  : null,
+              onTapCancel: enabled ? onScrubCancel : null,
+              onHorizontalDragStart: enabled
+                  ? (d) => onScrubStart(_ratioFromDx(d.localPosition.dx, width))
+                  : null,
+              onHorizontalDragUpdate: enabled
+                  ? (d) =>
+                        onScrubUpdate(_ratioFromDx(d.localPosition.dx, width))
+                  : null,
+              onHorizontalDragEnd: enabled ? (_) => onScrubEnd(progress) : null,
+              onHorizontalDragCancel: enabled ? onScrubCancel : null,
+              child: SizedBox(
+                height: 28,
+                child: Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: AnimatedContainer(
+                      duration: AppMotion.fast,
+                      curve: AppMotion.standard,
+                      height: trackHeight,
+                      width: double.infinity,
+                      color: Colors.white.withValues(
+                        alpha: isScrubbing ? 0.28 : 0.20,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: progress.clamp(0.0, 1.0),
+                          heightFactor: 1.0,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(
+                                alpha: isScrubbing ? 1.0 : 0.88,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(elapsedText, style: labelStyle),
+            Text(remainingText, style: labelStyle),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _QueueControlPill extends StatelessWidget {
+  const _QueueControlPill({
+    required this.buttonKey,
+    required this.icon,
+    required this.label,
+    required this.active,
+    this.enabled = true,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final String label;
+  final bool active;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = active
+        ? Colors.white
+        : Colors.white.withValues(alpha: enabled ? 0.10 : 0.05);
+    final fgColor = active
+        ? Colors.black
+        : Colors.white.withValues(alpha: enabled ? 0.90 : 0.34);
+
+    return Expanded(
+      child: Material(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: buttonKey,
+          onTap: enabled ? onTap : null,
+          child: SizedBox(
+            height: 44,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 17, color: fgColor),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: fgColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1902,13 +2486,13 @@ class _BottomActionIcon extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: active
-            ? Colors.white.withValues(alpha: 0.22)
-            : Colors.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(14),
+            ? Colors.white.withValues(alpha: 0.24)
+            : Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: active
-              ? Colors.white.withValues(alpha: 0.36)
-              : Colors.white.withValues(alpha: 0.1),
+              ? Colors.white.withValues(alpha: 0.38)
+              : Colors.white.withValues(alpha: 0.12),
         ),
       ),
       child: IconButton(
@@ -1918,7 +2502,7 @@ class _BottomActionIcon extends StatelessWidget {
         icon: Icon(
           icon,
           size: 22,
-          color: active ? Colors.white : Colors.white.withValues(alpha: 0.78),
+          color: active ? Colors.white : Colors.white.withValues(alpha: 0.80),
         ),
       ),
     );

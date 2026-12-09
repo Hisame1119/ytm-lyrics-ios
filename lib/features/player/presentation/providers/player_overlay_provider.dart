@@ -9,9 +9,69 @@ import '../../../../app/ui_motion.dart';
 class PlayerArtworkLayout {
   const PlayerArtworkLayout._();
 
-  static const double miniPlayerHeight = 64.5;
-  static const double mainNavBarHeight = 64.0;
+  static const double floatingHorizontalMargin = 14.0;
+  static const double floatingMaxWidth = 520.0;
+  static const double floatingNavHeight = 58.0;
+  static const double floatingNavBottomMargin = 10.0;
+  static const double floatingMiniGap = 8.0;
+  static const double miniPlayerHeight = 58.0;
+  static const double miniArtworkSize = 40.0;
+  static const double miniArtworkLeftPadding = 10.0;
+  static const double mainNavBarHeight =
+      floatingNavHeight + floatingNavBottomMargin;
+  static const double artworkHeaderHeight = 40.0;
   static const double headerHeight = 56.0;
+
+  static double floatingBottomInset({
+    required bool isMainTabRoute,
+    required bool hasTrack,
+  }) {
+    if (isMainTabRoute && hasTrack) {
+      return floatingNavBottomMargin +
+          floatingNavHeight +
+          floatingMiniGap +
+          miniPlayerHeight +
+          16.0;
+    }
+    if (isMainTabRoute && !hasTrack) {
+      return floatingNavBottomMargin + floatingNavHeight + 16.0;
+    }
+    if (!isMainTabRoute && hasTrack) {
+      return floatingNavBottomMargin + miniPlayerHeight + 16.0;
+    }
+    return 28.0;
+  }
+
+  static double computeMiniBottom({
+    required EdgeInsets safePadding,
+    required bool isMainTabRoute,
+  }) {
+    if (isMainTabRoute) {
+      return safePadding.bottom +
+          floatingNavBottomMargin +
+          floatingNavHeight +
+          floatingMiniGap;
+    }
+    return safePadding.bottom + floatingNavBottomMargin;
+  }
+
+  static Rect computeMiniContainerRect({
+    required Size viewportSize,
+    required EdgeInsets safePadding,
+    required bool isMainTabRoute,
+  }) {
+    final pillWidth = math.min(
+      math.max(0.0, viewportSize.width - floatingHorizontalMargin * 2),
+      floatingMaxWidth,
+    );
+    final left = (viewportSize.width - pillWidth) / 2;
+    final bottom = computeMiniBottom(
+      safePadding: safePadding,
+      isMainTabRoute: isMainTabRoute,
+    );
+    final top = viewportSize.height - bottom - miniPlayerHeight;
+    return Rect.fromLTWH(left, top, pillWidth, miniPlayerHeight);
+  }
 
   static double computeExpandedArtworkSize(
     Size viewportSize, {
@@ -23,8 +83,8 @@ class PlayerArtworkLayout {
         return 40.0;
       }
       return math
-          .min(viewportSize.width - 48, viewportSize.height * 0.34)
-          .clamp(170.0, 310.0);
+          .min(viewportSize.width - 44, viewportSize.height * 0.36)
+          .clamp(176.0, 324.0);
     }
     if (showLyrics) {
       return math
@@ -53,7 +113,7 @@ class PlayerArtworkLayout {
       );
       return Rect.fromLTWH(
         (viewportSize.width - artSize) / 2,
-        safePadding.top + headerHeight + 12.0,
+        safePadding.top + artworkHeaderHeight + 12.0,
         artSize,
         artSize,
       );
@@ -68,7 +128,7 @@ class PlayerArtworkLayout {
       );
       return Rect.fromLTWH(
         (leftColW - artSize) / 2,
-        safePadding.top + headerHeight + 20.0,
+        safePadding.top + artworkHeaderHeight + 20.0,
         artSize,
         artSize,
       );
@@ -81,7 +141,7 @@ class PlayerArtworkLayout {
     );
     return Rect.fromLTWH(
       (viewportSize.width - artSize) / 2,
-      safePadding.top + headerHeight + 16.0,
+      safePadding.top + artworkHeaderHeight + 16.0,
       artSize,
       artSize,
     );
@@ -92,10 +152,17 @@ class PlayerArtworkLayout {
     required EdgeInsets safePadding,
     required bool isMainTabRoute,
   }) {
-    final miniBottom =
-        (isMainTabRoute ? mainNavBarHeight : 0.0) + safePadding.bottom;
-    final miniTop = viewportSize.height - miniBottom - miniPlayerHeight;
-    return Rect.fromLTWH(12.0, miniTop + 2.5 + 9.0, 44.0, 44.0);
+    final box = computeMiniContainerRect(
+      viewportSize: viewportSize,
+      safePadding: safePadding,
+      isMainTabRoute: isMainTabRoute,
+    );
+    return Rect.fromLTWH(
+      box.left + miniArtworkLeftPadding,
+      box.top + (miniPlayerHeight - miniArtworkSize) / 2,
+      miniArtworkSize,
+      miniArtworkSize,
+    );
   }
 }
 

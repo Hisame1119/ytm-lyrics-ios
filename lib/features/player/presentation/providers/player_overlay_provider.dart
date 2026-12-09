@@ -80,7 +80,7 @@ class PlayerArtworkLayout {
     final available =
         viewportSize.height - safePadding.vertical - artworkHeaderHeight;
     final extra = available - artworkSize - 320.0;
-    return (extra * 0.18).clamp(8.0, 18.0);
+    return (extra * 0.18).clamp(8.0, 24.0);
   }
 
   static double computeExpandedArtworkSize(

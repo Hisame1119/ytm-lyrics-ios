@@ -55,7 +55,8 @@ class FrostedGlassSurface extends StatelessWidget {
 
     final Color effectiveTint;
     if (tintColor != null) {
-      effectiveTint = (!effectiveEnableBlur && tintColor!.a < 0.90)
+      effectiveTint =
+          (!effectiveEnableBlur && tintColor!.a >= 0.50 && tintColor!.a < 0.90)
           ? tintColor!.withValues(alpha: 0.90)
           : tintColor!;
     } else {
@@ -64,13 +65,19 @@ class FrostedGlassSurface extends StatelessWidget {
     }
 
     final effectiveBorder = borderColor ?? Colors.white.withValues(alpha: 0.14);
+    final BoxBorder? surfaceBorder = effectiveBorder.a > 0.005
+        ? Border.all(color: effectiveBorder, width: 0.8)
+        : null;
+    final double bottomGradientAlpha = effectiveTint.a <= 0.005
+        ? 0.0
+        : (effectiveTint.a + 0.04).clamp(0.0, 1.0);
 
     final surfaceContent = DecoratedBox(
       decoration: effectiveEnableBlur
           ? BoxDecoration(
               color: effectiveTint,
               borderRadius: borderRadius,
-              border: Border.all(color: effectiveBorder, width: 0.8),
+              border: surfaceBorder,
             )
           : BoxDecoration(
               gradient: LinearGradient(
@@ -78,13 +85,11 @@ class FrostedGlassSurface extends StatelessWidget {
                 end: Alignment.bottomRight,
                 colors: [
                   effectiveTint,
-                  effectiveTint.withValues(
-                    alpha: (effectiveTint.a + 0.04).clamp(0.0, 1.0),
-                  ),
+                  effectiveTint.withValues(alpha: bottomGradientAlpha),
                 ],
               ),
               borderRadius: borderRadius,
-              border: Border.all(color: effectiveBorder, width: 0.8),
+              border: surfaceBorder,
             ),
       child: Material(
         type: MaterialType.transparency,
@@ -144,26 +149,31 @@ class FrostedGlassSurface extends StatelessWidget {
     final sigma = math.max(blurSigma, 28.0);
     final baseTint =
         tintColor ?? const Color(0xFF14151E).withValues(alpha: 0.42);
+    final sheenScale = tintColor == null
+        ? 1.0
+        : (tintColor!.a / 0.25).clamp(0.0, 1.0);
 
     final liquidSurface = CustomPaint(
       foregroundPainter: _LiquidGlassRimPainter(
         borderRadius: borderRadius,
-        highlightStrength: borderColor == null ? 1.0 : 0.78,
+        highlightStrength: (borderColor == null ? 1.0 : 0.78) * sheenScale,
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: baseTint,
           borderRadius: borderRadius,
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            stops: const [0.0, 0.42, 1.0],
-            colors: [
-              Colors.white.withValues(alpha: 0.22),
-              Colors.white.withValues(alpha: 0.04),
-              Colors.white.withValues(alpha: 0.12),
-            ],
-          ),
+          gradient: sheenScale > 0.005
+              ? LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  stops: const [0.0, 0.42, 1.0],
+                  colors: [
+                    Colors.white.withValues(alpha: 0.22 * sheenScale),
+                    Colors.white.withValues(alpha: 0.04 * sheenScale),
+                    Colors.white.withValues(alpha: 0.12 * sheenScale),
+                  ],
+                )
+              : null,
         ),
         child: Material(
           type: MaterialType.transparency,

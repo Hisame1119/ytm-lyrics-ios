@@ -966,8 +966,22 @@ void main() {
       );
       expect(toggleRect.bottom, lessThanOrEqualTo(810.0));
 
+      // 歌詞表示中に再生ボタン付近を上スワイプしても「次に再生」は出ない
+      await tester.dragFrom(
+        Offset(195, backdropRect.top + 40),
+        const Offset(0, -320),
+      );
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
+
+      // キューボタンは一瞬メインプレイヤー（歌詞OFF）へ戻ってからキューを開く
       await tester.tap(find.byKey(const Key('player_queue_btn')));
-      await _pumpFrames(tester, count: 8);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsNothing);
       expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -1552,6 +1566,53 @@ void main() {
     expect(titleRect.left, lessThan(60.0));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Main player controls stay balanced and not pinned to bottom on tall Pixel screens',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 36, bottom: 24);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetPadding();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+
+      final toggleRect = tester.getRect(
+        find.byKey(const Key('player_lyrics_toggle_btn')),
+      );
+      final scrubRect = tester.getRect(
+        find.byKey(const Key('player_capsule_scrub_bar')),
+      );
+      final dockRect = tester.getRect(
+        find.byKey(const Key('player_controls_dock')),
+      );
+      final sheetContainerFinder = find.byKey(
+        const Key('queue_sheet_container'),
+      );
+      final sheetContainerRect = tester.getRect(sheetContainerFinder);
+      final sheetGlass = tester.widget<FrostedGlassSurface>(
+        sheetContainerFinder,
+      );
+
+      expect(scrubRect.top, greaterThanOrEqualTo(toggleRect.bottom));
+      expect(scrubRect.top - toggleRect.bottom, lessThanOrEqualTo(52.0));
+      expect(
+        sheetContainerRect.top - dockRect.bottom,
+        greaterThanOrEqualTo(80.0),
+      );
+      expect(sheetGlass.tintColor?.a ?? 1.0, closeTo(0.0, 0.001));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _DelayedAuthCredentialStore implements AuthCredentialStore {

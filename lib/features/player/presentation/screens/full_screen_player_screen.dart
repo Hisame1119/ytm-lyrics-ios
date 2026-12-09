@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -79,14 +80,21 @@ class _MobileQueueGeometry {
     playSize = isCompactHeight ? 58.0 : 72.0;
     transportGap = isCompactHeight ? 8.0 : 12.0;
     final peekControlsHeight = 44.0 + transportGap + playSize;
+    final baseMetaHeight = isCompactHeight ? 118.0 : 148.0;
+    final availableBelowArt = peekSheetTop - peekArtRect.bottom;
+    final extraSpace = math.max(
+      0.0,
+      availableBelowArt - baseMetaHeight - peekControlsHeight,
+    );
+    final metaGapExtra = (extraSpace * 0.08).clamp(0.0, 10.0);
     final minPeekDockTop =
-        peekArtRect.bottom + (isCompactHeight ? 114.0 : 144.0);
+        peekArtRect.bottom + (isCompactHeight ? 114.0 : 146.0);
     final maxPeekDockTop = math.max(
       minPeekDockTop,
-      peekSheetTop - peekControlsHeight - 4.0,
+      peekSheetTop - peekControlsHeight - (isCompactHeight ? 8.0 : 16.0),
     );
     final desiredPeekDockTop =
-        peekSheetTop - peekControlsHeight - (isCompactHeight ? 10.0 : 18.0);
+        peekArtRect.bottom + baseMetaHeight + metaGapExtra;
     peekDockTop = desiredPeekDockTop.clamp(minPeekDockTop, maxPeekDockTop);
     // _AppleCapsuleScrubBar のトラック中心 (y = 14) を全面ジャケ写の下端に合わせる
     halfDockTop = halfArtHeight - 14.0;
@@ -180,6 +188,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   int _lastSyncedQueueIndex = -1;
   int _drawerTabIndex = 0;
   int _drawerAnimGen = 0;
+  int _drawerRequestGen = 0;
+  Timer? _drawerRequestTimer;
   double _drawerDragStartStage = _drawerPeek;
   bool _isWideViewport = false;
   bool? _artworkPageIsWide;
@@ -228,6 +238,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   void dispose() {
     _lyricsAutoFadeTimer?.cancel();
     _lyricsAutoFadeTimer = null;
+    _drawerRequestTimer?.cancel();
+    _drawerRequestTimer = null;
     _overlayController.removeListener(_onOverlayChanged);
     _drawerController.removeListener(_onDrawerAnimationChanged);
     _syncTicker.dispose();
@@ -244,7 +256,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _targetShowLyrics = targetShowLyrics;
       _lyricsModeController.animateTo(
         targetShowLyrics ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 340),
+        duration: _lyricsModeDuration,
         curve: AppMotion.standard,
       );
     }
@@ -478,6 +490,35 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         targetStage ?? (_isWideViewport ? _drawerFull : _drawerHalf);
     _snapDrawerTo(resolvedStage);
     _syncLyricsAutoFadeRule();
+  }
+
+  /// 歌詞・ジャケット切替アニメ時間。
+  static const Duration _lyricsModeDuration = Duration(milliseconds: 340);
+
+  /// 歌詞 → メインプレイヤーへ戻した後、キューを開くまでの一瞬の間。
+  static const Duration _lyricsToDrawerPause = Duration(milliseconds: 90);
+
+  /// キュー／関連ボタン用。モバイルで歌詞表示中なら一度メインプレイヤーへ戻してから開く。
+  void _requestDrawer(int tabIndex) {
+    final gen = ++_drawerRequestGen;
+    _drawerRequestTimer?.cancel();
+    _drawerRequestTimer = null;
+    if (_isWideViewport || !_overlayController.showLyrics) {
+      _openDrawer(tabIndex);
+      return;
+    }
+    _overlayController.setShowLyrics(false);
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final delay = disableAnimations
+        ? Duration.zero
+        : _lyricsModeDuration + _lyricsToDrawerPause;
+    _drawerRequestTimer = Timer(delay, () {
+      _drawerRequestTimer = null;
+      if (!mounted || gen != _drawerRequestGen) return;
+      if (_overlayController.showLyrics) return;
+      _openDrawer(tabIndex);
+    });
   }
 
   void _closeDrawer() {
@@ -978,7 +1019,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final pendingDrawerTab = overlay.consumePendingDrawerTab();
     if (pendingDrawerTab != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _openDrawer(pendingDrawerTab);
+        if (mounted) _requestDrawer(pendingDrawerTab);
       });
     }
 
@@ -1578,7 +1619,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                     children: [
                                       _buildAnimatedErrorBanner(playerState),
                                       SizedBox(
-                                        height: geom.isCompactHeight ? 8 : 16,
+                                        height: geom.isCompactHeight ? 10 : 18,
                                       ),
                                       _buildTrackTitleRow(
                                         context,
@@ -1587,7 +1628,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                         centered: false,
                                       ),
                                       SizedBox(
-                                        height: geom.isCompactHeight ? 6 : 12,
+                                        height: geom.isCompactHeight ? 8 : 12,
                                       ),
                                       _buildBottomActionBar(overlay),
                                     ],
@@ -1701,7 +1742,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                   viewportSize.height,
                                               drawerTravel: drawerTravel,
                                               overlay: overlay,
-                                              allowOpenDrawer: true,
+                                              // 歌詞表示中は上スワイプでキューを出さない（下スワイプで閉じるのみ）
+                                              allowOpenDrawer: false,
                                               isWide: false,
                                               mobileGeom: geom,
                                             ),
@@ -2180,11 +2222,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final extraBottomInset = sheetOffsetY.clamp(0.0, viewportSize.height);
     final headerProgress = (v / 0.35).clamp(0.0, 1.0);
     final headerHeight = lerpDouble(geom.peekBarHeight, 68.0, headerProgress)!;
-    final openBlend = (v / 0.18).clamp(0.0, 1.0);
-    final sheetTintAlpha = settings.lowPowerMode
-        ? lerpDouble(0.76, 0.90, openBlend)!
-        : lerpDouble(0.32, 0.62, openBlend)!;
-    final sheetBorderAlpha = lerpDouble(0.08, 0.16, openBlend)!;
+    final openBlend = (v / 0.16).clamp(0.0, 1.0);
+    final isSolidGlassPlatform =
+        settings.lowPowerMode ||
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+    final targetSheetTintAlpha = isSolidGlassPlatform ? 0.92 : 0.62;
+    final sheetTintAlpha = lerpDouble(0.0, targetSheetTintAlpha, openBlend)!;
+    final sheetBorderAlpha = lerpDouble(0.0, 0.16, openBlend)!;
     final expandedHeaderOpacity = ((v - 0.16) / 0.26).clamp(0.0, 1.0);
     final peekOpacity = (1.0 - (v / 0.20)).clamp(0.0, 1.0);
     final sheetTravel = math.max(1.0, geom.peekSheetTop - geom.fullTop);
@@ -2241,7 +2285,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                         width: 36,
                         height: 4,
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.28),
+                          color: Colors.white.withValues(
+                            alpha: lerpDouble(0.20, 0.28, openBlend)!,
+                          ),
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -3181,14 +3227,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               icon: Icons.queue_music_rounded,
               tooltip: '再生キュー',
               active: isQueueOpen,
-              onPressed: () => _openDrawer(0),
+              onPressed: () => _requestDrawer(0),
             ),
             _BottomActionIcon(
               buttonKey: const Key('player_related_btn'),
               icon: Icons.auto_awesome_rounded,
               tooltip: '関連',
               active: isRelatedOpen,
-              onPressed: () => _openDrawer(1),
+              onPressed: () => _requestDrawer(1),
             ),
           ],
         );

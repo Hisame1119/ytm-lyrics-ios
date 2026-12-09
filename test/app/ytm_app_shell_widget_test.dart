@@ -975,6 +975,24 @@ void main() {
       expect(find.byType(LyricsView), findsOneWidget);
       expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
 
+      // 歌詞表示中の下スワイプはホームではなくメインプレイヤー（歌詞OFF）へ戻る
+      await tester.dragFrom(
+        Offset(195, backdropRect.top + 40),
+        const Offset(0, 360),
+      );
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(
+        find.byKey(const Key('player_controls_dock')).hitTestable(),
+        findsOneWidget,
+      );
+
+      // 再び歌詞を開いてキューボタンの遷移を検証
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+
       // キューボタンは一瞬メインプレイヤー（歌詞OFF）へ戻ってからキューを開く
       await tester.tap(find.byKey(const Key('player_queue_btn')));
       await tester.pump(const Duration(milliseconds: 16));

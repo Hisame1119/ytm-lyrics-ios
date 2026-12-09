@@ -24,7 +24,7 @@ import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
 
-enum _VerticalDragTarget { none, collapsePlayer, drawer }
+enum _VerticalDragTarget { none, collapsePlayer, drawer, dismissLyrics }
 
 class _MobileQueueGeometry {
   _MobileQueueGeometry({required Size viewportSize, required this.safePadding})
@@ -664,7 +664,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         _verticalDragTarget = _VerticalDragTarget.drawer;
         _beginDrawerDrag(isWide: isWide);
       } else if (dy > 0) {
-        _verticalDragTarget = _VerticalDragTarget.collapsePlayer;
+        // モバイルで歌詞表示中の下スワイプはホームではなくメインプレイヤーへ戻す
+        if (!isWide &&
+            _overlayController.showLyrics &&
+            _lyricsModeController.value >= 0.5) {
+          _verticalDragTarget = _VerticalDragTarget.dismissLyrics;
+          _lyricsModeController.stop();
+        } else {
+          _verticalDragTarget = _VerticalDragTarget.collapsePlayer;
+        }
       } else {
         return;
       }
@@ -679,6 +687,28 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     } else if (_verticalDragTarget == _VerticalDragTarget.collapsePlayer) {
       overlay.dragUpdate(dy, viewportHeight);
+    } else if (_verticalDragTarget == _VerticalDragTarget.dismissLyrics) {
+      final travel = math.max(viewportHeight * 0.42, 1.0);
+      // 0 まで下げると歌詞レイヤーごとジェスチャーが破棄され end が来ないため下限を残す
+      _lyricsModeController.value = (_lyricsModeController.value - dy / travel)
+          .clamp(0.02, 1.0);
+    }
+  }
+
+  void _endLyricsDismissDrag(double velocityPyPerSec) {
+    if (!_overlayController.showLyrics) return;
+    final shouldDismiss =
+        velocityPyPerSec > 480 ||
+        (velocityPyPerSec >= -480 && _lyricsModeController.value < 0.7);
+    if (shouldDismiss) {
+      // _onOverlayChanged が現在値から 0 へアニメーションさせる
+      _overlayController.setShowLyrics(false);
+    } else {
+      _lyricsModeController.animateTo(
+        1.0,
+        duration: AppMotion.medium,
+        curve: AppMotion.standard,
+      );
     }
   }
 
@@ -697,6 +727,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _endDrawerDrag(vy, drawerTravel, isWide: isWide, mobileGeom: mobileGeom);
     } else if (target == _VerticalDragTarget.collapsePlayer) {
       overlay.dragEnd(vy);
+    } else if (target == _VerticalDragTarget.dismissLyrics) {
+      _endLyricsDismissDrag(vy);
     }
   }
 
@@ -713,6 +745,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _endDrawerDrag(0.0, drawerTravel, isWide: isWide, mobileGeom: mobileGeom);
     } else if (target == _VerticalDragTarget.collapsePlayer) {
       overlay.dragEnd(0.0);
+    } else if (target == _VerticalDragTarget.dismissLyrics) {
+      _endLyricsDismissDrag(0.0);
     }
   }
 
@@ -1661,18 +1695,35 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       children: [
                                         GestureDetector(
                                           behavior: HitTestBehavior.translucent,
-                                          onVerticalDragUpdate: (details) {
-                                            if (details.delta.dy > 0 ||
-                                                overlay.progress < 1.0) {
-                                              overlay.dragUpdate(
-                                                details.delta.dy,
-                                                viewportSize.height,
-                                              );
-                                            }
-                                          },
+                                          onVerticalDragStart: (_) =>
+                                              _handleMainBodyVerticalStart(
+                                                isWide: false,
+                                              ),
+                                          onVerticalDragUpdate: (details) =>
+                                              _handleMainBodyVerticalUpdate(
+                                                details,
+                                                viewportHeight:
+                                                    viewportSize.height,
+                                                drawerTravel: drawerTravel,
+                                                overlay: overlay,
+                                                allowOpenDrawer: false,
+                                                isWide: false,
+                                                mobileGeom: geom,
+                                              ),
                                           onVerticalDragEnd: (details) =>
-                                              overlay.dragEnd(
-                                                details.primaryVelocity ?? 0,
+                                              _handleMainBodyVerticalEnd(
+                                                details,
+                                                overlay: overlay,
+                                                drawerTravel: drawerTravel,
+                                                isWide: false,
+                                                mobileGeom: geom,
+                                              ),
+                                          onVerticalDragCancel: () =>
+                                              _handleMainBodyVerticalCancel(
+                                                overlay: overlay,
+                                                drawerTravel: drawerTravel,
+                                                isWide: false,
+                                                mobileGeom: geom,
                                               ),
                                           child: _buildTopHeaderBar(
                                             context,

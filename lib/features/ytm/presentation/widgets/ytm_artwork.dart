@@ -9,17 +9,19 @@ String? resolveSizedArtworkUrl(String? rawUrl, {double? targetSize}) {
   if (trimmed == null || trimmed.isEmpty) {
     return null;
   }
-  final bucket = switch (targetSize) {
-    null => null,
-    <= 80 => 160,
-    <= 200 => 360,
-    _ => 544,
-  };
+  final bucket = targetSize == null ? null : artworkBucketFor(targetSize);
   final normalized = bucket == null
       ? trimmed
       : YtmInnerTubeParser.upscaleThumbnailUrl(trimmed, targetSize: bucket);
   return YtmInnerTubeClient.resolveArtworkUrl(normalized);
 }
+
+/// 表示サイズ (論理px) から取得解像度バケット (px) を返す。
+int artworkBucketFor(double targetSize) => switch (targetSize) {
+  <= 80 => 160,
+  <= 200 => 360,
+  _ => 544,
+};
 
 /// アートワーク URL をプロキシ解決込みの取得先 URL へ変換する。
 String? resolveEffectiveArtworkUrl(String? rawUrl) {
@@ -56,7 +58,10 @@ ImageProvider? resolveArtworkImageProvider(String? rawUrl) {
 }
 
 /// YouTube Music アートワークを安全に表示するサムネイルウィジェット。
-class YtmArtwork extends StatelessWidget {
+///
+/// デコードサイズは表示サイズではなく取得バケットから決めるため、飛行・モーフ遷移で
+/// [size] が毎フレーム変わっても画像キャッシュのキーが変わらず再デコード・ちらつきが起きない。
+class YtmArtwork extends StatefulWidget {
   const YtmArtwork({
     super.key,
     required this.artworkUrl,
@@ -73,22 +78,35 @@ class YtmArtwork extends StatelessWidget {
   final IconData fallbackIcon;
 
   @override
+  State<YtmArtwork> createState() => _YtmArtworkState();
+}
+
+class _YtmArtworkState extends State<YtmArtwork> {
+  /// 一度でも画像フレームを描画したか。以後の URL 切替では旧画像を残したまま差し替える。
+  bool _hasPaintedFrame = false;
+
+  @override
   Widget build(BuildContext context) {
+    final size = widget.size;
+    final targetSize = widget.networkSize ?? size;
     final effective = resolveSizedArtworkUrl(
-      artworkUrl,
-      targetSize: networkSize ?? size,
+      widget.artworkUrl,
+      targetSize: targetSize,
     );
-    final cropLetterbox = isLetterboxedYtimgThumbnail(artworkUrl);
+    final cropLetterbox = isLetterboxedYtimgThumbnail(widget.artworkUrl);
+    if (effective == null) {
+      _hasPaintedFrame = false;
+    }
 
     return ClipRRect(
-      borderRadius: borderRadius,
+      borderRadius: widget.borderRadius,
       child: SizedBox(
         width: size,
         height: size,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            _ArtworkPlaceholder(size: size, icon: fallbackIcon),
+            _ArtworkPlaceholder(size: size, icon: widget.fallbackIcon),
             if (effective != null)
               Transform.scale(
                 scale: cropLetterbox ? 1.36 : 1.0,
@@ -96,21 +114,23 @@ class YtmArtwork extends StatelessWidget {
                   effective,
                   width: size,
                   height: size,
-                  cacheHeight:
-                      ((size * (cropLetterbox ? 1.36 : 1.0)) *
-                              (MediaQuery.maybeOf(context)?.devicePixelRatio ??
-                                  2.0))
-                          .round()
-                          .clamp(64, 1080),
+                  // 取得バケット (=元画像の解像度) でデコードし、同一 URL は常に同一キャッシュキーにする
+                  cacheHeight: artworkBucketFor(targetSize),
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                   frameBuilder:
                       (context, child, frame, wasSynchronouslyLoaded) {
                         if (wasSynchronouslyLoaded) {
+                          _hasPaintedFrame = true;
                           return child;
                         }
+                        // gaplessPlayback で旧画像が残っている間は透明に戻さない
+                        final visible = frame != null || _hasPaintedFrame;
+                        if (frame != null) {
+                          _hasPaintedFrame = true;
+                        }
                         return AnimatedOpacity(
-                          opacity: frame == null ? 0.0 : 1.0,
+                          opacity: visible ? 1.0 : 0.0,
                           duration: const Duration(milliseconds: 180),
                           curve: Curves.easeOut,
                           child: child,

@@ -144,9 +144,16 @@ class LrclibLyricsProvider implements LyricsProvider {
         if (doc == null) {
           continue;
         }
-        if (best == null || doc.syncLevel.priority > best.syncLevel.priority) {
+        final prefer =
+            best == null ||
+            doc.syncLevel.priority > best.syncLevel.priority ||
+            (doc.syncLevel.priority == best.syncLevel.priority &&
+                doc.hasEmbeddedTranslations &&
+                !best.hasEmbeddedTranslations);
+        if (prefer) {
           best = doc;
-          if (best.syncLevel == LyricsSyncLevel.syllable) {
+          if (best.syncLevel == LyricsSyncLevel.syllable &&
+              best.hasEmbeddedTranslations) {
             break;
           }
         }

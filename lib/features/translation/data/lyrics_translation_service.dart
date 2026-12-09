@@ -46,9 +46,9 @@ class LyricsTranslationService {
         ? await _loadCachedDoc(cacheId)
         : null;
 
-    final translatedByText = Map<String, String>.from(
-      cached?.translations ?? const {},
-    );
+    final translatedByText = generateTranslation
+        ? Map<String, String>.from(cached?.translations ?? const {})
+        : <String, String>{};
     final romajiByText = Map<String, String>.from(
       cached?.transliterations ?? const {},
     );
@@ -94,7 +94,9 @@ class LyricsTranslationService {
 
           for (var i = 0; i < chunk.length; i++) {
             final src = chunk[i];
-            if (!sameLang && i < batch.translations.length) {
+            if (generateTranslation &&
+                !sameLang &&
+                i < batch.translations.length) {
               final tr = batch.translations[i].trim();
               if (tr.isNotEmpty && tr.toLowerCase() != src.toLowerCase()) {
                 translatedByText[src] = tr;
@@ -127,10 +129,11 @@ class LyricsTranslationService {
       }
 
       if (doc.videoId.trim().isNotEmpty &&
-          (translatedByText.isNotEmpty || romajiByText.isNotEmpty)) {
+          ((generateTranslation && translatedByText.isNotEmpty) ||
+              romajiByText.isNotEmpty)) {
         await _saveCachedDoc(
           cacheId,
-          translations: translatedByText,
+          translations: generateTranslation ? translatedByText : const {},
           transliterations: romajiByText,
         );
       }

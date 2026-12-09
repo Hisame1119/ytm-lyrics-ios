@@ -225,5 +225,118 @@ void main() {
       expect(gap.durationMs, 15000);
       expect(gap.progress, closeTo(0.5, 0.001));
     });
+
+    test('preserves multi-language <translations>, skips identical text, and resolves preferred language', () {
+      const ttml = '''
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xml:lang="ko">
+  <head>
+    <metadata>
+      <iTunesMetadata>
+        <translations>
+          <translation type="subtitle" xml:lang="en-US">
+            <text for="L1">Super shy</text>
+            <text for="L2">English line</text>
+          </translation>
+          <translation type="subtitle" xml:lang="ja">
+            <text for="L1">とても恥ずかしい</text>
+            <text for="L2">日本語訳</text>
+          </translation>
+          <translation type="subtitle" xml:lang="zh-Hans">
+            <text for="L1">超级害羞</text>
+            <text for="L2">中文翻译</text>
+          </translation>
+        </translations>
+      </iTunesMetadata>
+    </metadata>
+  </head>
+  <body>
+    <div>
+      <p begin="00:01.000" end="00:04.000" itunes:key="L1">
+        <span begin="00:01.000" end="00:04.000">Super shy</span>
+      </p>
+      <p begin="00:05.000" end="00:08.000" itunes:key="L2">
+        <span begin="00:05.000" end="00:08.000">원곡 가사</span>
+      </p>
+    </div>
+  </body>
+</tt>
+''';
+
+      final doc = parser.parse(
+        ttml,
+        query: baseQuery,
+        source: LyricsProviderType.betterLyricsCompat,
+      );
+
+      expect(doc.sourceLanguage, 'ko');
+      expect(doc.hasEmbeddedTranslations, isTrue);
+      expect(doc.availableTranslationLanguages, ['en-us', 'ja', 'zh-hans']);
+
+      // zh-CN resolves zh-Hans via Chinese script alias
+      final zhDoc = doc.resolveEmbeddedTranslations('zh-CN');
+      expect(zhDoc.lines[0].translation, '超级害羞');
+      expect(zhDoc.lines[1].translation, '中文翻译');
+
+      // en resolves en-US via primary subtag, and skips identical 'Super shy'
+      final enDoc = doc.resolveEmbeddedTranslations('en');
+      expect(enDoc.lines[0].translation, isNull);
+      expect(enDoc.lines[1].translation, 'English line');
+
+      // ja resolves exact match
+      final jaDoc = doc.resolveEmbeddedTranslations('ja');
+      expect(jaDoc.lines[0].translation, 'とても恥ずかしい');
+      expect(jaDoc.lines[1].translation, '日本語訳');
+
+      // Absent preferred language (ko) falls back to non-identical embedded translation
+      final koDoc = doc.resolveEmbeddedTranslations('ko');
+      expect(koDoc.lines[0].translation, 'とても恥ずかしい');
+      expect(koDoc.lines[1].translation, 'English line');
+    });
+
+    test('keeps inline x-translation spans separate by xml:lang and matches sibling p translations with #for', () {
+      const ttml = '''
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xml:lang="ja">
+  <body>
+    <div>
+      <p begin="00:01.000" end="00:04.000" itunes:key="L1">
+        <span begin="00:01.000" end="00:04.000">光の中へ</span>
+        <span ttm:role="x-translation" xml:lang="en">Into the light</span>
+        <span ttm:role="x-translation" xml:lang="ko">빛 속으로</span>
+      </p>
+      <p begin="00:05.000" end="00:08.000" itunes:key="L2">次の夜へ</p>
+      <p ttm:role="x-translation" for="#L2" xml:lang="en">Into the next night</p>
+      <p ttm:role="x-translation" for="#L2" xml:lang="zh-Hans">前往下一个夜晚</p>
+    </div>
+  </body>
+</tt>
+''';
+
+      final doc = parser.parse(
+        ttml,
+        query: baseQuery,
+        source: LyricsProviderType.unison,
+      );
+
+      expect(doc.lines.length, 2);
+      expect(doc.lines[0].translationsByLang, {
+        'en': 'Into the light',
+        'ko': '빛 속으로',
+      });
+      expect(doc.lines[1].translationsByLang, {
+        'en': 'Into the next night',
+        'zh-hans': '前往下一个夜晚',
+      });
+
+      final koResolved = doc.resolveEmbeddedTranslations('ko');
+      expect(koResolved.lines[0].translation, '빛 속으로');
+
+      final zhResolved = doc.resolveEmbeddedTranslations('zh-CN');
+      expect(zhResolved.lines[1].translation, '前往下一个夜晚');
+    });
   });
 }

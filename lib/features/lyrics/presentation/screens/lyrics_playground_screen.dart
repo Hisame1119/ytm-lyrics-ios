@@ -806,7 +806,9 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
   Widget build(BuildContext context) {
     final settings = ref.watch(lyricsSettingsProvider);
     final settingsNotifier = ref.read(lyricsSettingsProvider.notifier);
-    final doc = _activeDocument;
+    final doc = _activeDocument.resolveEmbeddedTranslations(
+      settings.targetLanguage.code,
+    );
     final artworkProvider = _activeArtworkProvider;
 
     return Scaffold(

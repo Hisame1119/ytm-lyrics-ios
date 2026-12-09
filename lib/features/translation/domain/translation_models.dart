@@ -1,4 +1,4 @@
-/// 歌詞自動翻訳のターゲット言語。
+/// 歌詞内蔵対訳の優先表示言語。
 enum TranslationTargetLanguage {
   ja(code: 'ja', label: '日本語'),
   en(code: 'en', label: 'English'),

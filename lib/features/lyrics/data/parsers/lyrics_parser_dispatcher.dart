@@ -33,6 +33,7 @@ class LyricsParserDispatcher {
     String? syncTypeHint,
     LyricsAttribution? attribution,
     String? confidence,
+    String? preferredLanguage,
   }) {
     final trimmed = rawLyrics.trim();
     if (trimmed.isEmpty) {
@@ -64,6 +65,7 @@ class LyricsParserDispatcher {
         attribution: attribution,
         confidence: confidence,
         syncTypeHint: syncTypeHint,
+        preferredLanguage: preferredLanguage,
       );
     }
 
@@ -74,6 +76,7 @@ class LyricsParserDispatcher {
         source: source,
         attribution: attribution,
         confidence: confidence,
+        preferredLanguage: preferredLanguage,
       );
     }
 
@@ -84,6 +87,7 @@ class LyricsParserDispatcher {
         source: source,
         attribution: attribution,
         confidence: confidence,
+        preferredLanguage: preferredLanguage,
       );
     }
 

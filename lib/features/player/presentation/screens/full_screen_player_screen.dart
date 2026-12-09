@@ -368,6 +368,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       color: Colors.white70,
                                     ),
                                   ),
+                                  Text(
+                                    !outcome.document.hasEmbeddedTranslations
+                                        ? '内蔵対訳: なし'
+                                        : outcome
+                                              .document
+                                              .availableTranslationLanguages
+                                              .isNotEmpty
+                                        ? '内蔵対訳: あり (${outcome.document.availableTranslationLanguages.join(', ')})'
+                                        : '内蔵対訳: あり',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.white70,
+                                    ),
+                                  ),
                                   if (outcome.document.confidence
                                       case final conf?
                                       when conf.trim().isNotEmpty)
@@ -396,7 +410,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ],
                       const SizedBox(height: 14),
                       const Text(
-                        '翻訳先言語',
+                        '優先する対訳言語（歌詞付属のみ）',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
@@ -425,6 +439,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('対訳を表示'),
+                        subtitle: const Text('歌詞に付属する対訳のみ表示'),
                         value: settings.showTranslation,
                         onChanged: (_) {
                           notifier.toggleTranslation();

@@ -531,6 +531,8 @@ void main() {
       await _pumpFrames(tester, count: 8);
 
       expect(find.text('設定・アカウント'), findsOneWidget);
+      expect(find.text('自動翻訳を有効化'), findsNothing);
+      expect(find.text('優先する歌詞対訳の言語'), findsOneWidget);
       expect(find.byKey(const Key('frame_timing_overlay_pill')), findsNothing);
 
       final englishChip = find.widgetWithText(ChoiceChip, 'English');

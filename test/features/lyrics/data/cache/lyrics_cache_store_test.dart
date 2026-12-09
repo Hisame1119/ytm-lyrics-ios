@@ -78,78 +78,79 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test(
-    'LyricsDocument JSON serialization preserves Unison attribution and spans',
-    () {
-      const doc = LyricsDocument(
-        videoId: 'vid_1',
-        title: 'Test Title',
-        artist: 'Test Artist',
-        album: 'Test Album',
-        syncLevel: LyricsSyncLevel.syllable,
-        source: LyricsProviderType.unison,
-        confidence: '0.96',
-        defaultOffsetMs: 120,
-        agents: ['v1', 'v2'],
-        attribution: LyricsAttribution(
-          providerName: 'Unison',
-          providerUrl: 'https://unison.betterlyrics.org/',
-          songPageUrl: 'https://unison.betterlyrics.org/song/vid_1',
-          submitterDisplayName: 'CuratorOne',
-          submitterKeyId: 'key_99',
+  test('LyricsDocument JSON serialization preserves Unison attribution, sourceLanguage, translationsByLang, and spans', () {
+    const doc = LyricsDocument(
+      videoId: 'vid_1',
+      title: 'Test Title',
+      artist: 'Test Artist',
+      album: 'Test Album',
+      syncLevel: LyricsSyncLevel.syllable,
+      source: LyricsProviderType.unison,
+      sourceLanguage: 'en',
+      confidence: '0.96',
+      defaultOffsetMs: 120,
+      agents: ['v1', 'v2'],
+      attribution: LyricsAttribution(
+        providerName: 'Unison',
+        providerUrl: 'https://unison.betterlyrics.org/',
+        songPageUrl: 'https://unison.betterlyrics.org/song/vid_1',
+        submitterDisplayName: 'CuratorOne',
+        submitterKeyId: 'key_99',
+      ),
+      lines: [
+        LyricsLine(
+          index: 0,
+          startMs: 500,
+          endMs: 3000,
+          agentId: 'v2',
+          spans: [
+            LyricsSpan(
+              text: 'Echo',
+              startMs: 500,
+              endMs: 1500,
+              hasTrailingSpace: true,
+            ),
+          ],
+          text: 'Echo',
+          backgroundVocals: [
+            LyricsSpan(
+              text: 'ah',
+              startMs: 2000,
+              endMs: 2900,
+              isBackgroundVocal: true,
+            ),
+          ],
+          translation: 'こだま',
+          translationsByLang: {'ja': 'こだま', 'ko': '메아리'},
+          transliteration: 'ekou',
+          transliterationSpans: [
+            LyricsSpan(text: 'e', startMs: 500, endMs: 900),
+          ],
         ),
-        lines: [
-          LyricsLine(
-            index: 0,
-            startMs: 500,
-            endMs: 3000,
-            agentId: 'v2',
-            spans: [
-              LyricsSpan(
-                text: 'Echo',
-                startMs: 500,
-                endMs: 1500,
-                hasTrailingSpace: true,
-              ),
-            ],
-            text: 'Echo',
-            backgroundVocals: [
-              LyricsSpan(
-                text: 'ah',
-                startMs: 2000,
-                endMs: 2900,
-                isBackgroundVocal: true,
-              ),
-            ],
-            translation: 'こだま',
-            transliteration: 'ekou',
-            transliterationSpans: [
-              LyricsSpan(text: 'e', startMs: 500, endMs: 900),
-            ],
-          ),
-        ],
-      );
+      ],
+    );
 
-      final decoded = LyricsDocument.fromJson(doc.toJson());
-      expect(decoded.videoId, 'vid_1');
-      expect(decoded.syncLevel, LyricsSyncLevel.syllable);
-      expect(decoded.source, LyricsProviderType.unison);
-      expect(decoded.confidence, '0.96');
-      expect(decoded.defaultOffsetMs, 120);
-      expect(decoded.agents, ['v1', 'v2']);
-      expect(decoded.attribution?.providerName, 'Unison');
-      expect(decoded.attribution?.submitterDisplayName, 'CuratorOne');
-      expect(
-        decoded.attribution?.submitterProfileUrl,
-        'https://unison.betterlyrics.org/curator/key_99',
-      );
-      expect(
-        decoded.lines.first.backgroundVocals.single.isBackgroundVocal,
-        isTrue,
-      );
-      expect(decoded.lines.first.transliterationSpans.single.text, 'e');
-    },
-  );
+    final decoded = LyricsDocument.fromJson(doc.toJson());
+    expect(decoded.videoId, 'vid_1');
+    expect(decoded.syncLevel, LyricsSyncLevel.syllable);
+    expect(decoded.source, LyricsProviderType.unison);
+    expect(decoded.sourceLanguage, 'en');
+    expect(decoded.confidence, '0.96');
+    expect(decoded.defaultOffsetMs, 120);
+    expect(decoded.agents, ['v1', 'v2']);
+    expect(decoded.attribution?.providerName, 'Unison');
+    expect(decoded.attribution?.submitterDisplayName, 'CuratorOne');
+    expect(
+      decoded.attribution?.submitterProfileUrl,
+      'https://unison.betterlyrics.org/curator/key_99',
+    );
+    expect(decoded.lines.first.translationsByLang, {'ja': 'こだま', 'ko': '메아리'});
+    expect(
+      decoded.lines.first.backgroundVocals.single.isBackgroundVocal,
+      isTrue,
+    );
+    expect(decoded.lines.first.transliterationSpans.single.text, 'e');
+  });
 
   test('LyricsCacheStore enforces LRU limit and TTL expiry', () async {
     final store = LyricsCacheStore(maxEntries: 2);

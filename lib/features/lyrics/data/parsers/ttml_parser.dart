@@ -18,19 +18,24 @@ class TtmlParser {
     LyricsAttribution? attribution,
     String? confidence,
     String? syncTypeHint,
+    String? preferredLanguage,
   }) {
     final document = XmlDocument.parse(rawTtml);
     final root = document.rootElement;
+    final normalizedSourceLang = normalizeLyricsLangCode(_attr(root, 'lang'));
+    final sourceLanguage = normalizedSourceLang.isEmpty
+        ? null
+        : normalizedSourceLang;
 
     final agents = <String>[];
-    final translationsByKey = <String, String>{};
+    final translationsByKeyAndLang = <String, Map<String, String>>{};
     final transliterationsByKey = <String, String>{};
     final transliterationSpansByKey = <String, List<_RawTtmlSpan>>{};
 
     _extractHeadMetadata(
       root,
       agents: agents,
-      translationsByKey: translationsByKey,
+      translationsByKeyAndLang: translationsByKeyAndLang,
       transliterationsByKey: transliterationsByKey,
       transliterationSpansByKey: transliterationSpansByKey,
     );
@@ -45,9 +50,10 @@ class TtmlParser {
         body,
         rawLines: rawLines,
         agents: agents,
-        translationsByKey: translationsByKey,
+        translationsByKeyAndLang: translationsByKeyAndLang,
         transliterationsByKey: transliterationsByKey,
         transliterationSpansByKey: transliterationSpansByKey,
+        sourceLanguage: sourceLanguage,
         inheritedAgentId: null,
         inheritedBg: false,
       );
@@ -59,9 +65,10 @@ class TtmlParser {
         root,
         rawLines: rawLines,
         agents: agents,
-        translationsByKey: translationsByKey,
+        translationsByKeyAndLang: translationsByKeyAndLang,
         transliterationsByKey: transliterationsByKey,
         transliterationSpansByKey: transliterationSpansByKey,
+        sourceLanguage: sourceLanguage,
         inheritedAgentId: null,
         inheritedBg: false,
       );
@@ -79,6 +86,7 @@ class TtmlParser {
         source: source,
         attribution: attribution,
         confidence: confidence,
+        sourceLanguage: sourceLanguage,
       );
     }
 
@@ -133,21 +141,36 @@ class TtmlParser {
         hasAnyLineTiming = true;
       }
 
-      finalizedLines.add(
-        LyricsLine(
-          index: finalizedLines.length,
-          startMs: current.startMs,
-          endMs: lineEndMs,
-          spans: finalizedSpans,
-          text: current.text,
-          agentId: current.agentId,
-          isBackgroundVocal: current.isBackgroundVocal,
-          backgroundVocals: finalizedBgSpans,
-          translation: current.translation,
-          transliteration: current.transliteration,
-          transliterationSpans: finalizedTranslitSpans,
-        ),
+      final immutableTranslations = Map<String, String>.unmodifiable(
+        current.translationsByLang,
       );
+      var line = LyricsLine(
+        index: finalizedLines.length,
+        startMs: current.startMs,
+        endMs: lineEndMs,
+        spans: finalizedSpans,
+        text: current.text,
+        agentId: current.agentId,
+        isBackgroundVocal: current.isBackgroundVocal,
+        backgroundVocals: finalizedBgSpans,
+        translationsByLang: immutableTranslations,
+        transliteration: current.transliteration,
+        transliterationSpans: finalizedTranslitSpans,
+      );
+
+      final String? initialTranslation;
+      if (preferredLanguage != null && preferredLanguage.trim().isNotEmpty) {
+        initialTranslation = line.resolveEmbeddedTranslation(preferredLanguage);
+      } else {
+        initialTranslation =
+            current.preferredDefaultTranslation ??
+            _firstNonEmptyValue(immutableTranslations);
+      }
+      if (initialTranslation != null) {
+        line = line.copyWith(translation: initialTranslation);
+      }
+
+      finalizedLines.add(line);
     }
 
     LyricsSyncLevel syncLevel;
@@ -172,13 +195,14 @@ class TtmlParser {
       source: source,
       attribution: attribution,
       confidence: confidence,
+      sourceLanguage: sourceLanguage,
     );
   }
 
   void _extractHeadMetadata(
     XmlElement root, {
     required List<String> agents,
-    required Map<String, String> translationsByKey,
+    required Map<String, Map<String, String>> translationsByKeyAndLang,
     required Map<String, String> transliterationsByKey,
     required Map<String, List<_RawTtmlSpan>> transliterationSpansByKey,
   }) {
@@ -195,7 +219,14 @@ class TtmlParser {
               agents.add(id);
             }
           case 'translation':
-            _collectKeyedTextEntries(element, translationsByKey);
+            final containerLang = normalizeLyricsLangCode(
+              _attr(element, 'lang'),
+            );
+            _collectKeyedTranslationEntries(
+              element,
+              containerLang: containerLang,
+              target: translationsByKeyAndLang,
+            );
           case 'transliteration':
             _collectKeyedTransliterations(
               element,
@@ -207,22 +238,32 @@ class TtmlParser {
     }
   }
 
-  void _collectKeyedTextEntries(
-    XmlElement container,
-    Map<String, String> target,
-  ) {
+  void _collectKeyedTranslationEntries(
+    XmlElement container, {
+    required String containerLang,
+    required Map<String, Map<String, String>> target,
+  }) {
     for (final child in container.descendants.whereType<XmlElement>()) {
       if (child.name.local != 'text') {
         continue;
       }
-      final key = _attr(child, 'for');
-      if (key == null || key.isEmpty) {
+      final rawFor = _attr(child, 'for');
+      if (rawFor == null) {
+        continue;
+      }
+      final key = _stripRefPrefix(rawFor);
+      if (key.isEmpty) {
         continue;
       }
       final extracted = _extractPlainElementText(child);
-      if (extracted.isNotEmpty) {
-        target.putIfAbsent(key, () => extracted);
+      if (extracted.isEmpty) {
+        continue;
       }
+      final childLang = normalizeLyricsLangCode(_attr(child, 'lang'));
+      final lang = childLang.isNotEmpty ? childLang : containerLang;
+      target
+          .putIfAbsent(key, () => <String, String>{})
+          .putIfAbsent(lang, () => extracted);
     }
   }
 
@@ -235,8 +276,8 @@ class TtmlParser {
       if (child.name.local != 'text') {
         continue;
       }
-      final key = _attr(child, 'for');
-      if (key == null || key.isEmpty) {
+      final key = _stripRefPrefix(_attr(child, 'for') ?? '');
+      if (key.isEmpty) {
         continue;
       }
 
@@ -319,9 +360,10 @@ class TtmlParser {
     XmlElement element, {
     required List<_PendingTtmlLine> rawLines,
     required List<String> agents,
-    required Map<String, String> translationsByKey,
+    required Map<String, Map<String, String>> translationsByKeyAndLang,
     required Map<String, String> transliterationsByKey,
     required Map<String, List<_RawTtmlSpan>> transliterationSpansByKey,
+    required String? sourceLanguage,
     required String? inheritedAgentId,
     required bool inheritedBg,
   }) {
@@ -336,30 +378,70 @@ class TtmlParser {
         agents.add(currentAgent);
       }
 
-      final key = _attr(element, 'key') ?? _attr(element, 'id');
+      final rawKey = _attr(element, 'key') ?? _attr(element, 'id');
+      final key = (rawKey != null && rawKey.trim().isNotEmpty)
+          ? _stripRefPrefix(rawKey)
+          : null;
       final pBegin = _parseBeginMs(element);
       final pEnd = _parseEndMs(element, beginMs: pBegin);
+      final pLang = normalizeLyricsLangCode(_attr(element, 'lang'));
 
-      // 独立した <p ttm:role="x-translation"> / <p ttm:role="x-roman"> が直前行に紐付くケース
+      // 独立した <p ttm:role="x-translation"> / <p ttm:role="x-roman"> が対応行へ紐付くケース
       if (role == 'x-translation' ||
+          role == 'translation' ||
           role == 'x-roman' ||
           role == 'x-translit') {
         final inlineText = _extractPlainElementText(element);
-        if (inlineText.isNotEmpty && rawLines.isNotEmpty) {
-          final prev = rawLines.last;
-          if (role == 'x-translation') {
-            prev.translation ??= inlineText;
+        final targetRef = _attr(element, 'for') ?? key;
+        _PendingTtmlLine? target;
+        if (targetRef != null && targetRef.isNotEmpty) {
+          final cleanedRef = _stripRefPrefix(targetRef);
+          for (var i = rawLines.length - 1; i >= 0; i--) {
+            if (rawLines[i].key == cleanedRef) {
+              target = rawLines[i];
+              break;
+            }
+          }
+        }
+        target ??= rawLines.isNotEmpty ? rawLines.last : null;
+        if (inlineText.isNotEmpty && target != null) {
+          if (role == 'x-translation' || role == 'translation') {
+            target.translationsByLang.putIfAbsent(pLang, () => inlineText);
           } else {
-            prev.transliteration ??= inlineText;
+            target.transliteration ??= inlineText;
           }
         }
         return;
       }
 
+      // 同一開始時刻かつ異言語の隣接 <p begin="..." xml:lang="..."> を翻訳として統合
+      if (rawLines.isNotEmpty &&
+          pBegin != null &&
+          pBegin == rawLines.last.startMs &&
+          pLang.isNotEmpty) {
+        final prev = rawLines.last;
+        final prevLang = prev.lang.isNotEmpty
+            ? prev.lang
+            : (sourceLanguage ?? '');
+        final differentAgent =
+            currentAgent != null &&
+            prev.agentId != null &&
+            currentAgent != prev.agentId;
+        if (!differentAgent &&
+            pLang != prevLang &&
+            (sourceLanguage == null || pLang != sourceLanguage)) {
+          final siblingText = _extractPlainElementText(element);
+          if (siblingText.isNotEmpty) {
+            prev.translationsByLang.putIfAbsent(pLang, () => siblingText);
+            return;
+          }
+        }
+      }
+
       final mainSpans = <_RawTtmlSpan>[];
       final bgSpans = <_RawTtmlSpan>[];
       final bufferTextParts = <String>[];
-      String? inlineTranslation;
+      final inlineTranslations = <String, String>{};
       String? inlineTransliteration;
 
       void walkParagraphNodes(XmlNode parent, {required bool inBg}) {
@@ -401,12 +483,16 @@ class TtmlParser {
           }
 
           final spanRole = _attr(node, 'role');
-          if (spanRole == 'x-translation') {
-            final t = _extractPlainElementText(node);
-            if (t.isNotEmpty) {
-              inlineTranslation = inlineTranslation == null
-                  ? t
-                  : '$inlineTranslation $t';
+          if (spanRole == 'x-translation' || spanRole == 'translation') {
+            final lang = normalizeLyricsLangCode(_attr(node, 'lang'));
+            if (!(inBg && inlineTranslations.containsKey(lang))) {
+              final t = _extractPlainElementText(node);
+              if (t.isNotEmpty) {
+                final existing = inlineTranslations[lang];
+                inlineTranslations[lang] = existing == null
+                    ? t
+                    : '$existing $t';
+              }
             }
             continue;
           }
@@ -487,8 +573,20 @@ class TtmlParser {
       }
 
       final hasTiming = derivedStart != null;
-      final translation =
-          inlineTranslation ?? (key != null ? translationsByKey[key] : null);
+      final headTranslations = key != null
+          ? translationsByKeyAndLang[key]
+          : null;
+      final mergedTranslations = <String, String>{};
+      if (headTranslations != null) {
+        mergedTranslations.addAll(headTranslations);
+      }
+      for (final entry in inlineTranslations.entries) {
+        mergedTranslations[entry.key] = entry.value;
+      }
+      final preferredDefaultTranslation = _firstNonEmptyValue(
+        inlineTranslations,
+      );
+
       final transliteration =
           inlineTransliteration ??
           (key != null ? transliterationsByKey[key] : null);
@@ -499,6 +597,8 @@ class TtmlParser {
 
       rawLines.add(
         _PendingTtmlLine(
+          key: key,
+          lang: pLang,
           startMs: derivedStart ?? 0,
           endMs: pEnd,
           hasTiming: hasTiming,
@@ -507,7 +607,8 @@ class TtmlParser {
           text: lineText,
           agentId: currentAgent,
           isBackgroundVocal: isBg && mainSpans.isEmpty && bgSpans.isNotEmpty,
-          translation: translation,
+          translationsByLang: mergedTranslations,
+          preferredDefaultTranslation: preferredDefaultTranslation,
           transliteration: transliteration,
           transliterationSpans: transliterationSpans,
         ),
@@ -520,9 +621,10 @@ class TtmlParser {
         child,
         rawLines: rawLines,
         agents: agents,
-        translationsByKey: translationsByKey,
+        translationsByKeyAndLang: translationsByKeyAndLang,
         transliterationsByKey: transliterationsByKey,
         transliterationSpansByKey: transliterationSpansByKey,
+        sourceLanguage: sourceLanguage,
         inheritedAgentId: currentAgent,
         inheritedBg: isBg,
       );
@@ -636,6 +738,21 @@ class TtmlParser {
     }
     return null;
   }
+
+  static String _stripRefPrefix(String raw) {
+    final trimmed = raw.trim();
+    return trimmed.startsWith('#') ? trimmed.substring(1).trim() : trimmed;
+  }
+
+  static String? _firstNonEmptyValue(Map<String, String> values) {
+    for (final value in values.values) {
+      final trimmed = value.trim();
+      if (trimmed.isNotEmpty) {
+        return trimmed;
+      }
+    }
+    return null;
+  }
 }
 
 class _RawTtmlSpan {
@@ -658,6 +775,8 @@ class _RawTtmlSpan {
 
 class _PendingTtmlLine {
   _PendingTtmlLine({
+    required this.key,
+    required this.lang,
     required this.startMs,
     required this.endMs,
     required this.hasTiming,
@@ -666,11 +785,14 @@ class _PendingTtmlLine {
     required this.text,
     required this.agentId,
     required this.isBackgroundVocal,
-    required this.translation,
+    required this.translationsByLang,
+    required this.preferredDefaultTranslation,
     required this.transliteration,
     required this.transliterationSpans,
   });
 
+  final String? key;
+  final String lang;
   final int startMs;
   final int? endMs;
   final bool hasTiming;
@@ -679,7 +801,8 @@ class _PendingTtmlLine {
   final String text;
   final String? agentId;
   final bool isBackgroundVocal;
-  String? translation;
+  final Map<String, String> translationsByLang;
+  final String? preferredDefaultTranslation;
   String? transliteration;
   final List<_RawTtmlSpan> transliterationSpans;
 }

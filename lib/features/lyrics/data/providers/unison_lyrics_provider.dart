@@ -65,6 +65,7 @@ class UnisonLyricsProvider implements LyricsProvider {
       final format = data['format'] as String?;
       final syncType = data['syncType'] as String?;
       final confidence = data['confidence'] as String?;
+      final rawLang = normalizeLyricsLangCode(data['language'] as String?);
       final songTitle = (data['song'] as String?)?.trim();
       final artistName = (data['artist'] as String?)?.trim();
       final albumName = (data['album'] as String?)?.trim();
@@ -111,6 +112,9 @@ class UnisonLyricsProvider implements LyricsProvider {
 
       if (doc.lines.isEmpty && doc.syncLevel == LyricsSyncLevel.none) {
         return null;
+      }
+      if (rawLang.isNotEmpty && doc.sourceLanguage == null) {
+        return doc.copyWith(sourceLanguage: rawLang);
       }
       return doc;
     } on DioException catch (e) {

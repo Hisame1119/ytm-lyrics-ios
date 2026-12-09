@@ -328,7 +328,8 @@ class _LyricsViewState extends State<LyricsView> {
       return _buildStatusView(
         icon: Icons.lyrics_outlined,
         title: '歌詞が見つかりませんでした',
-        subtitle: 'Unison・LRCLIB・YouTube Music のいずれからも歌詞を取得できませんでした。',
+        subtitle:
+            'Unison・LyricsPlus・LRCLIB・YouTube Music のいずれからも歌詞を取得できませんでした。',
         doc: doc,
         showRetry: widget.onRetryFetch != null,
       );
@@ -639,16 +640,34 @@ class _LyricsViewState extends State<LyricsView> {
           );
         }
         final line = doc.lines[index];
+        final translation = line.translation?.trim() ?? '';
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Text(
-            line.text,
-            style: TextStyle(
-              fontSize: 22,
-              height: 1.42,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.88),
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                line.text,
+                style: TextStyle(
+                  fontSize: 22,
+                  height: 1.42,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white.withValues(alpha: 0.88),
+                ),
+              ),
+              if (widget.showTranslation && translation.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  translation,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    height: 1.38,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: 0.62),
+                  ),
+                ),
+              ],
+            ],
           ),
         );
       },

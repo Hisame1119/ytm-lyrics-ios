@@ -10,6 +10,7 @@ import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/cache/lyrics_cache_store.dart';
 import '../../data/cache/lyrics_offset_store.dart';
 import '../../data/providers/lrclib_lyrics_provider.dart';
+import '../../data/providers/lyrics_plus_ttml_provider.dart';
 import '../../data/providers/lyrics_repository.dart';
 import '../../data/providers/unison_lyrics_provider.dart';
 import '../../data/providers/ytm_official_lyrics_provider.dart';
@@ -24,7 +25,6 @@ class LyricsSettingsState {
     this.offsetMs = 0,
     this.activeTrackKey = '',
     this.targetLanguage = TranslationTargetLanguage.ja,
-    this.autoTranslate = true,
     this.autoTransliterate = true,
     this.showPerformanceOverlay = false,
   });
@@ -35,7 +35,6 @@ class LyricsSettingsState {
   final int offsetMs;
   final String activeTrackKey;
   final TranslationTargetLanguage targetLanguage;
-  final bool autoTranslate;
   final bool autoTransliterate;
   final bool showPerformanceOverlay;
 
@@ -46,7 +45,6 @@ class LyricsSettingsState {
     int? offsetMs,
     String? activeTrackKey,
     TranslationTargetLanguage? targetLanguage,
-    bool? autoTranslate,
     bool? autoTransliterate,
     bool? showPerformanceOverlay,
   }) {
@@ -57,7 +55,6 @@ class LyricsSettingsState {
       offsetMs: offsetMs ?? this.offsetMs,
       activeTrackKey: activeTrackKey ?? this.activeTrackKey,
       targetLanguage: targetLanguage ?? this.targetLanguage,
-      autoTranslate: autoTranslate ?? this.autoTranslate,
       autoTransliterate: autoTransliterate ?? this.autoTransliterate,
       showPerformanceOverlay:
           showPerformanceOverlay ?? this.showPerformanceOverlay,
@@ -75,7 +72,6 @@ class LyricsSettingsState {
           offsetMs == other.offsetMs &&
           activeTrackKey == other.activeTrackKey &&
           targetLanguage == other.targetLanguage &&
-          autoTranslate == other.autoTranslate &&
           autoTransliterate == other.autoTransliterate &&
           showPerformanceOverlay == other.showPerformanceOverlay;
 
@@ -87,7 +83,6 @@ class LyricsSettingsState {
     offsetMs,
     activeTrackKey,
     targetLanguage,
-    autoTranslate,
     autoTransliterate,
     showPerformanceOverlay,
   );
@@ -98,7 +93,6 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   static const String _showTranslitKey = 'lyrics_pref_show_translit_v1';
   static const String _lowPowerKey = 'lyrics_pref_low_power_v1';
   static const String _targetLangKey = 'lyrics_pref_target_lang_v1';
-  static const String _autoTranslateKey = 'lyrics_pref_auto_translate_v1';
   static const String _autoTranslitKey = 'lyrics_pref_auto_translit_v1';
   static const String _perfOverlayKey = 'lyrics_pref_perf_overlay_v1';
 
@@ -123,7 +117,6 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
                 prefs.getString(_targetLangKey),
               )
             : state.targetLanguage,
-        autoTranslate: prefs.getBool(_autoTranslateKey) ?? state.autoTranslate,
         autoTransliterate:
             prefs.getBool(_autoTranslitKey) ?? state.autoTransliterate,
         showPerformanceOverlay:
@@ -164,12 +157,6 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_targetLangKey, language.code);
     } catch (_) {}
-  }
-
-  void toggleAutoTranslate() {
-    final next = !state.autoTranslate;
-    state = state.copyWith(autoTranslate: next);
-    unawaited(_saveBool(_autoTranslateKey, next));
   }
 
   void toggleAutoTransliterate() {
@@ -237,6 +224,7 @@ final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
     persistentCache: cacheStore,
     providers: [
       UnisonLyricsProvider(dio: dio),
+      LyricsPlusTtmlProvider(dio: dio),
       LrclibLyricsProvider(dio: dio),
       YtmOfficialLyricsProvider(client: ytmClient),
     ],

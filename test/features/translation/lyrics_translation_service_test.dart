@@ -197,4 +197,70 @@ void main() {
       expect(enhanced.lines.first.transliteration, 'hikari shashin');
     },
   );
+
+  test('when generateTranslation is false, never applies or caches machine translation while preserving embedded translation and supporting romaji', () async {
+    SharedPreferences.setMockInitialValues({
+      'lyrics_translation_v1::tr_no_auto::ja': jsonEncode({
+        'translations': {'Foreign line': '古い機械翻訳'},
+        'transliterations': <String, String>{},
+      }),
+    });
+
+    final adapter = _FakeTranslateAdapter((_) {
+      return [
+        [
+          ['勝手な自動翻訳', 'ひかり', null, 'hikari'],
+        ],
+        null,
+        'ja',
+      ];
+    });
+    final service = LyricsTranslationService(
+      dio: Dio()..httpClientAdapter = adapter,
+    );
+
+    const doc = LyricsDocument(
+      videoId: 'tr_no_auto',
+      title: 'NoAuto',
+      artist: 'Artist',
+      syncLevel: LyricsSyncLevel.line,
+      source: LyricsProviderType.unison,
+      lines: [
+        LyricsLine(
+          index: 0,
+          startMs: 0,
+          endMs: 2000,
+          spans: [],
+          text: 'Foreign line',
+        ),
+        LyricsLine(
+          index: 1,
+          startMs: 2000,
+          endMs: 4000,
+          spans: [],
+          text: 'ひかり',
+          translation: 'Embedded light',
+        ),
+      ],
+    );
+
+    final result = await service.enhanceDocument(
+      doc,
+      targetLanguage: TranslationTargetLanguage.ja,
+      generateTranslation: false,
+      generateTransliteration: true,
+    );
+
+    // Only the non-Latin line triggers romaji lookup; Foreign line is neither requested nor filled from cache.
+    expect(adapter.requestCount, 1);
+    expect(result.lines[0].translation, isNull);
+    expect(result.lines[1].translation, 'Embedded light');
+    expect(result.lines[1].transliteration, 'hikari');
+
+    final prefs = await SharedPreferences.getInstance();
+    final saved = jsonDecode(
+      prefs.getString('lyrics_translation_v1::tr_no_auto::ja')!,
+    ) as Map<String, dynamic>;
+    expect(saved['translations'], isEmpty);
+  });
 }

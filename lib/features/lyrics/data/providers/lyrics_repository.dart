@@ -84,8 +84,13 @@ class LyricsRepository {
         continue;
       }
 
-      if (bestDoc == null ||
-          candidate.syncLevel.priority > bestDoc.syncLevel.priority) {
+      final preferCandidate =
+          bestDoc == null ||
+          candidate.syncLevel.priority > bestDoc.syncLevel.priority ||
+          (candidate.syncLevel.priority == bestDoc.syncLevel.priority &&
+              candidate.hasEmbeddedTranslations &&
+              !bestDoc.hasEmbeddedTranslations);
+      if (preferCandidate) {
         bestDoc = candidate;
       }
 

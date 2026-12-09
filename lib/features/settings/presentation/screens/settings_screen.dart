@@ -260,11 +260,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
           _SectionCard(
-            title: '歌詞・翻訳・ローマ字設定',
+            title: '歌詞・対訳・ローマ字設定',
             children: [
               const Text(
-                '翻訳先言語',
+                '優先する歌詞対訳の言語',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '自動翻訳は使わず、歌詞に付属する対訳を採用します（複数言語がある場合は選択言語を優先）。',
+                style: TextStyle(fontSize: 11.5, color: Colors.white60),
               ),
               const SizedBox(height: 8),
               Wrap(
@@ -290,20 +295,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const Divider(height: 24, color: Colors.white12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('自動翻訳を有効化'),
-                subtitle: const Text('対訳のない外国語歌詞を自動翻訳します'),
-                value: settings.autoTranslate,
-                onChanged: (_) {
-                  notifier.toggleAutoTranslate();
-                  unawaited(
-                    ref
-                        .read(playerControllerProvider.notifier)
-                        .refreshCurrentLyricsEnhancement(),
-                  );
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
                 title: const Text('自動ローマ字・音訳を有効化'),
                 subtitle: const Text('日本語かな変換と外国語発音ガイドを補完します'),
                 value: settings.autoTransliterate,
@@ -319,6 +310,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('対訳を表示'),
+                subtitle: const Text('歌詞データに付属する対訳を表示します'),
                 value: settings.showTranslation,
                 onChanged: (_) => notifier.toggleTranslation(),
               ),

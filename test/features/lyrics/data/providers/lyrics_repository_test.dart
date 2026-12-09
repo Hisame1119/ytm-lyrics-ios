@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/cache/lyrics_offset_store.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lrclib_lyrics_provider.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_plus_ttml_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/unison_lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/ytm_official_lyrics_provider.dart';
@@ -210,6 +211,178 @@ void main() {
       final outcome = await repo.getLyrics(sampleQuery);
       expect(outcome.document.syncLevel, LyricsSyncLevel.instrumental);
       expect(outcome.document.lines, isEmpty);
+    });
+
+    test('LyricsPlusTtmlProvider parses Apple TTML translations, handles 404, and retries on >15s duration mismatch', () async {
+      final adapter = _StubHttpClientAdapter((options) async {
+        if (options.uri.path == '/v1/ttml/get') {
+          final hasDuration = options.uri.queryParameters.containsKey(
+            'duration',
+          );
+          if (!hasDuration) {
+            return _jsonResponse({
+              'processingTime': {
+                'winnerSource': 'apple',
+                'selectedSongMetadata': {'duration': 420.0},
+              },
+              'ttml':
+                  '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+                  '<head><metadata><iTunesMetadata><translations><translation xml:lang="ja">'
+                  '<text for="L1">誤った尺の曲</text>'
+                  '</translation></translations></iTunesMetadata></metadata></head>'
+                  '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1"><span begin="00:01.000" end="00:04.000">Wrong</span></p></div></body></tt>',
+            });
+          }
+          return _jsonResponse({
+            'processingTime': {
+              'winnerSource': 'apple',
+              'selectedSongMetadata': {'duration': 250.2},
+            },
+            'ttml':
+                '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+                '<head><metadata><iTunesMetadata><translations><translation type="subtitle" xml:lang="ja">'
+                '<text for="L1">探検者</text>'
+                '</translation></translations></iTunesMetadata></metadata></head>'
+                '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1"><span begin="00:01.000" end="00:04.000">Explorer</span></p></div></body></tt>',
+          });
+        }
+        return _jsonResponse({'error': 'not found'}, statusCode: 404);
+      });
+
+      final dio = Dio()..httpClientAdapter = adapter;
+      final provider = LyricsPlusTtmlProvider(dio: dio);
+
+      final doc = await provider.fetchLyrics(sampleQuery);
+      expect(adapter.requestedUris.length, 2);
+      expect(adapter.requestedUris[1].queryParameters['duration'], '250');
+      expect(doc, isNotNull);
+      expect(doc!.source, LyricsProviderType.betterLyricsCompat);
+      expect(doc.attribution?.providerName, 'LyricsPlus (apple)');
+      expect(doc.syncLevel, LyricsSyncLevel.syllable);
+      expect(doc.lines.single.text, 'Explorer');
+      expect(doc.lines.single.translationsByLang['ja'], '探検者');
+
+      // 404 handling
+      final notFoundAdapter = _StubHttpClientAdapter(
+        (_) async => _jsonResponse({'status': 404}, statusCode: 404),
+      );
+      final notFoundProvider = LyricsPlusTtmlProvider(
+        dio: Dio()..httpClientAdapter = notFoundAdapter,
+      );
+      expect(await notFoundProvider.fetchLyrics(sampleQuery), isNull);
+    });
+
+    test('LyricsRepository falls back from Unison 404 to LyricsPlus TTML with translations and prefers equal-tier embedded translations', () async {
+      final adapter = _StubHttpClientAdapter((options) async {
+        if (options.uri.host == 'unison.betterlyrics.org') {
+          return _jsonResponse({'success': false}, statusCode: 404);
+        }
+        if (options.uri.host == 'lyricsplus.prjktla.my.id') {
+          return _jsonResponse({
+            'processingTime': {
+              'winnerSource': 'apple',
+              'selectedSongMetadata': {'duration': 250},
+            },
+            'ttml':
+                '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">'
+                '<head><metadata><iTunesMetadata><translations><translation type="subtitle" xml:lang="en-US">'
+                '<text for="L1">Into the galaxy</text>'
+                '</translation></translations></iTunesMetadata></metadata></head>'
+                '<body><div><p begin="00:02.000" end="00:05.000" itunes:key="L1">'
+                '<span begin="00:02.000" end="00:05.000">銀河へ</span></p></div></body></tt>',
+          });
+        }
+        return _jsonResponse({'unexpected': true}, statusCode: 500);
+      });
+
+      final dio = Dio()..httpClientAdapter = adapter;
+      final repo = LyricsRepository(
+        providers: [
+          UnisonLyricsProvider(dio: dio),
+          LyricsPlusTtmlProvider(dio: dio),
+          LrclibLyricsProvider(dio: dio),
+        ],
+      );
+
+      final outcome = await repo.getLyrics(sampleQuery);
+      expect(outcome.attemptedProviders, ['Unison', 'LyricsPlus']);
+      expect(outcome.document.syncLevel, LyricsSyncLevel.syllable);
+      expect(outcome.document.hasEmbeddedTranslations, isTrue);
+      expect(
+        outcome.document
+            .resolveEmbeddedTranslations('en')
+            .lines
+            .first
+            .translation,
+        'Into the galaxy',
+      );
+
+      // Equal syncLevel: prefer line-synced provider with embedded translations
+      final lineOnlyAdapter = _StubHttpClientAdapter((options) async {
+        if (options.uri.host == 'unison.betterlyrics.org') {
+          return _jsonResponse({
+            'success': true,
+            'data': {
+              'lyrics': '[00:01.00] Plain line',
+              'format': 'lrc',
+              'syncType': 'linesync',
+            },
+          });
+        }
+        if (options.uri.host == 'lrclib.net' &&
+            options.uri.path == '/api/get') {
+          return _jsonResponse({
+            'id': 2,
+            'trackName': 'Explorer',
+            'artistName': 'Justice',
+            'instrumental': false,
+            'syncedLyrics': '[00:01.00] Plain line\n[00:01.00] 対訳つき行\n[00:04.00] Next line\n[00:04.00] 次の行',
+          });
+        }
+        return _jsonResponse({}, statusCode: 404);
+      });
+
+      final repoEqual = LyricsRepository(
+        providers: [
+          UnisonLyricsProvider(dio: Dio()..httpClientAdapter = lineOnlyAdapter),
+          LrclibLyricsProvider(dio: Dio()..httpClientAdapter = lineOnlyAdapter),
+        ],
+      );
+      final equalOutcome = await repoEqual.getLyrics(sampleQuery);
+      expect(equalOutcome.document.source, LyricsProviderType.lrclib);
+      expect(equalOutcome.document.lines.first.translation, '対訳つき行');
+    });
+
+    test('LrclibLyricsProvider /api/search prefers bilingual candidate over translation-less candidate at same sync level', () async {
+      final adapter = _StubHttpClientAdapter((options) async {
+        if (options.uri.path == '/api/get') {
+          return _jsonResponse({}, statusCode: 404);
+        }
+        if (options.uri.path == '/api/search') {
+          return _jsonResponse([
+            {
+              'trackName': 'Explorer',
+              'artistName': 'Justice',
+              'duration': 250,
+              'syncedLyrics': '[00:01.00] First line\n[00:04.00] Second line',
+            },
+            {
+              'trackName': 'Explorer',
+              'artistName': 'Justice',
+              'duration': 251,
+              'syncedLyrics': '[00:01.00] First line\n[00:01.00] 最初の行\n[00:04.00] Second line\n[00:04.00] 次の行',
+            },
+          ]);
+        }
+        return _jsonResponse({}, statusCode: 404);
+      });
+
+      final provider = LrclibLyricsProvider(
+        dio: Dio()..httpClientAdapter = adapter,
+      );
+      final doc = await provider.fetchLyrics(sampleQuery);
+      expect(doc, isNotNull);
+      expect(doc!.lines.first.translation, '最初の行');
     });
   });
 

@@ -337,6 +337,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
     _rawLyricsOutcome = localOutcome;
     _hasMutatedRecent = true;
+    final initialOutcome = _resolveOutcomeTranslations(localOutcome);
 
     state = state.copyWith(
       queue: [track],
@@ -346,7 +347,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       positionMs: 0,
       durationMs: lyricsDoc.totalDurationMs,
       clearErrorMessage: true,
-      lyricsOutcome: localOutcome,
+      lyricsOutcome: initialOutcome,
       isLoadingLyrics: false,
       relatedShelves: const [],
       isLoadingRelated: false,
@@ -579,7 +580,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       if (ref.mounted && generation == _playbackGeneration) {
         _rawLyricsOutcome = outcome;
-        state = state.copyWith(lyricsOutcome: outcome, isLoadingLyrics: false);
+        state = state.copyWith(
+          lyricsOutcome: _resolveOutcomeTranslations(outcome),
+          isLoadingLyrics: false,
+        );
         unawaited(
           _applyLyricsEnhancement(
             generation: generation,
@@ -759,7 +763,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       if (!ref.mounted || generation != _playbackGeneration) return;
       _rawLyricsOutcome = outcome;
-      state = state.copyWith(lyricsOutcome: outcome, isLoadingLyrics: false);
+      state = state.copyWith(
+        lyricsOutcome: _resolveOutcomeTranslations(outcome),
+        isLoadingLyrics: false,
+      );
       unawaited(
         _applyLyricsEnhancement(
           generation: generation,
@@ -781,6 +788,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  LyricsFetchOutcome _withDocument(
+    LyricsFetchOutcome base,
+    LyricsDocument document,
+  ) {
+    if (identical(base.document, document)) {
+      return base;
+    }
+    return LyricsFetchOutcome(
+      document: document,
+      attemptedProviders: base.attemptedProviders,
+      fromCache: base.fromCache,
+    );
+  }
+
+  LyricsFetchOutcome _resolveOutcomeTranslations(LyricsFetchOutcome base) {
+    final targetCode = ref.read(lyricsSettingsProvider).targetLanguage.code;
+    final resolved = base.document.resolveEmbeddedTranslations(targetCode);
+    return _withDocument(base, resolved);
+  }
+
   Future<void> _applyLyricsEnhancement({
     required int generation,
     required LyricsFetchOutcome rawOutcome,
@@ -788,23 +815,27 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }) async {
     if (!ref.mounted || generation != _playbackGeneration) return;
     final settings = ref.read(lyricsSettingsProvider);
-    final wantTrans = settings.showTranslation && settings.autoTranslate;
+    final resolvedDoc = rawOutcome.document.resolveEmbeddedTranslations(
+      settings.targetLanguage.code,
+    );
     final wantRomaji =
         settings.showTransliteration && settings.autoTransliterate;
 
-    if (!wantTrans && !wantRomaji) {
-      if (state.lyricsOutcome?.document != rawOutcome.document) {
-        state = state.copyWith(lyricsOutcome: rawOutcome);
+    if (!wantRomaji) {
+      if (state.lyricsOutcome?.document != resolvedDoc) {
+        state = state.copyWith(
+          lyricsOutcome: _withDocument(rawOutcome, resolvedDoc),
+        );
       }
       return;
     }
 
     try {
       final enhancedDoc = await _translationService.enhanceDocument(
-        rawOutcome.document,
+        resolvedDoc,
         targetLanguage: settings.targetLanguage,
-        generateTranslation: wantTrans,
-        generateTransliteration: wantRomaji,
+        generateTranslation: false,
+        generateTransliteration: true,
         cancelToken: cancelToken,
       );
       if (!ref.mounted ||
@@ -814,15 +845,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       if (enhancedDoc != state.lyricsOutcome?.document) {
         state = state.copyWith(
-          lyricsOutcome: LyricsFetchOutcome(
-            document: enhancedDoc,
-            attemptedProviders: rawOutcome.attemptedProviders,
-            fromCache: rawOutcome.fromCache,
-          ),
+          lyricsOutcome: _withDocument(rawOutcome, enhancedDoc),
         );
       }
     } catch (_) {
-      // 翻訳・音訳の補完失敗は元歌詞の表示を妨げない
+      // 音訳の補完失敗は元歌詞の表示を妨げない
+      if (ref.mounted &&
+          generation == _playbackGeneration &&
+          state.lyricsOutcome?.document != resolvedDoc) {
+        state = state.copyWith(
+          lyricsOutcome: _withDocument(rawOutcome, resolvedDoc),
+        );
+      }
     }
   }
 

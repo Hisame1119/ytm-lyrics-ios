@@ -463,6 +463,119 @@ void main() {
       );
     },
   );
+
+  test('never enables automatic translation even with legacy SharedPreferences key and switches embedded translation languages cleanly', () async {
+    SharedPreferences.setMockInitialValues({
+      'lyrics_pref_auto_translate_v1': true,
+    });
+
+    final spyTranslator = _SpyLyricsTranslationService();
+    final bilingualProvider = _BilingualLyricsProvider();
+    final spyContainer = ProviderContainer(
+      overrides: [
+        ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+        audioBackendProvider.overrideWithValue(MockAudioBackend()),
+        lyricsRepositoryProvider.overrideWithValue(
+          LyricsRepository(providers: [bilingualProvider]),
+        ),
+        lyricsTranslationServiceProvider.overrideWithValue(spyTranslator),
+      ],
+    );
+    addTearDown(spyContainer.dispose);
+
+    final controller = spyContainer.read(playerControllerProvider.notifier);
+    final settingsNotifier = spyContainer.read(lyricsSettingsProvider.notifier);
+
+    await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+    await _flushMicrotasks();
+
+    expect(spyTranslator.recordedGenerateTranslationFlags, isNotEmpty);
+    expect(
+      spyTranslator.recordedGenerateTranslationFlags,
+      everyElement(isFalse),
+    );
+    expect(
+      spyContainer
+          .read(playerControllerProvider)
+          .lyricsOutcome
+          ?.document
+          .lines
+          .first
+          .translation,
+      'こんにちは',
+    );
+
+    await settingsNotifier.setTargetLanguage(TranslationTargetLanguage.ko);
+    await controller.refreshCurrentLyricsEnhancement();
+    await _flushMicrotasks();
+
+    expect(
+      spyTranslator.recordedGenerateTranslationFlags,
+      everyElement(isFalse),
+    );
+    expect(
+      spyContainer
+          .read(playerControllerProvider)
+          .lyricsOutcome
+          ?.document
+          .lines
+          .first
+          .translation,
+      '안녕하세요',
+    );
+  });
+}
+
+class _SpyLyricsTranslationService extends LyricsTranslationService {
+  _SpyLyricsTranslationService() : super(dio: Dio());
+
+  final List<bool> recordedGenerateTranslationFlags = [];
+
+  @override
+  Future<LyricsDocument> enhanceDocument(
+    LyricsDocument doc, {
+    required TranslationTargetLanguage targetLanguage,
+    bool generateTranslation = true,
+    bool generateTransliteration = true,
+    CancelToken? cancelToken,
+  }) async {
+    recordedGenerateTranslationFlags.add(generateTranslation);
+    return doc;
+  }
+}
+
+class _BilingualLyricsProvider implements LyricsProvider {
+  @override
+  LyricsProviderType get type => LyricsProviderType.unison;
+
+  @override
+  String get displayName => 'Unison';
+
+  @override
+  Future<LyricsDocument?> fetchLyrics(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) async {
+    return LyricsDocument(
+      videoId: query.videoId,
+      title: query.title,
+      artist: query.artist,
+      syncLevel: LyricsSyncLevel.line,
+      source: LyricsProviderType.unison,
+      sourceLanguage: 'en',
+      lines: const [
+        LyricsLine(
+          index: 0,
+          startMs: 0,
+          endMs: 5000,
+          spans: [],
+          text: 'Hello',
+          translation: 'Hello',
+          translationsByLang: {'ja': 'こんにちは', 'ko': '안녕하세요'},
+        ),
+      ],
+    );
+  }
 }
 
 class _HlsWithFallbackYtmApiClient extends _FakeYtmApiClient {

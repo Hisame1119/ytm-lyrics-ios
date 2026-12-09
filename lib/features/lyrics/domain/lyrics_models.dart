@@ -1,3 +1,31 @@
+/// 言語コードを比較・格納用に小文字ハイフン区切りへ正規化する。
+String normalizeLyricsLangCode(String? raw) {
+  if (raw == null) return '';
+  return raw.trim().toLowerCase().replaceAll('_', '-');
+}
+
+String _canonicalLangAlias(String normalized) {
+  switch (normalized) {
+    case 'zh-cn':
+    case 'zh-hans':
+    case 'zh-sg':
+    case 'zh-chs':
+    case 'zh-hans-cn':
+    case 'zh-hans-sg':
+      return 'zh-hans';
+    case 'zh-tw':
+    case 'zh-hant':
+    case 'zh-hk':
+    case 'zh-mo':
+    case 'zh-cht':
+    case 'zh-hant-tw':
+    case 'zh-hant-hk':
+      return 'zh-hant';
+    default:
+      return normalized;
+  }
+}
+
 /// 歌詞データの同期精度レベル。
 enum LyricsSyncLevel {
   syllable(priority: 4, label: '単語・音節同期'),
@@ -182,6 +210,7 @@ class LyricsLine {
     this.isBackgroundVocal = false,
     this.backgroundVocals = const [],
     this.translation,
+    this.translationsByLang = const {},
     this.transliteration,
     this.transliterationSpans = const [],
   });
@@ -195,12 +224,84 @@ class LyricsLine {
   final bool isBackgroundVocal;
   final List<LyricsSpan> backgroundVocals;
   final String? translation;
+  final Map<String, String> translationsByLang;
   final String? transliteration;
   final List<LyricsSpan> transliterationSpans;
 
   bool get hasWordTiming => spans.isNotEmpty;
 
   bool get hasTransliterationTiming => transliterationSpans.isNotEmpty;
+
+  bool get hasEmbeddedTranslation =>
+      (translation != null && translation!.trim().isNotEmpty) ||
+      translationsByLang.values.any((v) => v.trim().isNotEmpty);
+
+  String? resolveEmbeddedTranslation(String preferredLanguageCode) {
+    final normalizedLine = text.trim().toLowerCase();
+    String? cleanIfDistinct(String raw) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty || trimmed.toLowerCase() == normalizedLine) {
+        return null;
+      }
+      return trimmed;
+    }
+
+    if (translationsByLang.isEmpty) {
+      return translation == null ? null : cleanIfDistinct(translation!);
+    }
+
+    final preferred = normalizeLyricsLangCode(preferredLanguageCode);
+    final preferredAlias = _canonicalLangAlias(preferred);
+    final preferredPrimary = preferred.split('-').first;
+
+    String? exactMatch;
+    String? aliasMatch;
+    String? primaryMatch;
+    String? defaultMatch;
+    String? fallbackMatch;
+    var hasPreferredKey = false;
+
+    for (final entry in translationsByLang.entries) {
+      final key = normalizeLyricsLangCode(entry.key);
+      final matchesExact = preferred.isNotEmpty && key == preferred;
+      final matchesAlias =
+          preferred.isNotEmpty && _canonicalLangAlias(key) == preferredAlias;
+      final matchesPrimary =
+          preferredPrimary.isNotEmpty &&
+          key.isNotEmpty &&
+          key.split('-').first == preferredPrimary;
+      if (matchesExact || matchesAlias || matchesPrimary) {
+        hasPreferredKey = true;
+      }
+
+      final candidate = cleanIfDistinct(entry.value);
+      if (candidate == null) {
+        continue;
+      }
+      if (matchesExact) {
+        exactMatch ??= candidate;
+        continue;
+      }
+      if (matchesAlias) {
+        aliasMatch ??= candidate;
+        continue;
+      }
+      if (matchesPrimary) {
+        primaryMatch ??= candidate;
+        continue;
+      }
+      if (key.isEmpty || key == 'und' || key == 'default') {
+        defaultMatch ??= candidate;
+        continue;
+      }
+      fallbackMatch ??= candidate;
+    }
+
+    if (hasPreferredKey) {
+      return exactMatch ?? aliasMatch ?? primaryMatch;
+    }
+    return defaultMatch ?? fallbackMatch;
+  }
 
   String get backgroundText {
     if (backgroundVocals.isEmpty) {
@@ -219,6 +320,8 @@ class LyricsLine {
     bool? isBackgroundVocal,
     List<LyricsSpan>? backgroundVocals,
     String? translation,
+    bool clearTranslation = false,
+    Map<String, String>? translationsByLang,
     String? transliteration,
     List<LyricsSpan>? transliterationSpans,
   }) {
@@ -231,7 +334,8 @@ class LyricsLine {
       agentId: agentId ?? this.agentId,
       isBackgroundVocal: isBackgroundVocal ?? this.isBackgroundVocal,
       backgroundVocals: backgroundVocals ?? this.backgroundVocals,
-      translation: translation ?? this.translation,
+      translation: clearTranslation ? null : (translation ?? this.translation),
+      translationsByLang: translationsByLang ?? this.translationsByLang,
       transliteration: transliteration ?? this.transliteration,
       transliterationSpans: transliterationSpans ?? this.transliterationSpans,
     );
@@ -251,6 +355,7 @@ class LyricsLine {
           isBackgroundVocal == other.isBackgroundVocal &&
           _listEquals(backgroundVocals, other.backgroundVocals) &&
           translation == other.translation &&
+          _mapEquals(translationsByLang, other.translationsByLang) &&
           transliteration == other.transliteration &&
           _listEquals(transliterationSpans, other.transliterationSpans);
 
@@ -265,6 +370,9 @@ class LyricsLine {
     isBackgroundVocal,
     Object.hashAll(backgroundVocals),
     translation,
+    Object.hashAllUnordered([
+      for (final e in translationsByLang.entries) Object.hash(e.key, e.value),
+    ]),
     transliteration,
     Object.hashAll(transliterationSpans),
   );
@@ -281,6 +389,8 @@ class LyricsLine {
       if (backgroundVocals.isNotEmpty)
         'backgroundVocals': [for (final b in backgroundVocals) b.toJson()],
       if (translation != null) 'translation': translation,
+      if (translationsByLang.isNotEmpty)
+        'translationsByLang': translationsByLang,
       if (transliteration != null) 'transliteration': transliteration,
       if (transliterationSpans.isNotEmpty)
         'transliterationSpans': [
@@ -300,9 +410,21 @@ class LyricsLine {
       isBackgroundVocal: json['isBackgroundVocal'] as bool? ?? false,
       backgroundVocals: _parseSpanList(json['backgroundVocals']),
       translation: json['translation'] as String?,
+      translationsByLang: _parseStringMap(json['translationsByLang']),
       transliteration: json['transliteration'] as String?,
       transliterationSpans: _parseSpanList(json['transliterationSpans']),
     );
+  }
+
+  static Map<String, String> _parseStringMap(dynamic raw) {
+    if (raw is! Map) return const {};
+    final result = <String, String>{};
+    for (final entry in raw.entries) {
+      if (entry.key is String && entry.value is String) {
+        result[entry.key as String] = entry.value as String;
+      }
+    }
+    return result;
   }
 
   static List<LyricsSpan> _parseSpanList(dynamic raw) {
@@ -328,6 +450,7 @@ class LyricsDocument {
     this.attribution,
     this.confidence,
     this.defaultOffsetMs = 0,
+    this.sourceLanguage,
   });
 
   final String videoId;
@@ -341,8 +464,48 @@ class LyricsDocument {
   final LyricsAttribution? attribution;
   final String? confidence;
   final int defaultOffsetMs;
+  final String? sourceLanguage;
 
   bool get isDuet => agents.length > 1;
+
+  bool get hasEmbeddedTranslations =>
+      lines.any((line) => line.hasEmbeddedTranslation);
+
+  List<String> get availableTranslationLanguages {
+    final langs = <String>{};
+    for (final line in lines) {
+      for (final key in line.translationsByLang.keys) {
+        final norm = normalizeLyricsLangCode(key);
+        if (norm.isNotEmpty) {
+          langs.add(norm);
+        }
+      }
+    }
+    return langs.toList()..sort();
+  }
+
+  LyricsDocument resolveEmbeddedTranslations(String preferredLanguageCode) {
+    var changed = false;
+    final updatedLines = <LyricsLine>[];
+    for (final line in lines) {
+      final resolved = line.resolveEmbeddedTranslation(preferredLanguageCode);
+      if (resolved != line.translation) {
+        changed = true;
+        updatedLines.add(
+          line.copyWith(
+            translation: resolved,
+            clearTranslation: resolved == null,
+          ),
+        );
+      } else {
+        updatedLines.add(line);
+      }
+    }
+    if (!changed) {
+      return this;
+    }
+    return copyWith(lines: updatedLines);
+  }
 
   int get totalDurationMs {
     if (lines.isEmpty) {
@@ -372,6 +535,7 @@ class LyricsDocument {
     LyricsAttribution? attribution,
     String? confidence,
     int? defaultOffsetMs,
+    String? sourceLanguage,
   }) {
     return LyricsDocument(
       videoId: videoId ?? this.videoId,
@@ -385,6 +549,7 @@ class LyricsDocument {
       attribution: attribution ?? this.attribution,
       confidence: confidence ?? this.confidence,
       defaultOffsetMs: defaultOffsetMs ?? this.defaultOffsetMs,
+      sourceLanguage: sourceLanguage ?? this.sourceLanguage,
     );
   }
 
@@ -403,7 +568,8 @@ class LyricsDocument {
           source == other.source &&
           attribution == other.attribution &&
           confidence == other.confidence &&
-          defaultOffsetMs == other.defaultOffsetMs;
+          defaultOffsetMs == other.defaultOffsetMs &&
+          sourceLanguage == other.sourceLanguage;
 
   @override
   int get hashCode => Object.hash(
@@ -418,6 +584,7 @@ class LyricsDocument {
     attribution,
     confidence,
     defaultOffsetMs,
+    sourceLanguage,
   );
 
   Map<String, dynamic> toJson() {
@@ -433,6 +600,7 @@ class LyricsDocument {
       if (attribution != null) 'attribution': attribution!.toJson(),
       if (confidence != null) 'confidence': confidence,
       if (defaultOffsetMs != 0) 'defaultOffsetMs': defaultOffsetMs,
+      if (sourceLanguage != null) 'sourceLanguage': sourceLanguage,
     };
   }
 
@@ -474,6 +642,7 @@ class LyricsDocument {
           : null,
       confidence: json['confidence'] as String?,
       defaultOffsetMs: (json['defaultOffsetMs'] as num?)?.toInt() ?? 0,
+      sourceLanguage: json['sourceLanguage'] as String?,
     );
   }
 }
@@ -527,6 +696,21 @@ bool _listEquals<T>(List<T> a, List<T> b) {
   }
   for (var i = 0; i < a.length; i++) {
     if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _mapEquals<K, V>(Map<K, V> a, Map<K, V> b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a.length != b.length) {
+    return false;
+  }
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
       return false;
     }
   }

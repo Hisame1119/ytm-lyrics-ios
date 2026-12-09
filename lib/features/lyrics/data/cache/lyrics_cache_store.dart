@@ -20,8 +20,10 @@ class LyricsCacheStore {
     this.maxEntries = 60,
   }) : _prefsFuture = prefsFuture ?? SharedPreferences.getInstance();
 
-  static const String _docPrefix = 'lyrics_doc_cache_v1::';
-  static const String _indexKey = 'lyrics_doc_cache_index_v1';
+  static const String _docPrefix = 'lyrics_doc_cache_v2::';
+  static const String _indexKey = 'lyrics_doc_cache_index_v2';
+  static const String _legacyDocPrefix = 'lyrics_doc_cache_v1::';
+  static const String _legacyIndexKey = 'lyrics_doc_cache_index_v1';
 
   final Future<SharedPreferences> _prefsFuture;
   final int maxEntries;
@@ -126,6 +128,13 @@ class LyricsCacheStore {
         await prefs.remove('$_docPrefix$key');
       }
       await prefs.remove(_indexKey);
+
+      final legacyIndex =
+          prefs.getStringList(_legacyIndexKey) ?? const <String>[];
+      for (final key in legacyIndex) {
+        await prefs.remove('$_legacyDocPrefix$key');
+      }
+      await prefs.remove(_legacyIndexKey);
     } catch (_) {}
   }
 

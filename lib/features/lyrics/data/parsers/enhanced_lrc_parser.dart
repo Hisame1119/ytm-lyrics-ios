@@ -1,5 +1,6 @@
 import '../../domain/lyrics_models.dart';
 import '../../domain/lyrics_time_utils.dart';
+import 'lrc_parser.dart';
 
 /// 拡張 LRC 形式（`[mm:ss.xx] <mm:ss.xx>word ...`）パーサー。
 class EnhancedLrcParser {
@@ -21,6 +22,7 @@ class EnhancedLrcParser {
     required LyricsProviderType source,
     LyricsAttribution? attribution,
     String? confidence,
+    String? preferredLanguage,
   }) {
     final normalized = rawEnhancedLrc
         .replaceAll('\r\n', '\n')
@@ -30,9 +32,11 @@ class EnhancedLrcParser {
     String? parsedTitle;
     String? parsedArtist;
     String? parsedAlbum;
+    String? parsedLanguage;
     var parsedOffsetMs = 0;
 
     final entries = <_EnhancedEntry>[];
+    var order = 0;
 
     for (final rawLine in rawLines) {
       final line = rawLine.trimRight();
@@ -53,6 +57,9 @@ class EnhancedLrcParser {
               if (value.isNotEmpty) parsedArtist = value;
             case 'al':
               if (value.isNotEmpty) parsedAlbum = value;
+            case 'la' || 'lang':
+              final norm = normalizeLyricsLangCode(value);
+              if (norm.isNotEmpty) parsedLanguage = norm;
             case 'offset':
               parsedOffsetMs = int.tryParse(value) ?? parsedOffsetMs;
           }
@@ -62,6 +69,7 @@ class EnhancedLrcParser {
 
       final body = line.replaceAll(_lineTagPattern, '');
       final wordTokens = _parseWordTokens(body);
+      final plainText = body.replaceAll(_wordTagPattern, '').trim();
 
       for (final lineMatch in lineMatches) {
         final lineStartMs = parseTimestampMs(lineMatch.group(1)!);
@@ -71,7 +79,9 @@ class EnhancedLrcParser {
         entries.add(
           _EnhancedEntry(
             startMs: lineStartMs,
+            order: order++,
             body: body.trim(),
+            plainText: plainText,
             tokens: wordTokens,
           ),
         );
@@ -90,67 +100,83 @@ class EnhancedLrcParser {
         attribution: attribution,
         confidence: confidence,
         defaultOffsetMs: parsedOffsetMs,
+        sourceLanguage: parsedLanguage,
       );
     }
 
-    entries.sort((a, b) => a.startMs.compareTo(b.startMs));
+    entries.sort((a, b) {
+      final cmp = a.startMs.compareTo(b.startMs);
+      return cmp != 0 ? cmp : a.order.compareTo(b.order);
+    });
 
-    final builtLines = <LyricsLine>[];
     var hasAnyWordSpans = false;
+    final builtLines = LrcBilingualSupport.buildGroupedLines<_EnhancedEntry>(
+      sortedEntries: entries,
+      startMsOf: (e) => e.startMs,
+      rawTextOf: (e) => e.plainText,
+      preferredLanguage: preferredLanguage,
+      reorderGroup: (unique) {
+        final hasTimed = unique.any((e) => e.tokens.isNotEmpty);
+        if (!hasTimed) return unique;
+        return [
+          for (final item in unique)
+            if (item.tokens.isNotEmpty) item,
+          for (final item in unique)
+            if (item.tokens.isEmpty) item,
+        ];
+      },
+      buildLine:
+          ({
+            required int index,
+            required _EnhancedEntry primary,
+            required int? nextGroupStartMs,
+            required Map<String, String> translationsByLang,
+            required String? translation,
+          }) {
+            final spans = _finalizeSpans(
+              primary.tokens,
+              lineStartMs: primary.startMs,
+              nextLineStartMs: nextGroupStartMs,
+            );
+            if (spans.isNotEmpty) {
+              hasAnyWordSpans = true;
+            }
 
-    for (var i = 0; i < entries.length; i++) {
-      final current = entries[i];
-      final nextLineStart = (i + 1 < entries.length)
-          ? entries[i + 1].startMs
-          : null;
+            final text = spans.isNotEmpty
+                ? spans.map((s) => s.displayText).join().trim()
+                : primary.plainText;
 
-      if (current.body.isEmpty && current.tokens.isEmpty) {
-        continue;
-      }
+            var lineEndMs =
+                (nextGroupStartMs != null &&
+                    nextGroupStartMs >= primary.startMs)
+                ? nextGroupStartMs
+                : primary.startMs + 5000;
+            if (spans.isNotEmpty &&
+                spans.last.endMs > lineEndMs &&
+                nextGroupStartMs == null) {
+              lineEndMs = spans.last.endMs;
+            }
+            if (spans.isNotEmpty &&
+                primary.tokens.lastOrNull?.isEndMarker == true) {
+              final explicitEnd = primary.tokens.last.startMs;
+              if (explicitEnd >= primary.startMs &&
+                  (nextGroupStartMs == null ||
+                      explicitEnd <= nextGroupStartMs)) {
+                lineEndMs = explicitEnd;
+              }
+            }
 
-      final spans = _finalizeSpans(
-        current.tokens,
-        lineStartMs: current.startMs,
-        nextLineStartMs: nextLineStart,
-      );
-      if (spans.isNotEmpty) {
-        hasAnyWordSpans = true;
-      }
-
-      final text = spans.isNotEmpty
-          ? spans.map((s) => s.displayText).join().trim()
-          : current.body.replaceAll(_wordTagPattern, '').trim();
-      if (text.isEmpty) {
-        continue;
-      }
-
-      var lineEndMs =
-          (nextLineStart != null && nextLineStart >= current.startMs)
-          ? nextLineStart
-          : current.startMs + 5000;
-      if (spans.isNotEmpty &&
-          spans.last.endMs > lineEndMs &&
-          nextLineStart == null) {
-        lineEndMs = spans.last.endMs;
-      }
-      if (spans.isNotEmpty && current.tokens.lastOrNull?.isEndMarker == true) {
-        final explicitEnd = current.tokens.last.startMs;
-        if (explicitEnd >= current.startMs &&
-            (nextLineStart == null || explicitEnd <= nextLineStart)) {
-          lineEndMs = explicitEnd;
-        }
-      }
-
-      builtLines.add(
-        LyricsLine(
-          index: builtLines.length,
-          startMs: current.startMs,
-          endMs: lineEndMs,
-          spans: spans,
-          text: text,
-        ),
-      );
-    }
+            return LyricsLine(
+              index: index,
+              startMs: primary.startMs,
+              endMs: lineEndMs,
+              spans: spans,
+              text: text,
+              translation: translation,
+              translationsByLang: translationsByLang,
+            );
+          },
+    );
 
     final syncLevel = builtLines.isEmpty
         ? LyricsSyncLevel.none
@@ -167,6 +193,7 @@ class EnhancedLrcParser {
       attribution: attribution,
       confidence: confidence,
       defaultOffsetMs: parsedOffsetMs,
+      sourceLanguage: parsedLanguage,
     );
   }
 
@@ -279,12 +306,16 @@ class EnhancedLrcParser {
 class _EnhancedEntry {
   const _EnhancedEntry({
     required this.startMs,
+    required this.order,
     required this.body,
+    required this.plainText,
     required this.tokens,
   });
 
   final int startMs;
+  final int order;
   final String body;
+  final String plainText;
   final List<_RawWordToken> tokens;
 }
 

@@ -153,7 +153,7 @@ class _NativeYtmWebViewLoginPageState
   }
 
   Future<String?> _readNativeYouTubeCookies() async {
-    if (!Platform.isIOS) return null;
+    if (!Platform.isIOS && !Platform.isAndroid) return null;
     try {
       return await _cookieChannel.invokeMethod<String>('getYouTubeCookies');
     } catch (_) {

@@ -232,9 +232,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   PageController _obtainArtworkPageController(int currentIndex) {
     final safeIndex = math.max(0, currentIndex);
     final existing = _artworkPageController;
-    if (existing == null) {
+    if (existing == null ||
+        (!existing.hasClients && existing.initialPage != safeIndex)) {
+      existing?.dispose();
       _lastSyncedQueueIndex = safeIndex;
-      final created = PageController(initialPage: safeIndex);
+      final created = PageController(initialPage: safeIndex, keepPage: false);
       _artworkPageController = created;
       return created;
     }
@@ -243,7 +245,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _lastSyncedQueueIndex = safeIndex;
       if (!existing.hasClients) {
         existing.dispose();
-        final recreated = PageController(initialPage: safeIndex);
+        final recreated = PageController(
+          initialPage: safeIndex,
+          keepPage: false,
+        );
         _artworkPageController = recreated;
         return recreated;
       }
@@ -724,7 +729,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                             child: IgnorePointer(
                               ignoring: drawerProgress > 0.05,
                               child: Opacity(
-                                opacity: (1.0 - drawerProgress * 1.15).clamp(
+                                opacity: (1.0 - (drawerProgress / 0.35)).clamp(
                                   0.0,
                                   1.0,
                                 ),
@@ -978,19 +983,33 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           artSize,
           artSize,
         );
-        const endArtRect = Rect.fromLTWH(60.0, 8.0, 40.0, 40.0);
-        final modeArtRect = Rect.lerp(startArtRect, endArtRect, lyricsCurve)!;
-        final modeArtRadius = lerpDouble(18.0, 8.0, lyricsCurve)!;
+        const endArtRect = Rect.fromLTWH(40.0, 6.0, 48.0, 48.0);
+        final modeArtCenter = Offset.lerp(
+          startArtRect.center,
+          endArtRect.center,
+          lyricsCurve,
+        )!;
+        final modeArtSide = lerpDouble(
+          startArtRect.width,
+          endArtRect.width,
+          lyricsCurve,
+        )!;
+        final modeArtRect = Rect.fromCenter(
+          center: modeArtCenter,
+          width: modeArtSide,
+          height: modeArtSide,
+        );
+        final modeArtRadius = lerpDouble(16.0, 9.0, lyricsCurve)!;
         final isModeFlying =
             !widget.hideActiveArtwork &&
             lyricsProgress > 0.0 &&
             lyricsProgress < 1.0;
 
-        final artworkLayerOpacity = (1.0 - (lyricsProgress / 0.55)).clamp(
+        final artworkLayerOpacity = (1.0 - (lyricsProgress / 0.65)).clamp(
           0.0,
           1.0,
         );
-        final lyricsLayerOpacity = ((lyricsProgress - 0.12) / 0.88).clamp(
+        final lyricsLayerOpacity = ((lyricsProgress - 0.15) / 0.70).clamp(
           0.0,
           1.0,
         );
@@ -1034,15 +1053,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                             _buildSwipeableArtworkCarousel(
                               playerState: playerState,
                               artSize: artSize,
-                              borderRadius: 18,
+                              borderRadius: 16,
                               hideCurrentArtwork: lyricsProgress > 0.0,
                             ),
                             if (playerState.errorMessage != null)
                               _buildErrorBanner(playerState),
-                            const Spacer(),
+                            const SizedBox(height: 26),
                             Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
+                                horizontal: 24,
                               ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -1053,14 +1072,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                     track,
                                     centered: false,
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 20),
                                   _buildScrubBar(context, playerState),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: 18),
                                   _buildTransportControls(context, playerState),
-                                  const SizedBox(height: 12),
-                                  _buildBottomActionBar(overlay),
                                 ],
                               ),
+                            ),
+                            const Spacer(),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                              ),
+                              child: _buildBottomActionBar(overlay),
                             ),
                             const SizedBox(height: 10),
                           ],
@@ -1124,6 +1148,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       playerState,
                                       settings,
                                       fadeToolbarWithControls: true,
+                                      controlsBottomInset:
+                                          _lyricsControlsVisible ? 208.0 : 24.0,
                                     ),
                                   ),
                                 ),
@@ -1181,10 +1207,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                         ),
                                         child: Padding(
                                           padding: const EdgeInsets.fromLTRB(
-                                            14,
-                                            18,
-                                            14,
-                                            8,
+                                            24,
+                                            16,
+                                            24,
+                                            10,
                                           ),
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
@@ -1193,12 +1219,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                 context,
                                                 playerState,
                                               ),
+                                              const SizedBox(height: 22),
                                               _buildTransportControls(
                                                 context,
                                                 playerState,
-                                                compact: true,
+                                                appleLyricsStyle: true,
                                               ),
-                                              const SizedBox(height: 6),
+                                              const SizedBox(height: 22),
                                               _buildBottomActionBar(overlay),
                                             ],
                                           ),
@@ -1266,29 +1293,28 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           children: [
             const SizedBox(width: 4),
             SizedBox(
-              width: 48,
-              height: 48,
+              width: 36,
+              height: 44,
               child: IconButton(
                 tooltip: '閉じる',
                 padding: EdgeInsets.zero,
                 onPressed: overlay.collapse,
                 icon: const Icon(
                   Icons.keyboard_arrow_down_rounded,
-                  size: 30,
+                  size: 26,
                   color: Colors.white,
                 ),
               ),
             ),
-            const SizedBox(width: 8),
             Opacity(
               opacity: (widget.hideActiveArtwork || hideArtwork) ? 0.0 : 1.0,
               child: YtmArtwork(
                 artworkUrl: track.artworkUrl,
-                size: 40,
-                borderRadius: BorderRadius.circular(8),
+                size: 48,
+                borderRadius: BorderRadius.circular(9),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: SmoothContentSwitcher(
                 duration: const Duration(milliseconds: 220),
@@ -1303,30 +1329,58 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       track.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontSize: 16,
+                        height: 1.2,
                         fontWeight: FontWeight.w700,
                         color: Colors.white,
                       ),
                     ),
+                    const SizedBox(height: 1),
                     Text(
                       track.artist.isEmpty ? 'YouTube Music' : track.artist,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.72),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontSize: 13.5,
+                        color: Colors.white.withValues(alpha: 0.68),
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-            _buildLikeButton(playerState, controller, track),
-            IconButton(
-              tooltip: '歌詞設定',
-              onPressed: () => unawaited(_showOffsetSheet(context)),
-              icon: const Icon(Icons.tune_rounded, color: Colors.white),
+            const SizedBox(width: 8),
+            _buildLikeButton(
+              playerState,
+              controller,
+              track,
+              frostedCircle: true,
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 8),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 34,
+                  height: 34,
+                ),
+                tooltip: '歌詞設定',
+                onPressed: () => unawaited(_showOffsetSheet(context)),
+                icon: const Icon(
+                  Icons.tune_rounded,
+                  size: 18,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
           ],
         ),
       );
@@ -1335,32 +1389,48 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return SizedBox(
       height: PlayerArtworkLayout.artworkHeaderHeight,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
           children: [
-            _HeaderCircleIconButton(
-              tooltip: '閉じる',
-              onPressed: overlay.collapse,
-              icon: Icons.keyboard_arrow_down_rounded,
-              iconSize: 22,
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: '閉じる',
+                onPressed: overlay.collapse,
+                icon: const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 30,
+                  color: Colors.white,
+                ),
+              ),
             ),
             Expanded(
               child: Center(
                 child: Container(
-                  width: 38,
-                  height: 4.5,
+                  width: 36,
+                  height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.30),
+                    color: Colors.white.withValues(alpha: 0.24),
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
               ),
             ),
-            _HeaderCircleIconButton(
-              tooltip: '歌詞設定',
-              onPressed: () => unawaited(_showOffsetSheet(context)),
-              icon: Icons.tune_rounded,
-              iconSize: 18,
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: '歌詞設定',
+                onPressed: () => unawaited(_showOffsetSheet(context)),
+                icon: Icon(
+                  Icons.tune_rounded,
+                  size: 22,
+                  color: Colors.white.withValues(alpha: 0.88),
+                ),
+              ),
             ),
           ],
         ),
@@ -1484,19 +1554,24 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: centered ? TextAlign.center : TextAlign.start,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontSize: 22,
+                    height: 1.22,
+                    letterSpacing: -0.3,
                     fontWeight: FontWeight.w800,
                     color: Colors.white,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 5),
                 Text(
                   subtitle.isEmpty ? 'YouTube Music' : subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: centered ? TextAlign.center : TextAlign.start,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: Colors.white.withValues(alpha: 0.72)),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontSize: 15,
+                    color: Colors.white.withValues(alpha: 0.70),
+                  ),
                 ),
               ],
             ),
@@ -1510,50 +1585,67 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Widget _buildLikeButton(
     PlayerQueueState playerState,
     dynamic controller,
-    YtmTrack track,
-  ) {
+    YtmTrack track, {
+    bool frostedCircle = false,
+  }) {
+    final iconSwitcher = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 200),
+      switchInCurve: AppMotion.standard,
+      transitionBuilder: (child, animation) {
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
+            child: child,
+          ),
+        );
+      },
+      child: Icon(
+        playerState.isCurrentLiked
+            ? Icons.favorite_rounded
+            : Icons.favorite_border_rounded,
+        key: ValueKey<bool>(playerState.isCurrentLiked),
+        size: frostedCircle ? 18 : 26,
+        color: playerState.isCurrentLiked
+            ? const Color(0xFFFF4D6D)
+            : Colors.white.withValues(alpha: frostedCircle ? 1.0 : 0.88),
+      ),
+    );
+
+    if (!frostedCircle) {
+      return TactileScaleTap(
+        pressedScale: 0.88,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            tooltip: playerState.isCurrentLiked ? 'いいね解除' : 'いいね',
+            onPressed: () => unawaited(controller.toggleLike(track)),
+            icon: iconSwitcher,
+          ),
+        ),
+      );
+    }
+
     return TactileScaleTap(
       pressedScale: 0.88,
       child: Container(
-        width: 36,
-        height: 36,
+        width: 34,
+        height: 34,
         decoration: BoxDecoration(
           color: playerState.isCurrentLiked
-              ? const Color(0xFFFF2D55).withValues(alpha: 0.22)
-              : Colors.white.withValues(alpha: 0.12),
+              ? const Color(0xFFFF2D55).withValues(alpha: 0.24)
+              : Colors.white.withValues(alpha: 0.14),
           shape: BoxShape.circle,
         ),
         child: IconButton(
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
           tooltip: playerState.isCurrentLiked ? 'いいね解除' : 'いいね',
           onPressed: () => unawaited(controller.toggleLike(track)),
-          icon: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: AppMotion.standard,
-            transitionBuilder: (child, animation) {
-              return FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(
-                  scale: Tween<double>(
-                    begin: 0.72,
-                    end: 1.0,
-                  ).animate(animation),
-                  child: child,
-                ),
-              );
-            },
-            child: Icon(
-              playerState.isCurrentLiked
-                  ? Icons.favorite_rounded
-                  : Icons.favorite_border_rounded,
-              key: ValueKey<bool>(playerState.isCurrentLiked),
-              size: 19,
-              color: playerState.isCurrentLiked
-                  ? const Color(0xFFFF4D6D)
-                  : Colors.white,
-            ),
-          ),
+          icon: iconSwitcher,
         ),
       ),
     );
@@ -1609,6 +1701,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     PlayerQueueState playerState,
     LyricsSettingsState settings, {
     required bool fadeToolbarWithControls,
+    double controlsBottomInset = 24.0,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
@@ -1690,6 +1783,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 showTranslation: settings.showTranslation,
                 showTransliteration: settings.showTransliteration,
                 lowPowerMode: settings.lowPowerMode,
+                controlsBottomInset: controlsBottomInset,
                 onSeekToMs: (ms) {
                   _revealLyricsControls();
                   unawaited(controller.seekToMs(ms));
@@ -1718,82 +1812,85 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final controller = ref.read(playerControllerProvider.notifier);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
-      child: Row(
-        children: [
-          Flexible(
-            child: Tooltip(
-              message: '${doc.source.displayName}・${doc.syncLevel.label}',
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      doc.syncLevel == LyricsSyncLevel.syllable
-                          ? Icons.graphic_eq_rounded
-                          : Icons.subtitles_rounded,
-                      size: 14,
-                      color: Colors.white70,
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        doc.source.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.white70,
+      padding: const EdgeInsets.fromLTRB(18, 2, 18, 2),
+      child: SizedBox(
+        height: 30,
+        child: Row(
+          children: [
+            Flexible(
+              child: Tooltip(
+                message: '${doc.source.displayName}・${doc.syncLevel.label}',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        doc.syncLevel == LyricsSyncLevel.syllable
+                            ? Icons.graphic_eq_rounded
+                            : Icons.subtitles_rounded,
+                        size: 13,
+                        color: Colors.white70,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          doc.source.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: Colors.white70,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          const Spacer(),
-          _PlayerToolbarIcon(
-            icon: Icons.translate_rounded,
-            tooltip: '対訳',
-            active: settings.showTranslation,
-            onPressed: () {
-              settingsNotifier.toggleTranslation();
-              unawaited(controller.refreshCurrentLyricsEnhancement());
-            },
-          ),
-          _PlayerToolbarIcon(
-            icon: Icons.abc_rounded,
-            tooltip: '読み・ローマ字',
-            active: settings.showTransliteration,
-            onPressed: () {
-              settingsNotifier.toggleTransliteration();
-              unawaited(controller.refreshCurrentLyricsEnhancement());
-            },
-          ),
-          _PlayerToolbarIcon(
-            icon: Icons.eco_rounded,
-            tooltip: '省電力モード',
-            active: settings.lowPowerMode,
-            onPressed: settingsNotifier.toggleLowPowerMode,
-          ),
-          _PlayerToolbarIcon(
-            icon: Icons.refresh_rounded,
-            tooltip: '再取得',
-            active: false,
-            onPressed: playerState.isLoadingLyrics
-                ? null
-                : () => unawaited(controller.retryCurrentLyrics()),
-          ),
-        ],
+            const Spacer(),
+            _PlayerToolbarIcon(
+              icon: Icons.translate_rounded,
+              tooltip: '対訳',
+              active: settings.showTranslation,
+              onPressed: () {
+                settingsNotifier.toggleTranslation();
+                unawaited(controller.refreshCurrentLyricsEnhancement());
+              },
+            ),
+            _PlayerToolbarIcon(
+              icon: Icons.abc_rounded,
+              tooltip: '読み・ローマ字',
+              active: settings.showTransliteration,
+              onPressed: () {
+                settingsNotifier.toggleTransliteration();
+                unawaited(controller.refreshCurrentLyricsEnhancement());
+              },
+            ),
+            _PlayerToolbarIcon(
+              icon: Icons.eco_rounded,
+              tooltip: '省電力モード',
+              active: settings.lowPowerMode,
+              onPressed: settingsNotifier.toggleLowPowerMode,
+            ),
+            _PlayerToolbarIcon(
+              icon: Icons.refresh_rounded,
+              tooltip: '再取得',
+              active: false,
+              onPressed: playerState.isLoadingLyrics
+                  ? null
+                  : () => unawaited(controller.retryCurrentLyrics()),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1868,7 +1965,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               top: safePadding.top,
               height: 60,
               child: Opacity(
-                opacity: v,
+                opacity: ((v - 0.45) / 0.55).clamp(0.0, 1.0),
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: _closeDrawer,
@@ -2132,13 +2229,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return Column(
       children: [
         quickControls,
+        const Divider(height: 1, color: Colors.white10),
         Expanded(
           child: ListView.builder(
             padding: EdgeInsets.fromLTRB(
               0,
-              4,
+              6,
               0,
-              math.max(16.0, safePadding.bottom + 12.0),
+              math.max(24.0, safePadding.bottom + 24.0),
             ),
             itemCount: queue.length,
             itemBuilder: (context, index) {
@@ -2270,29 +2368,134 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     BuildContext context,
     PlayerQueueState playerState, {
     bool compact = false,
+    bool appleLyricsStyle = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
-    final playSize = compact ? 46.0 : 56.0;
-    final playIconSize = compact ? 28.0 : 34.0;
-    final skipIconSize = compact ? 28.0 : 32.0;
+    final showLoading = playerState.isLoadingStream && !playerState.isPlaying;
+
+    Widget buildPlayPauseSwitcher({
+      required double iconSize,
+      required double spinnerSize,
+      required Color color,
+    }) {
+      return AnimatedSwitcher(
+        duration: const Duration(milliseconds: 160),
+        switchInCurve: AppMotion.standard,
+        switchOutCurve: const Threshold(1.0),
+        transitionBuilder: (child, animation) {
+          return FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.78, end: 1.0).animate(animation),
+              child: child,
+            ),
+          );
+        },
+        child: showLoading
+            ? SizedBox(
+                key: const ValueKey('fs_loading'),
+                width: spinnerSize,
+                height: spinnerSize,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.6,
+                  color: color,
+                ),
+              )
+            : Icon(
+                playerState.isPlaying
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded,
+                key: ValueKey<bool>(playerState.isPlaying),
+                size: iconSize,
+                color: color,
+              ),
+      );
+    }
+
+    if (appleLyricsStyle) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 296),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              SizedBox(
+                width: 52,
+                height: 52,
+                child: IconButton(
+                  tooltip: '前の曲',
+                  padding: EdgeInsets.zero,
+                  onPressed: () => unawaited(controller.skipToPrevious()),
+                  icon: const Icon(
+                    Icons.skip_previous_rounded,
+                    size: 40,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              TactileScaleTap(
+                pressedScale: 0.90,
+                child: SizedBox(
+                  width: 56,
+                  height: 56,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: playerState.isPlaying ? '一時停止' : '再生',
+                    onPressed: () => unawaited(controller.togglePlayPause()),
+                    icon: buildPlayPauseSwitcher(
+                      iconSize: 52,
+                      spinnerSize: 30,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 52,
+                height: 52,
+                child: IconButton(
+                  tooltip: '次の曲',
+                  padding: EdgeInsets.zero,
+                  onPressed: () => unawaited(controller.skipToNext()),
+                  icon: const Icon(
+                    Icons.skip_next_rounded,
+                    size: 40,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final playSize = compact ? 58.0 : 72.0;
+    final playIconSize = compact ? 32.0 : 40.0;
+    final skipIconSize = compact ? 30.0 : 38.0;
 
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         _FrostedTransportToggleButton(
           tooltip: 'シャッフル',
           icon: Icons.shuffle_rounded,
-          iconSize: compact ? 19 : 22,
+          iconSize: compact ? 20 : 24,
           active: playerState.shuffle,
           onPressed: controller.toggleShuffle,
         ),
-        IconButton(
-          tooltip: '前の曲',
-          onPressed: () => unawaited(controller.skipToPrevious()),
-          icon: Icon(
-            Icons.skip_previous_rounded,
-            size: skipIconSize,
-            color: Colors.white,
+        SizedBox(
+          width: 52,
+          height: 52,
+          child: IconButton(
+            padding: EdgeInsets.zero,
+            tooltip: '前の曲',
+            onPressed: () => unawaited(controller.skipToPrevious()),
+            icon: Icon(
+              Icons.skip_previous_rounded,
+              size: skipIconSize,
+              color: Colors.white,
+            ),
           ),
         ),
         TactileScaleTap(
@@ -2308,50 +2511,26 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 shape: const CircleBorder(),
               ),
               onPressed: () => unawaited(controller.togglePlayPause()),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 160),
-                switchInCurve: AppMotion.standard,
-                switchOutCurve: const Threshold(0.0),
-                transitionBuilder: (child, animation) {
-                  return FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(
-                        begin: 0.78,
-                        end: 1.0,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  );
-                },
-                child: (playerState.isLoadingStream && !playerState.isPlaying)
-                    ? const SizedBox(
-                        key: ValueKey('fs_loading'),
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.black,
-                        ),
-                      )
-                    : Icon(
-                        playerState.isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        key: ValueKey<bool>(playerState.isPlaying),
-                        size: playIconSize,
-                      ),
+              child: buildPlayPauseSwitcher(
+                iconSize: playIconSize,
+                spinnerSize: compact ? 22 : 26,
+                color: Colors.black,
               ),
             ),
           ),
         ),
-        IconButton(
-          tooltip: '次の曲',
-          onPressed: () => unawaited(controller.skipToNext()),
-          icon: Icon(
-            Icons.skip_next_rounded,
-            size: skipIconSize,
-            color: Colors.white,
+        SizedBox(
+          width: 52,
+          height: 52,
+          child: IconButton(
+            padding: EdgeInsets.zero,
+            tooltip: '次の曲',
+            onPressed: () => unawaited(controller.skipToNext()),
+            icon: Icon(
+              Icons.skip_next_rounded,
+              size: skipIconSize,
+              color: Colors.white,
+            ),
           ),
         ),
         _FrostedTransportToggleButton(
@@ -2359,44 +2538,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           icon: playerState.repeatMode == PlayerRepeatMode.one
               ? Icons.repeat_one_rounded
               : Icons.repeat_rounded,
-          iconSize: compact ? 19 : 22,
+          iconSize: compact ? 20 : 24,
           active: playerState.repeatMode != PlayerRepeatMode.off,
           onPressed: controller.cycleRepeatMode,
         ),
       ],
-    );
-  }
-}
-
-class _HeaderCircleIconButton extends StatelessWidget {
-  const _HeaderCircleIconButton({
-    required this.tooltip,
-    required this.onPressed,
-    required this.icon,
-    required this.iconSize,
-  });
-
-  final String tooltip;
-  final VoidCallback onPressed;
-  final IconData icon;
-  final double iconSize;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.10),
-        shape: BoxShape.circle,
-      ),
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: Icon(icon, size: iconSize, color: Colors.white),
-      ),
     );
   }
 }
@@ -2418,30 +2564,37 @@ class _FrostedTransportToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 38,
-      height: 38,
-      decoration: BoxDecoration(
-        color: active
-            ? Colors.white.withValues(alpha: 0.18)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(999),
-        border: active
-            ? Border.all(color: Colors.white.withValues(alpha: 0.24))
-            : null,
-      ),
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: Icon(
-          icon,
-          size: iconSize,
-          color: active
-              ? const Color(0xFFFF4D6D)
-              : Colors.white.withValues(alpha: 0.72),
-        ),
+    return SizedBox(
+      width: 44,
+      height: 44,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+            tooltip: tooltip,
+            onPressed: onPressed,
+            icon: Icon(
+              icon,
+              size: iconSize,
+              color: active
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.55),
+            ),
+          ),
+          if (active)
+            const Positioned(
+              bottom: 3,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+                child: SizedBox(width: 4, height: 4),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -2639,25 +2792,24 @@ class _BottomActionIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      width: 46,
+      height: 36,
       decoration: BoxDecoration(
         color: active
-            ? Colors.white.withValues(alpha: 0.24)
-            : Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: active
-              ? Colors.white.withValues(alpha: 0.38)
-              : Colors.white.withValues(alpha: 0.12),
-        ),
+            ? Colors.white.withValues(alpha: 0.22)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
       ),
       child: IconButton(
         key: buttonKey,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 46, height: 36),
         tooltip: tooltip,
         onPressed: onPressed,
         icon: Icon(
           icon,
-          size: 22,
-          color: active ? Colors.white : Colors.white.withValues(alpha: 0.80),
+          size: 26,
+          color: active ? Colors.white : Colors.white.withValues(alpha: 0.62),
         ),
       ),
     );
@@ -2682,13 +2834,13 @@ class _PlayerToolbarIcon extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(left: 4),
       child: Container(
-        width: 34,
-        height: 34,
+        width: 30,
+        height: 28,
         decoration: BoxDecoration(
           color: active
-              ? Colors.white.withValues(alpha: 0.24)
-              : Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
+              ? Colors.white.withValues(alpha: 0.22)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
         ),
         child: IconButton(
           padding: EdgeInsets.zero,
@@ -2696,8 +2848,8 @@ class _PlayerToolbarIcon extends StatelessWidget {
           onPressed: onPressed,
           icon: Icon(
             icon,
-            size: 18,
-            color: active ? Colors.white : Colors.white.withValues(alpha: 0.72),
+            size: 16,
+            color: active ? Colors.white : Colors.white.withValues(alpha: 0.68),
           ),
         ),
       ),

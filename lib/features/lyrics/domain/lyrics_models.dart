@@ -236,7 +236,10 @@ class LyricsLine {
       (translation != null && translation!.trim().isNotEmpty) ||
       translationsByLang.values.any((v) => v.trim().isNotEmpty);
 
-  String? resolveEmbeddedTranslation(String preferredLanguageCode) {
+  String? resolveEmbeddedTranslation(
+    String preferredLanguageCode, {
+    bool allowForeignFallback = true,
+  }) {
     final normalizedLine = text.trim().toLowerCase();
     String? cleanIfDistinct(String raw) {
       final trimmed = raw.trim();
@@ -297,7 +300,7 @@ class LyricsLine {
       fallbackMatch ??= candidate;
     }
 
-    if (hasPreferredKey) {
+    if (hasPreferredKey || !allowForeignFallback) {
       return exactMatch ?? aliasMatch ?? primaryMatch;
     }
     return defaultMatch ?? fallbackMatch;
@@ -485,10 +488,33 @@ class LyricsDocument {
   }
 
   LyricsDocument resolveEmbeddedTranslations(String preferredLanguageCode) {
+    final preferred = normalizeLyricsLangCode(preferredLanguageCode);
+    final preferredPrimary = preferred.split('-').first;
+    final docPrimary = sourceLanguage == null
+        ? ''
+        : normalizeLyricsLangCode(sourceLanguage!).split('-').first;
+    var isSameAsPreferred =
+        preferredPrimary.isNotEmpty && docPrimary == preferredPrimary;
+    if (!isSameAsPreferred && preferredPrimary == 'ja') {
+      final nonEmpty = lines.where((l) => l.text.trim().isNotEmpty).toList();
+      if (nonEmpty.isNotEmpty) {
+        final kanaPattern = RegExp(r'[\u3040-\u309F\u30A0-\u30FF]');
+        final jaCount = nonEmpty
+            .where((l) => kanaPattern.hasMatch(l.text))
+            .length;
+        if (jaCount * 2 >= nonEmpty.length) {
+          isSameAsPreferred = true;
+        }
+      }
+    }
+
     var changed = false;
     final updatedLines = <LyricsLine>[];
     for (final line in lines) {
-      final resolved = line.resolveEmbeddedTranslation(preferredLanguageCode);
+      final resolved = line.resolveEmbeddedTranslation(
+        preferredLanguageCode,
+        allowForeignFallback: !isSameAsPreferred,
+      );
       if (resolved != line.translation) {
         changed = true;
         updatedLines.add(

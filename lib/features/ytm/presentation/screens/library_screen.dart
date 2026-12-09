@@ -60,7 +60,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       }
       await ref.read(playerControllerProvider.notifier).playLocalDemo(demo);
       if (mounted) {
-        ref.read(playerOverlayControllerProvider).expand();
+        ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
       }
     } catch (e) {
       if (mounted) {
@@ -82,7 +82,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (playable.isEmpty) return;
     final queue = shuffle ? ([...playable]..shuffle()) : playable;
     unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
-    ref.read(playerOverlayControllerProvider).expand();
+    ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
   }
 
   @override
@@ -717,7 +717,11 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
             );
             ref
                 .read(playerOverlayControllerProvider)
-                .expand(fromArtworkRect: rect, fromRadius: 12.0);
+                .expand(
+                  fromArtworkRect: rect,
+                  fromRadius: 12.0,
+                  showLyrics: false,
+                );
           }
         },
         child: Column(

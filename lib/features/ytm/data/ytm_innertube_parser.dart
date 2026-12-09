@@ -868,7 +868,10 @@ class YtmInnerTubeParser {
     for (final segment in segments) {
       final parts = segment.split(RegExp(r'\s*[•·・|]\s*'));
       for (final p in parts) {
-        final trimmed = p.trim();
+        final trimmed = p.trim().replaceAll(
+          RegExp(r'^[\s、,・･•·|]+|[\s、,・･•·|]+$'),
+          '',
+        );
         if (trimmed.isEmpty ||
             RegExp(r'^[\s、,&・･•·|/\-]+$').hasMatch(trimmed)) {
           continue;
@@ -906,6 +909,7 @@ class YtmInnerTubeParser {
   static bool _looksLikeViewCountOrYear(String token) {
     final lower = token.toLowerCase();
     if (lower.contains('再生') ||
+        lower.contains('視聴') ||
         lower.contains('view') ||
         lower.contains('plays') ||
         lower.contains('subscribers')) {

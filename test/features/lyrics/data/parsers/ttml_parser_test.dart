@@ -289,10 +289,60 @@ void main() {
       expect(jaDoc.lines[0].translation, 'とても恥ずかしい');
       expect(jaDoc.lines[1].translation, '日本語訳');
 
-      // Absent preferred language (ko) falls back to non-identical embedded translation
+      // Same sourceLanguage (ko) with no ko translation does not fall back to foreign (ja/en)
       final koDoc = doc.resolveEmbeddedTranslations('ko');
-      expect(koDoc.lines[0].translation, 'とても恥ずかしい');
-      expect(koDoc.lines[1].translation, 'English line');
+      expect(koDoc.lines[0].translation, isNull);
+      expect(koDoc.lines[1].translation, isNull);
+    });
+
+    test('keeps Japanese lyrics clean of foreign embedded translations when ja is requested', () {
+      const jaTtml = '''
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xml:lang="ja">
+  <head>
+    <metadata>
+      <iTunesMetadata>
+        <translations>
+          <translation type="subtitle" xml:lang="en">
+            <text for="L1">Into the light</text>
+          </translation>
+          <translation type="subtitle" xml:lang="ko">
+            <text for="L1">빛 속으로</text>
+          </translation>
+        </translations>
+      </iTunesMetadata>
+    </metadata>
+  </head>
+  <body>
+    <div>
+      <p begin="00:01.000" end="00:04.000" itunes:key="L1">
+        <span begin="00:01.000" end="00:04.000">光の中へ</span>
+      </p>
+    </div>
+  </body>
+</tt>
+''';
+
+      final doc = parser.parse(
+        jaTtml,
+        query: baseQuery,
+        source: LyricsProviderType.unison,
+      );
+
+      expect(
+        doc.resolveEmbeddedTranslations('ja').lines[0].translation,
+        isNull,
+      );
+      expect(
+        doc.resolveEmbeddedTranslations('ko').lines[0].translation,
+        '빛 속으로',
+      );
+      expect(
+        doc.resolveEmbeddedTranslations('en').lines[0].translation,
+        'Into the light',
+      );
     });
 
     test('keeps inline x-translation spans separate by xml:lang and matches sibling p translations with #for', () {

@@ -119,60 +119,50 @@ class _FrameTimingOverlayState extends ConsumerState<FrameTimingOverlay> {
     return IgnorePointer(
       child: SafeArea(
         child: Align(
-          alignment: Alignment.topRight,
+          alignment: Alignment.topCenter,
           child: Padding(
-            padding: const EdgeInsets.only(top: 8, right: 10),
+            padding: const EdgeInsets.only(top: 1),
             child: DecoratedBox(
               key: const Key('frame_timing_overlay_pill'),
               decoration: BoxDecoration(
-                color: const Color(0xCC0D0E14),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: statusColor.withValues(alpha: 0.45)),
+                color: const Color(0xBD0D0E14),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: statusColor.withValues(alpha: 0.45),
+                  width: 0.8,
+                ),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: DefaultTextStyle(
                   style: const TextStyle(
-                    fontSize: 11,
-                    height: 1.25,
+                    fontSize: 9.5,
+                    height: 1.15,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,
                     fontFeatures: [FontFeature.tabularFigures()],
                     decoration: TextDecoration.none,
                   ),
-                  child: Column(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: statusColor,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            '${metrics.fps.toStringAsFixed(1)} FPS',
-                            style: TextStyle(color: statusColor),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'UI ${metrics.avgBuildMs.toStringAsFixed(1)}ms  '
-                        'GPU ${metrics.avgRasterMs.toStringAsFixed(1)}ms',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Colors.white70,
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: statusColor,
                         ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '${metrics.fps.toStringAsFixed(1)} FPS',
+                        style: TextStyle(color: statusColor),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${metrics.avgBuildMs.toStringAsFixed(1)}/${metrics.avgRasterMs.toStringAsFixed(1)}ms',
+                        style: const TextStyle(color: Colors.white70),
                       ),
                     ],
                   ),

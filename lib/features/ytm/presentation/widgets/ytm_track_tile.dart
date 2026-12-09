@@ -227,7 +227,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
       if (widget.openPlayerOnPlay) {
         ref
             .read(playerOverlayControllerProvider)
-            .expand(fromArtworkRect: rect, fromRadius: 8.0);
+            .expand(fromArtworkRect: rect, fromRadius: 8.0, showLyrics: false);
       }
     }
   }

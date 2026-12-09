@@ -872,4 +872,54 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'artwork pager keeps swiped track after lyrics toggle and home track tap always opens artwork mode',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      final ytmClient = _WidgetTestYtmClient();
+      await tester.pumpWidget(_buildTestApp(backend, ytmClient: ytmClient));
+      await _pumpFrames(tester);
+
+      // 1曲目を開き、横スワイプで2曲目（Dawn Horizon）へ移動
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      final pagerFinder = find.byKey(const Key('player_artwork_pageview'));
+      expect(pagerFinder, findsOneWidget);
+      await tester.fling(pagerFinder, const Offset(-260, 0), 900);
+      await _pumpFrames(tester, count: 10);
+      expect(find.text('Dawn Horizon'), findsWidgets);
+
+      // 歌詞ON -> 歌詞OFF 後も PageView は 2曲目（index 1）を指し続ける
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsNothing);
+      final restoredPager = tester.widget<PageView>(pagerFinder);
+      expect(restoredPager.controller?.page?.round(), 1);
+
+      // 歌詞ON状態のままホームへ閉じ、別曲タップ時はジャケット画面（歌詞OFF）で開く
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      await tester.tap(find.byTooltip('閉じる'));
+      await _pumpFrames(tester, count: 10);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

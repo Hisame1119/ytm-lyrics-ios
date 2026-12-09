@@ -728,6 +728,76 @@ void main() {
         'token_command_2',
       );
     });
+
+    test('parseWatchNext strips Japanese 視聴 counts and trailing punctuation dots from queue metadata', () {
+      final watchNextJson = {
+        'contents': {
+          'singleColumnMusicWatchNextResultsRenderer': {
+            'tabbedRenderer': {
+              'watchNextTabbedResultsRenderer': {
+                'tabs': [
+                  {
+                    'tabRenderer': {
+                      'content': {
+                        'musicQueueRenderer': {
+                          'content': {
+                            'playlistPanelRenderer': {
+                              'contents': [
+                                {
+                                  'playlistPanelVideoRenderer': {
+                                    'videoId': 'vid_watch_1',
+                                    'title': {
+                                      'runs': [
+                                        {'text': 'HELP!!'},
+                                      ],
+                                    },
+                                    'longBylineText': {
+                                      'runs': [
+                                        {'text': 'シズキ トア SHIZUKI TOA'},
+                                        {'text': ' • '},
+                                        {'text': '88万回視聴'},
+                                      ],
+                                    },
+                                    'lengthText': {'simpleText': '3:08'},
+                                  },
+                                },
+                                {
+                                  'playlistPanelVideoRenderer': {
+                                    'videoId': 'vid_watch_2',
+                                    'title': {
+                                      'runs': [
+                                        {'text': 'ただ風を追いかけて'},
+                                      ],
+                                    },
+                                    'longBylineText': {
+                                      'runs': [
+                                        {'text': 'ロビン・'},
+                                      ],
+                                    },
+                                    'lengthText': {'simpleText': '2:04'},
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+
+      final res = YtmInnerTubeParser.parseWatchNext(watchNextJson);
+      expect(res.queue, hasLength(2));
+      expect(res.queue[0].artist, 'シズキ トア SHIZUKI TOA');
+      expect(res.queue[0].album, isNull);
+      expect(res.queue[1].artist, 'ロビン');
+      expect(res.queue[1].album, isNull);
+    });
   });
 
   group('Artwork URL sizing & ytimg letterbox detection', () {

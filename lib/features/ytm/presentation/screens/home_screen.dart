@@ -673,7 +673,11 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   );
                   ref
                       .read(playerOverlayControllerProvider)
-                      .expand(fromArtworkRect: rect, fromRadius: 10.0);
+                      .expand(
+                        fromArtworkRect: rect,
+                        fromRadius: 10.0,
+                        showLyrics: false,
+                      );
                 }
               },
               child: LayoutBuilder(

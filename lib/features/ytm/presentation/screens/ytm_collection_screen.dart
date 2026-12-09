@@ -101,7 +101,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     if (playable.isEmpty) return;
     final queue = shuffle ? ([...playable]..shuffle()) : playable;
     unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
-    ref.read(playerOverlayControllerProvider).expand();
+    ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
   }
 
   @override

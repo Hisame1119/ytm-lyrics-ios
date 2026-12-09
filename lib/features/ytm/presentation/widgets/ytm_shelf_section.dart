@@ -208,7 +208,11 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
               if (widget.openPlayerOnPlay) {
                 ref
                     .read(playerOverlayControllerProvider)
-                    .expand(fromArtworkRect: rect, fromRadius: 12.0);
+                    .expand(
+                      fromArtworkRect: rect,
+                      fromRadius: 12.0,
+                      showLyrics: false,
+                    );
               }
               widget.onTrackPlayed?.call();
             }

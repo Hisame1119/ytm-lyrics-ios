@@ -23,6 +23,7 @@ class LyricsView extends StatefulWidget {
     this.showTranslation = true,
     this.showTransliteration = true,
     this.lowPowerMode = false,
+    this.controlsBottomInset = 24.0,
     this.onSeekToMs,
     this.onRetryFetch,
   });
@@ -33,6 +34,7 @@ class LyricsView extends StatefulWidget {
   final bool showTranslation;
   final bool showTransliteration;
   final bool lowPowerMode;
+  final double controlsBottomInset;
   final ValueChanged<int>? onSeekToMs;
   final VoidCallback? onRetryFetch;
 
@@ -361,39 +363,48 @@ class _LyricsViewState extends State<LyricsView> {
             ? constraints.maxHeight
             : 600.0;
         final topPad = (viewportHeight * 0.20).clamp(28.0, 140.0);
-        final bottomPad = (viewportHeight * 0.34).clamp(84.0, 220.0);
+        final bottomPad = math.max(
+          (viewportHeight * 0.34).clamp(84.0, 220.0),
+          widget.controlsBottomInset + 48.0,
+        );
 
         return Stack(
           children: [
             ShaderMask(
               blendMode: BlendMode.dstIn,
               shaderCallback: (Rect rect) {
-                // Better Lyrics (--blyrics-gradient-stops) 準拠の上下アルファフェード
-                return const LinearGradient(
+                final h = math.max(rect.height, 1.0);
+                final bottomClearStop = ((h - widget.controlsBottomInset) / h)
+                    .clamp(0.42, 0.995);
+                final fadeBegin = math.max(0.22, bottomClearStop - 0.12);
+                final mid1 = fadeBegin + (bottomClearStop - fadeBegin) * 0.35;
+                final mid2 = fadeBegin + (bottomClearStop - fadeBegin) * 0.70;
+                // Better Lyrics 準拠の上端フェード + 操作バー上端での完全フェードアウト
+                return LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [
+                  colors: const [
                     Color(0x00FFFFFF),
                     Color(0x1EFFFFFF),
                     Color(0x6BFFFFFF),
                     Color(0xC2FFFFFF),
                     Color(0xFFFFFFFF),
                     Color(0xFFFFFFFF),
-                    Color(0xC2FFFFFF),
-                    Color(0x6BFFFFFF),
-                    Color(0x1EFFFFFF),
+                    Color(0xA6FFFFFF),
+                    Color(0x38FFFFFF),
+                    Color(0x00FFFFFF),
                     Color(0x00FFFFFF),
                   ],
                   stops: [
                     0.0,
-                    0.025,
-                    0.06,
+                    0.02,
+                    0.05,
+                    0.075,
                     0.10,
-                    0.14,
-                    0.85,
-                    0.90,
-                    0.94,
-                    0.975,
+                    fadeBegin,
+                    mid1,
+                    mid2,
+                    bottomClearStop,
                     1.0,
                   ],
                 ).createShader(rect);
@@ -516,10 +527,12 @@ class _LyricsViewState extends State<LyricsView> {
                 ),
               ),
             ),
-            Positioned(
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
               left: 0,
               right: 0,
-              bottom: 18,
+              bottom: widget.controlsBottomInset + 12.0,
               child: ValueListenableBuilder<bool>(
                 valueListenable: _userScrollingNotifier,
                 builder: (context, isUserScrolling, _) {

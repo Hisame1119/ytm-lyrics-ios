@@ -48,6 +48,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   int _lastStatePositionSyncMs = -1000;
   int _expectedDurationMs = 0;
   bool _suppressBackendEvents = false;
+  bool _awaitingInitialPlayback = false;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
@@ -81,7 +82,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _stateSub = _backend.stateStream.listen((backendState) {
       if (!ref.mounted || _suppressBackendEvents) return;
       final isError = backendState.status == PlayerPlaybackStatus.error;
-      final isLoading = backendState.status == PlayerPlaybackStatus.loading;
+      if (backendState.status == PlayerPlaybackStatus.playing || isError) {
+        _awaitingInitialPlayback = false;
+      }
+      final keepInitialLoading =
+          _awaitingInitialPlayback &&
+          (backendState.status == PlayerPlaybackStatus.paused ||
+              backendState.status == PlayerPlaybackStatus.idle);
+      final effectiveStatus = keepInitialLoading
+          ? PlayerPlaybackStatus.loading
+          : backendState.status;
+      final isLoading =
+          keepInitialLoading ||
+          backendState.status == PlayerPlaybackStatus.loading;
       final trackRoundedMs = (state.currentTrack?.durationSeconds ?? 0) * 1000;
       final isCoarseTrackPlaceholder =
           trackRoundedMs > 0 &&
@@ -97,7 +110,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
             );
 
       state = state.copyWith(
-        status: backendState.status,
+        status: effectiveStatus,
         isLoadingStream: isLoading,
         durationMs: reconciledDurationMs > 0
             ? reconciledDurationMs
@@ -238,6 +251,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _streamRecoveryAttempts = 0;
     _recoveringStream = false;
     _suppressBackendEvents = true;
+    _awaitingInitialPlayback = true;
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _activeStreamInfo = null;
     _rawLyricsOutcome = null;
@@ -320,6 +334,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _streamRecoveryAttempts = 0;
     _recoveringStream = false;
     _suppressBackendEvents = true;
+    _awaitingInitialPlayback = true;
     _expectedDurationMs = 0;
     _activeStreamInfo = null;
     _activeOverrideUrl = demo.manifest.audioPath;
@@ -431,6 +446,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 再生・一時停止を切り替える（ストリーム期限切れ時は自動再解決）。
   Future<void> togglePlayPause() async {
     if (state.isPlaying) {
+      _awaitingInitialPlayback = false;
       await _backend.pause();
       return;
     }
@@ -447,6 +463,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
 
+    _awaitingInitialPlayback = true;
     await _backend.play();
   }
 
@@ -477,6 +494,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     final nextIndex = _resolveNextIndex(fromCompletion: fromCompletion);
     if (nextIndex == null) {
+      _awaitingInitialPlayback = false;
       await _backend.pause();
       return;
     }
@@ -697,6 +715,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         if (!ref.mounted || generation != _playbackGeneration) return;
         if (streamInfo == null) {
           _suppressBackendEvents = false;
+          _awaitingInitialPlayback = false;
           state = state.copyWith(
             status: PlayerPlaybackStatus.error,
             isLoadingStream: false,
@@ -716,6 +735,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       if (!ref.mounted || generation != _playbackGeneration) return;
+      _awaitingInitialPlayback = true;
       _suppressBackendEvents = false;
       await _backend.setVolume(state.volume);
       await _backend.setAudioSource(
@@ -735,6 +755,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } on DioException catch (e) {
       if (generation == _playbackGeneration) {
         _suppressBackendEvents = false;
+        _awaitingInitialPlayback = false;
       }
       if (e.type == DioExceptionType.cancel ||
           !ref.mounted ||
@@ -749,6 +770,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (e) {
       if (generation == _playbackGeneration) {
         _suppressBackendEvents = false;
+        _awaitingInitialPlayback = false;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
       state = state.copyWith(
@@ -899,20 +921,43 @@ class PlayerController extends Notifier<PlayerQueueState> {
         state = state.copyWith(queue: merged, currentIndex: 0);
       }
 
+      List<YtmShelf> relatedShelves = const [];
       final relatedId = watchNext.relatedBrowseId;
       if (relatedId != null && relatedId.isNotEmpty) {
-        final related = await _api.fetchRelated(
+        relatedShelves = await _api.fetchRelated(
           relatedId,
           cancelToken: cancelToken,
         );
-        if (ref.mounted && generation == _playbackGeneration) {
-          state = state.copyWith(
-            relatedShelves: related,
-            isLoadingRelated: false,
+      }
+      if (relatedShelves.isEmpty &&
+          ref.mounted &&
+          generation == _playbackGeneration) {
+        final query = '${track.artist} ${track.title}'.trim();
+        if (query.isNotEmpty) {
+          final fallbackTracks = await _api.search(
+            query,
+            filter: YtmSearchFilter.songs,
+            cancelToken: cancelToken,
           );
+          final filtered = [
+            for (final t in fallbackTracks)
+              if (t.isPlayable && t.videoId != track.videoId) t,
+          ];
+          if (filtered.isNotEmpty) {
+            relatedShelves = [
+              YtmShelf(
+                title: '関連トラック',
+                items: filtered.take(15).toList(growable: false),
+              ),
+            ];
+          }
         }
-      } else {
-        state = state.copyWith(isLoadingRelated: false);
+      }
+      if (ref.mounted && generation == _playbackGeneration) {
+        state = state.copyWith(
+          relatedShelves: relatedShelves,
+          isLoadingRelated: false,
+        );
       }
     } catch (_) {
       if (ref.mounted && generation == _playbackGeneration) {

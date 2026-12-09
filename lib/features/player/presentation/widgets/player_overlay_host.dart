@@ -113,8 +113,8 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                 ? overlay.flightSourceRadius
                 : 10.0;
             final endRadius = (!overlay.showLyrics || viewportSize.width >= 840)
-                ? 18.0
-                : 8.0;
+                ? 16.0
+                : 9.0;
 
             final flyingRect = Rect.lerp(startRect, expandedArtRect, curved)!;
             final flyingRadius = lerpDouble(startRadius, endRadius, curved)!;
@@ -216,8 +216,20 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                             ),
                             child: Opacity(
                               opacity: (progress / 0.25).clamp(0.0, 1.0),
-                              child: FullScreenPlayerScreen(
-                                hideActiveArtwork: progress < 1.0,
+                              child: Builder(
+                                builder: (innerContext) {
+                                  final media = MediaQuery.of(innerContext);
+                                  return MediaQuery(
+                                    data: media.copyWith(
+                                      padding: media.padding.copyWith(
+                                        top: media.padding.top * curved,
+                                      ),
+                                    ),
+                                    child: FullScreenPlayerScreen(
+                                      hideActiveArtwork: progress < 1.0,
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                           ),

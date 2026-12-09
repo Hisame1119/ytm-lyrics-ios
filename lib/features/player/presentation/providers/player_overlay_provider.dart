@@ -19,8 +19,8 @@ class PlayerArtworkLayout {
   static const double miniArtworkLeftPadding = 10.0;
   static const double mainNavBarHeight =
       floatingNavHeight + floatingNavBottomMargin;
-  static const double artworkHeaderHeight = 40.0;
-  static const double headerHeight = 56.0;
+  static const double artworkHeaderHeight = 52.0;
+  static const double headerHeight = 60.0;
 
   static double floatingBottomInset({
     required bool isMainTabRoute,
@@ -80,8 +80,8 @@ class PlayerArtworkLayout {
   }) {
     final available =
         viewportSize.height - safePadding.vertical - artworkHeaderHeight;
-    final extra = available - artworkSize - 300.0;
-    return (extra * 0.35).clamp(8.0, 36.0);
+    final extra = available - artworkSize - 320.0;
+    return (extra * 0.18).clamp(8.0, 18.0);
   }
 
   static double computeExpandedArtworkSize(
@@ -91,11 +91,11 @@ class PlayerArtworkLayout {
   }) {
     if (!isWide) {
       if (showLyrics) {
-        return 40.0;
+        return 48.0;
       }
       return math
-          .min(viewportSize.width - 44, viewportSize.height * 0.43)
-          .clamp(200.0, 360.0);
+          .min(viewportSize.width - 48, viewportSize.height * 0.40)
+          .clamp(200.0, 356.0);
     }
     if (showLyrics) {
       return math
@@ -115,7 +115,7 @@ class PlayerArtworkLayout {
     final isWide = viewportSize.width >= 840;
     if (!isWide) {
       if (showLyrics) {
-        return Rect.fromLTWH(60.0, safePadding.top + 8.0, 40.0, 40.0);
+        return Rect.fromLTWH(40.0, safePadding.top + 6.0, 48.0, 48.0);
       }
       final artSize = computeExpandedArtworkSize(
         viewportSize,

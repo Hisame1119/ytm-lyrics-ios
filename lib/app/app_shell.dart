@@ -198,7 +198,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 PlayerArtworkLayout.floatingNavBottomMargin,
             child: ValueListenableBuilder<double>(
               valueListenable: overlay.progressListenable,
-              builder: (context, progress, navChild) {
+              builder: (context, progress, _) {
                 final dismiss = (1.0 - progress).clamp(0.0, 1.0);
                 if (hasTrack && dismiss <= 0.01) {
                   return const SizedBox.shrink();
@@ -218,23 +218,24 @@ class _AppShellState extends ConsumerState<AppShell> {
                   final opK = ((dismiss - 0.25) / 0.45).clamp(0.0, 1.0);
                   opacity = lerpDouble(0.2, 1.0, opK)!;
                 }
+                final navBar = _FloatingGlassNavBar(
+                  pageController: _pageController,
+                  selectedIndex: selectedIndex,
+                  lowPowerMode: lowPowerMode,
+                  enableBlur: opacity >= 0.99,
+                  onSelectTab: _selectTab,
+                );
                 return IgnorePointer(
                   ignoring: hasTrack && progress > 0.15,
                   child: Opacity(
                     opacity: opacity,
                     child: Transform.translate(
                       offset: Offset(0, slideY),
-                      child: navChild,
+                      child: navBar,
                     ),
                   ),
                 );
               },
-              child: _FloatingGlassNavBar(
-                pageController: _pageController,
-                selectedIndex: selectedIndex,
-                lowPowerMode: lowPowerMode,
-                onSelectTab: _selectTab,
-              ),
             ),
           ),
         ],
@@ -248,12 +249,14 @@ class _FloatingGlassNavBar extends StatelessWidget {
     required this.pageController,
     required this.selectedIndex,
     required this.lowPowerMode,
+    this.enableBlur = true,
     required this.onSelectTab,
   });
 
   final PageController pageController;
   final int selectedIndex;
   final bool lowPowerMode;
+  final bool enableBlur;
   final ValueChanged<int> onSelectTab;
 
   static const Color _accentColor = Color(0xFFFF2D55);
@@ -275,6 +278,7 @@ class _FloatingGlassNavBar extends StatelessWidget {
               key: const Key('floating_glass_nav_bar'),
               borderRadius: BorderRadius.circular(999),
               lowPowerMode: lowPowerMode,
+              enableBlur: enableBlur,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: AnimatedBuilder(
                 animation: pageController,

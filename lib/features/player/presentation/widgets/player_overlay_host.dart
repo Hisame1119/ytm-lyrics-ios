@@ -192,13 +192,16 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       ((dismiss - 0.88) / 0.10).clamp(0.0, 1.0),
                     )!;
             }
-            final sheetSlideY =
-                (1.0 - curved) *
-                (viewportSize.height -
-                        miniBottom -
-                        PlayerArtworkLayout.miniPlayerHeight)
-                    .clamp(0.0, viewportSize.height);
-            final sheetTopRadius = lerpDouble(24.0, 0.0, curved)!;
+            final sheetSlideY = sourceRect != null
+                ? (1.0 - curved) *
+                      (viewportSize.height -
+                              miniBottom -
+                              PlayerArtworkLayout.miniPlayerHeight)
+                          .clamp(0.0, viewportSize.height)
+                : (1.0 - curved) * 28.0;
+            final sheetTopRadius = sourceRect != null
+                ? lerpDouble(24.0, 0.0, curved)!
+                : 0.0;
 
             return PopScope(
               canPop: currentTrack == null || !overlay.isExpanded,
@@ -280,6 +283,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                                   ),
                                   child: MiniPlayer(
                                     hideArtwork: progress > 0.0,
+                                    enableBlur: miniAlpha >= 0.99,
                                   ),
                                 ),
                               ),
@@ -299,23 +303,27 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                             borderRadius: BorderRadius.vertical(
                               top: Radius.circular(sheetTopRadius),
                             ),
-                            child: Opacity(
-                              opacity: (progress / 0.25).clamp(0.0, 1.0),
-                              child: Builder(
-                                builder: (innerContext) {
-                                  final media = MediaQuery.of(innerContext);
-                                  return MediaQuery(
-                                    data: media.copyWith(
-                                      padding: media.padding.copyWith(
-                                        top: media.padding.top * curved,
-                                      ),
+                            clipBehavior: sheetTopRadius <= 0.01
+                                ? Clip.none
+                                : Clip.antiAlias,
+                            child: Builder(
+                              builder: (innerContext) {
+                                final media = MediaQuery.of(innerContext);
+                                final topPad = sourceRect != null
+                                    ? media.padding.top * curved
+                                    : media.padding.top;
+                                return MediaQuery(
+                                  data: media.copyWith(
+                                    padding: media.padding.copyWith(
+                                      top: topPad,
                                     ),
-                                    child: FullScreenPlayerScreen(
-                                      hideActiveArtwork: progress < 1.0,
-                                    ),
-                                  );
-                                },
-                              ),
+                                  ),
+                                  child: FullScreenPlayerScreen(
+                                    hideActiveArtwork: progress < 1.0,
+                                    overlayProgress: progress,
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ),

@@ -554,9 +554,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     var staggerOffset = 0;
     return Column(
-      key: ValueKey<String>(
-        'home_data_${shelves.length}_${recentTracks.length}_${pinnedTracks.length}',
-      ),
+      key: const ValueKey<String>('home_data'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (quickAccessItems.isNotEmpty)

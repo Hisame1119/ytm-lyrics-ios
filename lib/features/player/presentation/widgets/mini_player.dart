@@ -12,9 +12,14 @@ import '../providers/player_providers.dart';
 
 /// ボトムナビゲーションバー上部に浮遊するグラスピル型ミニプレイヤー。
 class MiniPlayer extends ConsumerStatefulWidget {
-  const MiniPlayer({super.key, this.hideArtwork = false});
+  const MiniPlayer({
+    super.key,
+    this.hideArtwork = false,
+    this.enableBlur = true,
+  });
 
   final bool hideArtwork;
+  final bool enableBlur;
 
   @override
   ConsumerState<MiniPlayer> createState() => _MiniPlayerState();
@@ -100,6 +105,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
           child: FrostedGlassSurface(
             borderRadius: BorderRadius.circular(999),
             lowPowerMode: lowPowerMode,
+            enableBlur: widget.enableBlur,
             child: Stack(
               children: [
                 Center(

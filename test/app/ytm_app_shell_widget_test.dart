@@ -1459,24 +1459,44 @@ void main() {
       // PEEK バーが表示されていること
       expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
 
-      // PEEK -> HALF: 全幅アートヒーロー＋下部シート表示
+      // PEEK -> HALF: 単一モーフアートワーク＋5ボタントランスポート＋下部シート表示
       await tester.tap(find.byKey(const Key('player_queue_peek_bar')));
       await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('queue_morph_artwork')), findsOneWidget);
       expect(find.byKey(const Key('queue_half_artwork_hero')), findsOneWidget);
+      expect(find.byKey(const Key('queue_half_transport_bar')), findsOneWidget);
       expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
       expect(find.byKey(const Key('queue_full_mini_bar')), findsNothing);
+      final halfArtRect = tester.getRect(
+        find.byKey(const Key('queue_morph_artwork')),
+      );
+      final halfTransportRect = tester.getRect(
+        find.byKey(const Key('queue_half_transport_bar')),
+      );
+      expect(halfArtRect.width, closeTo(390.0, 0.5));
+      expect(halfTransportRect.top, closeTo(halfArtRect.bottom, 1.0));
 
-      // HALF -> FULL: 上部ミニバー＋全画面シート表示
+      // HALF -> FULL: 同一モーフアートワークが 40x40 へ縮小＋上部ミニバー表示
       await tester.tap(find.byKey(const Key('drawer_stage_toggle_btn')));
       await _pumpFrames(tester, count: 10);
       expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
       expect(find.byKey(const Key('queue_half_artwork_hero')), findsNothing);
+      expect(find.byKey(const Key('queue_half_transport_bar')), findsNothing);
+      final fullArtRect = tester.getRect(
+        find.byKey(const Key('queue_morph_artwork')),
+      );
+      expect(fullArtRect.width, closeTo(40.0, 0.5));
+      expect(fullArtRect.height, closeTo(40.0, 0.5));
 
-      // FULL ミニバータップで PEEK へ直接閉じる
+      // FULL ミニバータップで PEEK へ直接閉じる＆直後に他ボタンがタップできる（スクリム残留なし）
       await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
       await _pumpFrames(tester, count: 10);
       expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
+      expect(find.byKey(const Key('queue_morph_artwork')), findsNothing);
       expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('lyrics_floating_controls')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

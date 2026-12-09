@@ -96,6 +96,12 @@ class YtmArtwork extends StatelessWidget {
                   effective,
                   width: size,
                   height: size,
+                  cacheHeight:
+                      ((size * (cropLetterbox ? 1.36 : 1.0)) *
+                              (MediaQuery.maybeOf(context)?.devicePixelRatio ??
+                                  2.0))
+                          .round()
+                          .clamp(64, 1080),
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                   frameBuilder:

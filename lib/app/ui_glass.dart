@@ -27,6 +27,7 @@ class FrostedGlassSurface extends StatelessWidget {
     this.tintColor,
     this.borderColor,
     this.lowPowerMode = false,
+    this.enableBlur = true,
     this.boxShadow,
     this.padding,
   });
@@ -37,6 +38,7 @@ class FrostedGlassSurface extends StatelessWidget {
   final Color? tintColor;
   final Color? borderColor;
   final bool lowPowerMode;
+  final bool enableBlur;
   final List<BoxShadow>? boxShadow;
   final EdgeInsetsGeometry? padding;
 
@@ -47,17 +49,43 @@ class FrostedGlassSurface extends StatelessWidget {
       return _buildLiquidGlass(context);
     }
 
-    final effectiveTint =
-        tintColor ??
-        const Color(0xFF16161E).withValues(alpha: lowPowerMode ? 0.92 : 0.72);
+    final isAndroidNative =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final effectiveEnableBlur = enableBlur && !lowPowerMode && !isAndroidNative;
+
+    final Color effectiveTint;
+    if (tintColor != null) {
+      effectiveTint = (!effectiveEnableBlur && tintColor!.a < 0.90)
+          ? tintColor!.withValues(alpha: 0.90)
+          : tintColor!;
+    } else {
+      effectiveTint = const Color(0xFF16161E)
+          .withValues(alpha: effectiveEnableBlur ? 0.72 : 0.92);
+    }
+
     final effectiveBorder = borderColor ?? Colors.white.withValues(alpha: 0.14);
 
     final surfaceContent = DecoratedBox(
-      decoration: BoxDecoration(
-        color: effectiveTint,
-        borderRadius: borderRadius,
-        border: Border.all(color: effectiveBorder, width: 0.8),
-      ),
+      decoration: effectiveEnableBlur
+          ? BoxDecoration(
+              color: effectiveTint,
+              borderRadius: borderRadius,
+              border: Border.all(color: effectiveBorder, width: 0.8),
+            )
+          : BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  effectiveTint,
+                  effectiveTint.withValues(
+                    alpha: (effectiveTint.a + 0.04).clamp(0.0, 1.0),
+                  ),
+                ],
+              ),
+              borderRadius: borderRadius,
+              border: Border.all(color: effectiveBorder, width: 0.8),
+            ),
       child: Material(
         type: MaterialType.transparency,
         borderRadius: borderRadius,
@@ -81,10 +109,13 @@ class FrostedGlassSurface extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: lowPowerMode
+        child: !effectiveEnableBlur
             ? surfaceContent
             : BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+                filter: ImageFilter.blur(
+                  sigmaX: kIsWeb && blurSigma > 16.0 ? 16.0 : blurSigma,
+                  sigmaY: kIsWeb && blurSigma > 16.0 ? 16.0 : blurSigma,
+                ),
                 child: surfaceContent,
               ),
       ),
@@ -95,6 +126,35 @@ class FrostedGlassSurface extends StatelessWidget {
     final sigma = math.max(blurSigma, 28.0);
     final baseTint =
         tintColor ?? const Color(0xFF14151E).withValues(alpha: 0.42);
+
+    final liquidSurface = CustomPaint(
+      foregroundPainter: _LiquidGlassRimPainter(
+        borderRadius: borderRadius,
+        highlightStrength: borderColor == null ? 1.0 : 0.78,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: baseTint,
+          borderRadius: borderRadius,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            stops: const [0.0, 0.42, 1.0],
+            colors: [
+              Colors.white.withValues(alpha: 0.22),
+              Colors.white.withValues(alpha: 0.04),
+              Colors.white.withValues(alpha: 0.12),
+            ],
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: borderRadius,
+          clipBehavior: Clip.antiAlias,
+          child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
+        ),
+      ),
+    );
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -111,40 +171,12 @@ class FrostedGlassSurface extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: CustomPaint(
-            foregroundPainter: _LiquidGlassRimPainter(
-              borderRadius: borderRadius,
-              highlightStrength: borderColor == null ? 1.0 : 0.78,
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: baseTint,
-                borderRadius: borderRadius,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  stops: const [0.0, 0.42, 1.0],
-                  colors: [
-                    Colors.white.withValues(alpha: 0.22),
-                    Colors.white.withValues(alpha: 0.04),
-                    Colors.white.withValues(alpha: 0.12),
-                  ],
-                ),
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                borderRadius: borderRadius,
-                clipBehavior: Clip.antiAlias,
-                child: Padding(
-                  padding: padding ?? EdgeInsets.zero,
-                  child: child,
-                ),
-              ),
-            ),
-          ),
-        ),
+        child: enableBlur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: liquidSurface,
+              )
+            : liquidSurface,
       ),
     );
   }

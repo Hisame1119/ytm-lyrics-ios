@@ -14,11 +14,13 @@ class AmbientBackgroundWidget extends StatefulWidget {
     required this.palette,
     this.artworkProvider,
     this.lowPowerMode = false,
+    this.paused = false,
   });
 
   final List<Color> palette;
   final ImageProvider? artworkProvider;
   final bool lowPowerMode;
+  final bool paused;
 
   @override
   State<AmbientBackgroundWidget> createState() =>
@@ -28,7 +30,7 @@ class AmbientBackgroundWidget extends StatefulWidget {
 class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     with SingleTickerProviderStateMixin {
   static const String _shaderAsset = 'shaders/ambient_blur.frag';
-  static const int _artworkTexSize = 256;
+  static const int _artworkTexSize = 128;
 
   ui.FragmentProgram? _program;
   ui.Image? _dummyTexture;
@@ -56,7 +58,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _targetPalette = _currentPalette;
 
     _ticker = createTicker(_onTick);
-    if (!widget.lowPowerMode) {
+    if (!widget.lowPowerMode && !widget.paused) {
       _ticker.start();
     }
 
@@ -238,13 +240,17 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       _resolveArtwork(widget.artworkProvider);
     }
 
-    if (oldWidget.lowPowerMode != widget.lowPowerMode) {
-      if (widget.lowPowerMode) {
+    if (oldWidget.lowPowerMode != widget.lowPowerMode ||
+        oldWidget.paused != widget.paused) {
+      final shouldStop = widget.lowPowerMode || widget.paused;
+      if (shouldStop) {
         _ticker.stop();
         _lastTickElapsed = null;
-        _paletteLerp = 1.0;
-        _currentPalette = _targetPalette;
-        _timeNotifier.value = _accumulatedSec;
+        if (widget.lowPowerMode) {
+          _paletteLerp = 1.0;
+          _currentPalette = _targetPalette;
+          _timeNotifier.value = _accumulatedSec;
+        }
       } else if (!_ticker.isActive) {
         _lastTickElapsed = null;
         _ticker.start();

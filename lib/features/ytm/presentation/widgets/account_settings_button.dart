@@ -3,30 +3,108 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../auth/presentation/providers/auth_providers.dart';
+import 'ytm_artwork.dart';
 
-/// アカウント接続インジケータ付きの設定画面ボタン（ホーム・探索・ライブラリ共通）。
+/// アカウントアイコン（設定・アカウント画面導線・ホーム／検索／ライブラリ共通）。
 class AccountSettingsButton extends ConsumerWidget {
   const AccountSettingsButton({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isSignedIn = ref.watch(
-      authControllerProvider.select((s) => s.isSignedIn),
+    final account = ref.watch(
+      authControllerProvider.select(
+        (s) => (
+          signedIn: s.isSignedIn,
+          avatarUrl: s.credentials?.avatarUrl,
+          accountName: s.credentials?.accountName,
+        ),
+      ),
     );
+    final trimmedName = account.accountName?.trim() ?? '';
+    final initial = trimmedName.isNotEmpty
+        ? String.fromCharCode(trimmedName.runes.first).toUpperCase()
+        : '';
+
     return IconButton(
+      key: const Key('account_avatar_button'),
       tooltip: '設定・アカウント',
       onPressed: () => context.push('/settings'),
       icon: Stack(
         clipBehavior: Clip.none,
         children: [
-          const Icon(Icons.settings_outlined),
-          if (isSignedIn)
-            const Positioned(
-              right: -2,
-              top: -2,
-              child: CircleAvatar(
-                radius: 4,
-                backgroundColor: Color(0xFF4ADE80),
+          if (account.signedIn && (account.avatarUrl?.isNotEmpty ?? false))
+            DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.24),
+                  width: 1,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(1),
+                child: YtmArtwork(
+                  artworkUrl: account.avatarUrl,
+                  size: 28,
+                  borderRadius: BorderRadius.circular(999),
+                  fallbackIcon: Icons.person_rounded,
+                ),
+              ),
+            )
+          else if (account.signedIn)
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [
+                    const Color(0xFFFF2D55).withValues(alpha: 0.72),
+                    const Color(0xFF7C3AED).withValues(alpha: 0.72),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+              ),
+              alignment: Alignment.center,
+              child: initial.isNotEmpty
+                  ? Text(
+                      initial,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        height: 1.0,
+                      ),
+                    )
+                  : const Icon(
+                      Icons.person_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+            )
+          else
+            Icon(
+              Icons.account_circle_outlined,
+              size: 26,
+              color: Colors.white.withValues(alpha: 0.88),
+            ),
+          if (account.signedIn)
+            Positioned(
+              right: -1,
+              bottom: -1,
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4ADE80),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: const Color(0xFF0A0A0F),
+                    width: 1.5,
+                  ),
+                ),
               ),
             ),
         ],

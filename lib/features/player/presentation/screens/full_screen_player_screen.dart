@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,6 +44,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     Color(0xFF0C0E16),
   ];
   static const Duration _lyricsAutoFadeDelay = Duration(seconds: 4);
+  static const double _drawerPeek = 0.0;
+  static const double _drawerHalf = 0.5;
+  static const double _drawerFull = 1.0;
+  static const double _queuePeekBarHeight = 44.0;
 
   late final Ticker _syncTicker;
   late final AnimationController _drawerController;
@@ -56,6 +61,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   String? _lastTrackVideoId;
   int _lastSyncedQueueIndex = -1;
   int _drawerTabIndex = 0;
+  double _drawerDragStartStage = _drawerPeek;
+  bool _isWideViewport = false;
+  bool? _artworkPageIsWide;
   bool _isSyncingArtworkPage = false;
   bool _isSyncingDrawerPage = false;
   bool _lyricsControlsVisible = true;
@@ -229,9 +237,24 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
   }
 
-  PageController _obtainArtworkPageController(int currentIndex) {
+  PageController _obtainArtworkPageController(
+    int currentIndex, {
+    required bool isWide,
+  }) {
     final safeIndex = math.max(0, currentIndex);
     final existing = _artworkPageController;
+    if (existing != null && _artworkPageIsWide != isWide) {
+      _artworkPageIsWide = isWide;
+      _lastSyncedQueueIndex = safeIndex;
+      final created = PageController(initialPage: safeIndex, keepPage: false);
+      _artworkPageController = created;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        existing.dispose();
+      });
+      return created;
+    }
+    _artworkPageIsWide ??= isWide;
+
     if (existing == null ||
         (!existing.hasClients && existing.initialPage != safeIndex)) {
       existing?.dispose();
@@ -277,7 +300,44 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return existing;
   }
 
-  void _openDrawer(int tabIndex) {
+  void _snapDrawerTo(
+    double target, {
+    double velocityPxPerSec = 0.0,
+    double travel = 600.0,
+  }) {
+    final resolved = target.clamp(_drawerPeek, _drawerFull);
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (disableAnimations) {
+      _drawerController.value = resolved;
+      if (resolved == _drawerPeek) {
+        _syncLyricsAutoFadeRule(forceRestart: true);
+      }
+      return;
+    }
+
+    final normVel = (-velocityPxPerSec / math.max(travel, 1.0)).clamp(
+      -6.0,
+      6.0,
+    );
+    final simulation = SpringSimulation(
+      AppMotion.queueSpring,
+      _drawerController.value,
+      resolved,
+      normVel,
+      tolerance: const Tolerance(distance: 0.002, velocity: 0.01),
+    );
+    final future = _drawerController.animateWith(simulation);
+    if (resolved == _drawerPeek) {
+      future.whenComplete(() {
+        if (mounted && _drawerController.value <= 0.01) {
+          _syncLyricsAutoFadeRule(forceRestart: true);
+        }
+      });
+    }
+  }
+
+  void _openDrawer(int tabIndex, {double? targetStage}) {
     final clampedTab = tabIndex.clamp(0, 1);
     setState(() {
       _drawerTabIndex = clampedTab;
@@ -291,22 +351,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _drawerPageController.jumpToPage(clampedTab);
       _isSyncingDrawerPage = false;
     }
-    _drawerController.animateTo(
-      1.0,
-      duration: const Duration(milliseconds: 300),
-      curve: AppMotion.standard,
-    );
+    final resolvedStage =
+        targetStage ?? (_isWideViewport ? _drawerFull : _drawerHalf);
+    _snapDrawerTo(resolvedStage);
     _syncLyricsAutoFadeRule();
   }
 
   void _closeDrawer() {
-    _drawerController
-        .animateTo(
-          0.0,
-          duration: const Duration(milliseconds: 240),
-          curve: AppMotion.standard,
-        )
-        .whenComplete(() => _syncLyricsAutoFadeRule(forceRestart: true));
+    _snapDrawerTo(_drawerPeek);
+  }
+
+  void _toggleDrawerHalfFull() {
+    final target = _drawerController.value >= 0.75 ? _drawerHalf : _drawerFull;
+    _snapDrawerTo(target);
   }
 
   void _selectDrawerTab(int tabIndex) {
@@ -314,7 +371,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (_drawerTabIndex != clamped) {
       setState(() => _drawerTabIndex = clamped);
     }
-    if (_drawerController.value < 0.5) {
+    if (_drawerController.value < 0.25) {
       _openDrawer(clamped);
       return;
     }
@@ -332,18 +389,97 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
   }
 
+  void _beginDrawerDrag({required bool isWide}) {
+    final v = _drawerController.value;
+    if (isWide) {
+      _drawerDragStartStage = v >= 0.5 ? _drawerFull : _drawerPeek;
+      return;
+    }
+    if (v < 0.25) {
+      _drawerDragStartStage = _drawerPeek;
+    } else if (v < 0.75) {
+      _drawerDragStartStage = _drawerHalf;
+    } else {
+      _drawerDragStartStage = _drawerFull;
+    }
+  }
+
+  void _updateDrawerDrag(
+    double deltaDy,
+    double travel, {
+    required bool isWide,
+  }) {
+    final safeTravel = math.max(travel, 1.0);
+    final raw = _drawerController.value - deltaDy / safeTravel;
+    if (isWide) {
+      _drawerController.value = raw.clamp(_drawerPeek, _drawerFull);
+      return;
+    }
+    if (_drawerDragStartStage <= _drawerPeek + 0.01) {
+      // PEEK からは1スワイプで最大 HALF まで
+      _drawerController.value = raw.clamp(_drawerPeek, 0.55);
+    } else if (_drawerDragStartStage >= _drawerFull - 0.01) {
+      // FULL からは1スワイプで最大 HALF まで戻す
+      _drawerController.value = raw.clamp(0.45, _drawerFull);
+    } else {
+      // HALF からは上下どちらへも1段階遷移可能
+      _drawerController.value = raw.clamp(_drawerPeek, _drawerFull);
+    }
+  }
+
+  void _endDrawerDrag(
+    double velocityPyPerSec,
+    double travel, {
+    required bool isWide,
+  }) {
+    final v = _drawerController.value;
+    if (isWide) {
+      final target =
+          (velocityPyPerSec < -280 || (velocityPyPerSec <= 280 && v > 0.35))
+          ? _drawerFull
+          : _drawerPeek;
+      _snapDrawerTo(target, velocityPxPerSec: velocityPyPerSec, travel: travel);
+      return;
+    }
+
+    late final double target;
+    if (_drawerDragStartStage <= _drawerPeek + 0.01) {
+      target =
+          (velocityPyPerSec < -280 || (velocityPyPerSec <= 280 && v > 0.22))
+          ? _drawerHalf
+          : _drawerPeek;
+    } else if (_drawerDragStartStage >= _drawerFull - 0.01) {
+      target =
+          (velocityPyPerSec > 280 || (velocityPyPerSec >= -280 && v < 0.78))
+          ? _drawerHalf
+          : _drawerFull;
+    } else {
+      if (velocityPyPerSec < -280 || (velocityPyPerSec <= 280 && v > 0.72)) {
+        target = _drawerFull;
+      } else if (velocityPyPerSec > 280 ||
+          (velocityPyPerSec >= -280 && v < 0.28)) {
+        target = _drawerPeek;
+      } else {
+        target = _drawerHalf;
+      }
+    }
+    _snapDrawerTo(target, velocityPxPerSec: velocityPyPerSec, travel: travel);
+  }
+
   void _handleMainBodyVerticalUpdate(
     DragUpdateDetails details, {
     required double viewportHeight,
     required double drawerTravel,
     required PlayerOverlayController overlay,
     required bool allowOpenDrawer,
+    required bool isWide,
   }) {
     final dy = details.delta.dy;
     if (_verticalDragTarget == _VerticalDragTarget.none) {
       if (dy.abs() < 1.0) return;
       if (dy < 0 && allowOpenDrawer) {
         _verticalDragTarget = _VerticalDragTarget.drawer;
+        _beginDrawerDrag(isWide: isWide);
       } else if (dy > 0) {
         _verticalDragTarget = _VerticalDragTarget.collapsePlayer;
       } else {
@@ -352,9 +488,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
 
     if (_verticalDragTarget == _VerticalDragTarget.drawer) {
-      final safeTravel = math.max(drawerTravel, 1.0);
-      _drawerController.value = (_drawerController.value - dy / safeTravel)
-          .clamp(0.0, 1.0);
+      _updateDrawerDrag(dy, drawerTravel, isWide: isWide);
     } else if (_verticalDragTarget == _VerticalDragTarget.collapsePlayer) {
       overlay.dragUpdate(dy, viewportHeight);
     }
@@ -363,17 +497,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   void _handleMainBodyVerticalEnd(
     DragEndDetails details, {
     required PlayerOverlayController overlay,
+    required double drawerTravel,
+    required bool isWide,
   }) {
     final vy = details.primaryVelocity ?? 0;
     final target = _verticalDragTarget;
     _verticalDragTarget = _VerticalDragTarget.none;
 
     if (target == _VerticalDragTarget.drawer) {
-      if (vy < -280 || (vy <= 280 && _drawerController.value > 0.35)) {
-        _openDrawer(_drawerTabIndex);
-      } else {
-        _closeDrawer();
-      }
+      _endDrawerDrag(vy, drawerTravel, isWide: isWide);
     } else if (target == _VerticalDragTarget.collapsePlayer) {
       overlay.dragEnd(vy);
     }
@@ -388,15 +520,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   Future<void> _showOffsetSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
+    await showSpringBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF16161D),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
       builder: (sheetContext) {
         final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
+        final isLowPower = ref.read(lyricsSettingsProvider).lowPowerMode;
+        const borderRadius = BorderRadius.vertical(top: Radius.circular(22));
         return Consumer(
           builder: (context, ref, _) {
             final settings = ref.watch(lyricsSettingsProvider);
@@ -406,15 +535,27 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             final outcome = playerState.lyricsOutcome;
             final sliderValue = settings.offsetMs.clamp(-2000, 2000).toDouble();
 
-            return SafeArea(
+            final sheetChild = SafeArea(
+              top: false,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: maxHeight),
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.28),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      ),
                       Text(
                         '歌詞同期・表示設定',
                         textAlign: TextAlign.center,
@@ -626,6 +767,23 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
             );
+
+            if (AppGlass.isLiquidGlass) {
+              return FrostedGlassSurface(
+                borderRadius: borderRadius,
+                blurSigma: 28,
+                tintColor: const Color(0xFF14151E)
+                    .withValues(alpha: isLowPower ? 0.92 : 0.62),
+                lowPowerMode: isLowPower,
+                child: sheetChild,
+              );
+            }
+            return Material(
+              color: const Color(0xFF16161D),
+              borderRadius: borderRadius,
+              clipBehavior: Clip.antiAlias,
+              child: sheetChild,
+            );
           },
         );
       },
@@ -689,6 +847,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 constraints.maxHeight,
               );
               final isWide = viewportSize.width >= 840;
+              _isWideViewport = isWide;
               final drawerTravel = math.max(
                 viewportSize.height - safePadding.top - 64.0,
                 240.0,
@@ -729,7 +888,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                             child: IgnorePointer(
                               ignoring: drawerProgress > 0.05,
                               child: Opacity(
-                                opacity: (1.0 - (drawerProgress / 0.35)).clamp(
+                                opacity: (1.0 - (drawerProgress / 0.30)).clamp(
                                   0.0,
                                   1.0,
                                 ),
@@ -774,6 +933,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       viewportSize: viewportSize,
                       safePadding: safePadding,
                       drawerTravel: drawerTravel,
+                      isWide: isWide,
+                      overlay: overlay,
                       playerState: playerState,
                       settings: settings,
                       track: track,
@@ -846,9 +1007,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           drawerTravel: drawerTravel,
                           overlay: overlay,
                           allowOpenDrawer: true,
+                          isWide: true,
                         ),
-                    onVerticalDragEnd: (details) =>
-                        _handleMainBodyVerticalEnd(details, overlay: overlay),
+                    onVerticalDragEnd: (details) => _handleMainBodyVerticalEnd(
+                      details,
+                      overlay: overlay,
+                      drawerTravel: drawerTravel,
+                      isWide: true,
+                    ),
                     child: Column(
                       children: [
                         _buildTopHeaderBar(
@@ -863,6 +1029,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           playerState: playerState,
                           artSize: artSize,
                           borderRadius: 18,
+                          isWide: true,
                         ),
                         _buildAnimatedErrorBanner(
                           playerState,
@@ -886,12 +1053,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                   track,
                                   centered: true,
                                 ),
-                                SizedBox(height: lerpDouble(14.0, 10.0, t)!),
+                                SizedBox(height: lerpDouble(10.0, 6.0, t)!),
+                                _buildBottomActionBar(overlay),
+                                SizedBox(height: lerpDouble(10.0, 6.0, t)!),
                                 _buildScrubBar(context, playerState),
                                 SizedBox(height: lerpDouble(6.0, 0.0, t)!),
                                 _buildTransportControls(context, playerState),
-                                SizedBox(height: lerpDouble(10.0, 4.0, t)!),
-                                _buildBottomActionBar(overlay),
                               ],
                             ),
                           ),
@@ -1032,6 +1199,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           0.0,
           1.0,
         );
+        final isCompactHeight = viewportSize.height < 700;
 
         return Stack(
           fit: StackFit.expand,
@@ -1053,11 +1221,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               drawerTravel: drawerTravel,
                               overlay: overlay,
                               allowOpenDrawer: true,
+                              isWide: false,
                             ),
                         onVerticalDragEnd: (details) =>
                             _handleMainBodyVerticalEnd(
                               details,
                               overlay: overlay,
+                              drawerTravel: drawerTravel,
+                              isWide: false,
                             ),
                         child: Column(
                           children: [
@@ -1073,10 +1244,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               playerState: playerState,
                               artSize: artSize,
                               borderRadius: 16,
+                              isWide: false,
                               hideCurrentArtwork: lyricsProgress > 0.0,
                             ),
                             _buildAnimatedErrorBanner(playerState),
-                            const SizedBox(height: 26),
+                            SizedBox(height: isCompactHeight ? 10 : 18),
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 24,
@@ -1090,21 +1262,23 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                     track,
                                     centered: false,
                                   ),
-                                  const SizedBox(height: 20),
+                                  SizedBox(height: isCompactHeight ? 8 : 14),
+                                  _buildBottomActionBar(overlay),
+                                  SizedBox(height: isCompactHeight ? 8 : 12),
                                   _buildScrubBar(context, playerState),
-                                  const SizedBox(height: 18),
-                                  _buildTransportControls(context, playerState),
+                                  SizedBox(height: isCompactHeight ? 8 : 14),
+                                  _buildTransportControls(
+                                    context,
+                                    playerState,
+                                    compact: isCompactHeight,
+                                  ),
                                 ],
                               ),
                             ),
                             const Spacer(),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 24,
-                              ),
-                              child: _buildBottomActionBar(overlay),
+                            SizedBox(
+                              height: safePadding.bottom + _queuePeekBarHeight,
                             ),
-                            SizedBox(height: safePadding.bottom + 10),
                           ],
                         ),
                       ),
@@ -1172,8 +1346,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                         fadeToolbarWithControls: true,
                                         controlsBottomInset:
                                             _lyricsControlsVisible
-                                            ? (208.0 + safePadding.bottom)
-                                            : (24.0 + safePadding.bottom),
+                                            ? (216.0 + safePadding.bottom)
+                                            : (64.0 + safePadding.bottom),
                                       ),
                                     ),
                                   ),
@@ -1185,84 +1359,107 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            child: IgnorePointer(
-                              ignoring: !_lyricsControlsVisible,
-                              child: AnimatedOpacity(
-                                key: const Key('lyrics_floating_controls'),
-                                opacity: _lyricsControlsVisible ? 1.0 : 0.0,
-                                duration: AppMotion.medium,
-                                curve: AppMotion.standard,
-                                child: AnimatedSlide(
-                                  offset: _lyricsControlsVisible
-                                      ? Offset.zero
-                                      : const Offset(0, 0.25),
-                                  duration: AppMotion.medium,
-                                  curve: AppMotion.standard,
-                                  child: Listener(
-                                    behavior: HitTestBehavior.translucent,
-                                    onPointerDown: (_) =>
-                                        _extendLyricsControlsIfVisible(),
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.translucent,
-                                      onVerticalDragUpdate: (details) =>
-                                          _handleMainBodyVerticalUpdate(
-                                            details,
-                                            viewportHeight: viewportSize.height,
-                                            drawerTravel: drawerTravel,
-                                            overlay: overlay,
-                                            allowOpenDrawer: true,
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: (_) =>
+                                  _extendLyricsControlsIfVisible(),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.translucent,
+                                onVerticalDragUpdate: (details) =>
+                                    _handleMainBodyVerticalUpdate(
+                                      details,
+                                      viewportHeight: viewportSize.height,
+                                      drawerTravel: drawerTravel,
+                                      overlay: overlay,
+                                      allowOpenDrawer: true,
+                                      isWide: false,
+                                    ),
+                                onVerticalDragEnd: (details) =>
+                                    _handleMainBodyVerticalEnd(
+                                      details,
+                                      overlay: overlay,
+                                      drawerTravel: drawerTravel,
+                                      isWide: false,
+                                    ),
+                                child: DecoratedBox(
+                                  key: const Key(
+                                    'lyrics_floating_controls_backdrop',
+                                  ),
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.transparent,
+                                        Colors.black.withValues(alpha: 0.36),
+                                        Colors.black.withValues(alpha: 0.56),
+                                      ],
+                                      stops: const [0.0, 0.40, 1.0],
+                                    ),
+                                  ),
+                                  child: Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      24,
+                                      12,
+                                      24,
+                                      safePadding.bottom + 10,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        // 歌詞・キュー・関連アイコン列は常に表示・タップ可能に保つ
+                                        KeyedSubtree(
+                                          key: const Key(
+                                            'lyrics_always_visible_actions',
                                           ),
-                                      onVerticalDragEnd: (details) =>
-                                          _handleMainBodyVerticalEnd(
-                                            details,
-                                            overlay: overlay,
-                                          ),
-                                      child: DecoratedBox(
-                                        key: const Key(
-                                          'lyrics_floating_controls_backdrop',
+                                          child: _buildBottomActionBar(overlay),
                                         ),
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: [
-                                              Colors.transparent,
-                                              Colors.black.withValues(
-                                                alpha: 0.36,
-                                              ),
-                                              Colors.black.withValues(
-                                                alpha: 0.54,
-                                              ),
-                                            ],
-                                            stops: const [0.0, 0.45, 1.0],
+                                        IgnorePointer(
+                                          ignoring: !_lyricsControlsVisible,
+                                          child: AnimatedOpacity(
+                                            key: const Key(
+                                              'lyrics_floating_controls',
+                                            ),
+                                            opacity: _lyricsControlsVisible
+                                                ? 1.0
+                                                : 0.0,
+                                            duration: AppMotion.medium,
+                                            curve: AppMotion.standard,
+                                            child: AnimatedSize(
+                                              duration: AppMotion.medium,
+                                              curve: AppMotion.standard,
+                                              alignment: Alignment.topCenter,
+                                              child: _lyricsControlsVisible
+                                                  ? Column(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        const SizedBox(
+                                                          height: 14,
+                                                        ),
+                                                        _buildScrubBar(
+                                                          context,
+                                                          playerState,
+                                                        ),
+                                                        const SizedBox(
+                                                          height: 18,
+                                                        ),
+                                                        _buildTransportControls(
+                                                          context,
+                                                          playerState,
+                                                          appleLyricsStyle:
+                                                              true,
+                                                        ),
+                                                      ],
+                                                    )
+                                                  : const SizedBox(
+                                                      width: double.infinity,
+                                                      height: 0,
+                                                    ),
+                                            ),
                                           ),
                                         ),
-                                        child: Padding(
-                                          padding: EdgeInsets.fromLTRB(
-                                            24,
-                                            16,
-                                            24,
-                                            safePadding.bottom + 10,
-                                          ),
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              _buildScrubBar(
-                                                context,
-                                                playerState,
-                                              ),
-                                              const SizedBox(height: 22),
-                                              _buildTransportControls(
-                                                context,
-                                                playerState,
-                                                appleLyricsStyle: true,
-                                              ),
-                                              const SizedBox(height: 22),
-                                              _buildBottomActionBar(overlay),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -1367,45 +1564,64 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
             ),
-            Opacity(
-              opacity: (widget.hideActiveArtwork || hideArtwork) ? 0.0 : 1.0,
-              child: _buildAnimatedArtwork(
-                keyPrefix: 'compact_art',
-                track: track,
-                size: 48,
-                borderRadius: BorderRadius.circular(9),
-              ),
-            ),
-            const SizedBox(width: 12),
             Expanded(
-              child: SmoothContentSwitcher(
-                duration: const Duration(milliseconds: 220),
-                beginOffset: const Offset(0.05, 0),
-                alignment: Alignment.centerLeft,
-                child: Column(
-                  key: ValueKey<String>('${track.videoId}:${track.title}'),
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+              child: GestureDetector(
+                key: const Key('lyrics_compact_header_exit'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => overlay.setShowLyrics(false),
+                child: Row(
                   children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontSize: 16,
-                        height: 1.2,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
+                    Opacity(
+                      opacity: (widget.hideActiveArtwork || hideArtwork)
+                          ? 0.0
+                          : 1.0,
+                      child: _buildAnimatedArtwork(
+                        keyPrefix: 'compact_art',
+                        track: track,
+                        size: 48,
+                        borderRadius: BorderRadius.circular(9),
                       ),
                     ),
-                    const SizedBox(height: 1),
-                    Text(
-                      track.artist.isEmpty ? 'YouTube Music' : track.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontSize: 13.5,
-                        color: Colors.white.withValues(alpha: 0.68),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SmoothContentSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        beginOffset: const Offset(0.05, 0),
+                        alignment: Alignment.centerLeft,
+                        child: Column(
+                          key: ValueKey<String>(
+                            '${track.videoId}:${track.title}',
+                          ),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontSize: 16,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              track.artist.isEmpty
+                                  ? 'YouTube Music'
+                                  : track.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontSize: 13.5,
+                                    color: Colors.white.withValues(alpha: 0.68),
+                                  ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -1424,8 +1640,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               width: 34,
               height: 34,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.14),
+                color: Colors.white.withValues(
+                  alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
+                ),
                 shape: BoxShape.circle,
+                border: AppGlass.isLiquidGlass
+                    ? Border.all(
+                        color: Colors.white.withValues(alpha: 0.30),
+                        width: 0.9,
+                      )
+                    : null,
               ),
               child: IconButton(
                 padding: EdgeInsets.zero,
@@ -1504,6 +1728,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required PlayerQueueState playerState,
     required double artSize,
     required double borderRadius,
+    required bool isWide,
     bool hideCurrentArtwork = false,
   }) {
     final queue = playerState.queue;
@@ -1512,74 +1737,89 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
     final pageController = _obtainArtworkPageController(
       playerState.currentIndex,
+      isWide: isWide,
     );
     final controller = ref.read(playerControllerProvider.notifier);
 
     return SizedBox(
       height: artSize,
-      child: PageView.builder(
-        key: const Key('player_artwork_pageview'),
-        controller: pageController,
-        itemCount: queue.length,
-        onPageChanged: (index) {
-          if (_isSyncingArtworkPage) return;
-          if (index == playerState.currentIndex) return;
-          _lastSyncedQueueIndex = index;
-          unawaited(controller.playQueueIndex(index));
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.depth != 0) return false;
+          if (notification is ScrollEndNotification) {
+            if (_isSyncingArtworkPage) return false;
+            final settledIndex = pageController.hasClients
+                ? (pageController.page?.round() ?? playerState.currentIndex)
+                : playerState.currentIndex;
+            if (settledIndex >= 0 &&
+                settledIndex < queue.length &&
+                settledIndex != playerState.currentIndex) {
+              _lastSyncedQueueIndex = settledIndex;
+              unawaited(controller.playQueueIndex(settledIndex));
+            }
+          }
+          return false;
         },
-        itemBuilder: (context, index) {
-          final item = queue[index];
-          final isCurrent = index == playerState.currentIndex;
-          final suppressCurrentArt =
-              isCurrent && (widget.hideActiveArtwork || hideCurrentArtwork);
-          return AnimatedBuilder(
-            animation: pageController,
-            builder: (context, child) {
-              var page = playerState.currentIndex.toDouble();
-              if (pageController.hasClients &&
-                  pageController.position.haveDimensions) {
-                page = pageController.page ?? page;
-              }
-              final delta = (page - index).abs().clamp(0.0, 1.0);
-              final scale = 1.0 - (0.08 * delta);
-              final opacity = suppressCurrentArt ? 0.0 : (1.0 - (0.35 * delta));
-              return Center(
-                child: Opacity(
-                  opacity: opacity,
-                  child: Transform.scale(scale: scale, child: child),
-                ),
-              );
-            },
-            child: AnimatedScale(
-              scale:
-                  (isCurrent &&
-                      !widget.hideActiveArtwork &&
-                      !hideCurrentArtwork &&
-                      !playerState.isPlaying)
-                  ? 0.94
-                  : 1.0,
-              duration: AppMotion.medium,
-              curve: AppMotion.standard,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(borderRadius),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.48),
-                      blurRadius: 28,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
-                ),
-                child: YtmArtwork(
-                  artworkUrl: item.artworkUrl,
-                  size: artSize,
-                  borderRadius: BorderRadius.circular(borderRadius),
+        child: PageView.builder(
+          key: const Key('player_artwork_pageview'),
+          controller: pageController,
+          itemCount: queue.length,
+          itemBuilder: (context, index) {
+            final item = queue[index];
+            final isCurrent = index == playerState.currentIndex;
+            final suppressCurrentArt =
+                isCurrent && (widget.hideActiveArtwork || hideCurrentArtwork);
+            return AnimatedBuilder(
+              animation: pageController,
+              builder: (context, child) {
+                var page = playerState.currentIndex.toDouble();
+                if (pageController.hasClients &&
+                    pageController.position.haveDimensions) {
+                  page = pageController.page ?? page;
+                }
+                final delta = (page - index).abs().clamp(0.0, 1.0);
+                final scale = 1.0 - (0.08 * delta);
+                final opacity = suppressCurrentArt
+                    ? 0.0
+                    : (1.0 - (0.35 * delta));
+                return Center(
+                  child: Opacity(
+                    opacity: opacity,
+                    child: Transform.scale(scale: scale, child: child),
+                  ),
+                );
+              },
+              child: AnimatedScale(
+                scale:
+                    (isCurrent &&
+                        !widget.hideActiveArtwork &&
+                        !hideCurrentArtwork &&
+                        !playerState.isPlaying)
+                    ? 0.94
+                    : 1.0,
+                duration: AppMotion.medium,
+                curve: AppMotion.standard,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(borderRadius),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.48),
+                        blurRadius: 28,
+                        offset: const Offset(0, 12),
+                      ),
+                    ],
+                  ),
+                  child: YtmArtwork(
+                    artworkUrl: item.artworkUrl,
+                    size: artSize,
+                    borderRadius: BorderRadius.circular(borderRadius),
+                  ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -1990,36 +2230,73 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   Widget _buildBottomActionBar(PlayerOverlayController overlay) {
-    final isQueueOpen = _drawerController.value > 0.5 && _drawerTabIndex == 0;
-    final isRelatedOpen = _drawerController.value > 0.5 && _drawerTabIndex == 1;
+    return AnimatedBuilder(
+      animation: _drawerController,
+      builder: (context, _) {
+        final isQueueOpen =
+            _drawerController.value > 0.25 && _drawerTabIndex == 0;
+        final isRelatedOpen =
+            _drawerController.value > 0.25 && _drawerTabIndex == 1;
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        _BottomActionIcon(
-          buttonKey: const Key('player_lyrics_toggle_btn'),
-          icon: overlay.showLyrics
-              ? Icons.lyrics_rounded
-              : Icons.lyrics_outlined,
-          tooltip: '歌詞',
-          active: overlay.showLyrics,
-          onPressed: overlay.toggleLyrics,
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            _BottomActionIcon(
+              buttonKey: const Key('player_lyrics_toggle_btn'),
+              icon: overlay.showLyrics
+                  ? Icons.lyrics_rounded
+                  : Icons.lyrics_outlined,
+              tooltip: '歌詞',
+              active: overlay.showLyrics,
+              onPressed: overlay.toggleLyrics,
+            ),
+            _BottomActionIcon(
+              buttonKey: const Key('player_queue_btn'),
+              icon: Icons.queue_music_rounded,
+              tooltip: '再生キュー',
+              active: isQueueOpen,
+              onPressed: () => _openDrawer(0),
+            ),
+            _BottomActionIcon(
+              buttonKey: const Key('player_related_btn'),
+              icon: Icons.auto_awesome_rounded,
+              tooltip: '関連',
+              active: isRelatedOpen,
+              onPressed: () => _openDrawer(1),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildCompactCircleAction({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) {
+    final isLiquid = AppGlass.isLiquidGlass;
+    return TactileScaleTap(
+      pressedScale: 0.90,
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: isLiquid ? 0.20 : 0.16),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: Colors.white.withValues(alpha: isLiquid ? 0.36 : 0.18),
+            width: isLiquid ? 1.0 : 0.8,
+          ),
         ),
-        _BottomActionIcon(
-          buttonKey: const Key('player_queue_btn'),
-          icon: Icons.queue_music_rounded,
-          tooltip: '再生キュー',
-          active: isQueueOpen,
-          onPressed: () => _openDrawer(0),
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(icon, size: 20, color: Colors.white),
         ),
-        _BottomActionIcon(
-          buttonKey: const Key('player_related_btn'),
-          icon: Icons.auto_awesome_rounded,
-          tooltip: '関連',
-          active: isRelatedOpen,
-          onPressed: () => _openDrawer(1),
-        ),
-      ],
+      ),
     );
   }
 
@@ -2028,6 +2305,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required Size viewportSize,
     required EdgeInsets safePadding,
     required double drawerTravel,
+    required bool isWide,
+    required PlayerOverlayController overlay,
     required PlayerQueueState playerState,
     required LyricsSettingsState settings,
     required YtmTrack track,
@@ -2036,127 +2315,437 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       animation: _drawerController,
       builder: (context, _) {
         final v = _drawerController.value.clamp(0.0, 1.0);
-        if (v == 0.0) {
+        final showPeekBar = !isWide && !overlay.showLyrics && v < 0.25;
+        if (v == 0.0 && !showPeekBar) {
           return const SizedBox.shrink();
         }
+
         final controller = ref.read(playerControllerProvider.notifier);
-        final sheetOffsetY = (1.0 - v) * drawerTravel;
+        final fullTop = safePadding.top + 64.0;
+        final halfMax = math.max(fullTop, viewportSize.height * 0.50);
+        final halfMin = math.min(fullTop + 72.0, halfMax);
+        final halfTop = math
+            .min(viewportSize.height * 0.44, viewportSize.height - 290.0)
+            .clamp(halfMin, halfMax);
+        final sheetTop = isWide
+            ? lerpDouble(viewportSize.height, fullTop, v)!
+            : (v <= _drawerHalf
+                  ? lerpDouble(viewportSize.height, halfTop, v / _drawerHalf)!
+                  : lerpDouble(halfTop, fullTop, (v - _drawerHalf) / 0.5)!);
+        final sheetOffsetY = sheetTop - fullTop;
+        final extraBottomInset = sheetOffsetY.clamp(0.0, viewportSize.height);
+
+        final scrimAlpha = isWide
+            ? (0.58 * v)
+            : (v <= _drawerHalf
+                  ? 0.45 * (v / _drawerHalf)
+                  : lerpDouble(0.45, 0.65, (v - _drawerHalf) / 0.5)!);
+        final tHalfIn = (v / _drawerHalf).clamp(0.0, 1.0);
+        final tHalfToFull = ((v - _drawerHalf) / 0.5).clamp(0.0, 1.0);
+        final halfHeroOpacity =
+            (tHalfIn * (1.0 - (tHalfToFull / 0.65).clamp(0.0, 1.0))).clamp(
+              0.0,
+              1.0,
+            );
+        final fullMiniOpacity = isWide
+            ? ((v - 0.45) / 0.55).clamp(0.0, 1.0)
+            : ((v - 0.62) / 0.38).clamp(0.0, 1.0);
 
         return Stack(
           fit: StackFit.expand,
           children: [
-            Positioned.fill(
-              child: GestureDetector(
-                onTap: _closeDrawer,
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.58 * v),
+            if (v > 0.0)
+              Positioned.fill(
+                child: GestureDetector(
+                  onTap: _closeDrawer,
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: scrimAlpha),
+                  ),
                 ),
               ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              top: safePadding.top,
-              height: 60,
-              child: Opacity(
-                opacity: ((v - 0.45) / 0.55).clamp(0.0, 1.0),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _closeDrawer,
-                  onVerticalDragUpdate: (details) {
-                    _drawerController.value =
-                        (_drawerController.value -
-                                details.delta.dy / math.max(drawerTravel, 1.0))
-                            .clamp(0.0, 1.0);
-                  },
-                  onVerticalDragEnd: (details) {
-                    final vy = details.primaryVelocity ?? 0;
-                    if (vy > 260 ||
-                        (vy >= -260 && _drawerController.value < 0.65)) {
-                      _closeDrawer();
-                    } else {
-                      _openDrawer(_drawerTabIndex);
-                    }
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                        _buildAnimatedArtwork(
-                          keyPrefix: 'drawer_art',
-                          track: track,
-                          size: 40,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: SmoothContentSwitcher(
-                            duration: const Duration(milliseconds: 220),
-                            beginOffset: const Offset(0.05, 0),
-                            alignment: Alignment.centerLeft,
-                            child: Column(
-                              key: ValueKey<String>(
-                                'drawer_meta_${track.videoId}:${track.title}',
+            if (!isWide && v > 0.02 && v < 0.98 && halfHeroOpacity > 0.01)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: halfTop + 26.0,
+                child: IgnorePointer(
+                  ignoring: halfHeroOpacity < 0.15,
+                  child: Opacity(
+                    opacity: halfHeroOpacity,
+                    child: GestureDetector(
+                      key: const Key('queue_half_artwork_hero'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _closeDrawer,
+                      onVerticalDragStart: (_) =>
+                          _beginDrawerDrag(isWide: isWide),
+                      onVerticalDragUpdate: (details) => _updateDrawerDrag(
+                        details.delta.dy,
+                        drawerTravel,
+                        isWide: isWide,
+                      ),
+                      onVerticalDragEnd: (details) => _endDrawerDrag(
+                        details.primaryVelocity ?? 0,
+                        drawerTravel,
+                        isWide: isWide,
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ClipRect(
+                            child: FittedBox(
+                              fit: BoxFit.cover,
+                              alignment: Alignment.center,
+                              clipBehavior: Clip.hardEdge,
+                              child: YtmArtwork(
+                                artworkUrl: track.artworkUrl,
+                                size: math.max(
+                                  viewportSize.width,
+                                  halfTop + 26.0,
+                                ),
+                                networkSize: 544,
+                                borderRadius: BorderRadius.zero,
                               ),
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 26.0,
+                            height: 84.0,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.transparent,
+                                    Colors.black.withValues(alpha: 0.78),
+                                  ],
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  18,
+                                  12,
+                                  12,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            track.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            track.artist.isEmpty
+                                                ? 'YouTube Music'
+                                                : track.artist,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: Colors.white.withValues(
+                                                alpha: 0.78,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildCompactCircleAction(
+                                      tooltip: playerState.isPlaying
+                                          ? '一時停止'
+                                          : '再生',
+                                      icon: playerState.isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      onPressed: () => unawaited(
+                                        controller.togglePlayPause(),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildCompactCircleAction(
+                                      tooltip: '次の曲',
+                                      icon: Icons.skip_next_rounded,
+                                      onPressed: () =>
+                                          unawaited(controller.skipToNext()),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (v > 0.0 && (isWide || v > 0.55) && fullMiniOpacity > 0.01)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: safePadding.top,
+                height: 60,
+                child: IgnorePointer(
+                  ignoring: fullMiniOpacity < 0.25,
+                  child: Opacity(
+                    opacity: fullMiniOpacity,
+                    child: GestureDetector(
+                      key: const Key('queue_full_mini_bar'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _closeDrawer,
+                      onVerticalDragStart: (_) =>
+                          _beginDrawerDrag(isWide: isWide),
+                      onVerticalDragUpdate: (details) => _updateDrawerDrag(
+                        details.delta.dy,
+                        drawerTravel,
+                        isWide: isWide,
+                      ),
+                      onVerticalDragEnd: (details) => _endDrawerDrag(
+                        details.primaryVelocity ?? 0,
+                        drawerTravel,
+                        isWide: isWide,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(
+                          children: [
+                            _buildAnimatedArtwork(
+                              keyPrefix: 'drawer_art',
+                              track: track,
+                              size: 40,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: SmoothContentSwitcher(
+                                duration: const Duration(milliseconds: 220),
+                                beginOffset: const Offset(0.05, 0),
+                                alignment: Alignment.centerLeft,
+                                child: Column(
+                                  key: ValueKey<String>(
+                                    'drawer_meta_${track.videoId}:${track.title}',
+                                  ),
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      track.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    Text(
+                                      track.artist.isEmpty
+                                          ? 'YouTube Music'
+                                          : track.artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.white.withValues(
+                                          alpha: 0.7,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            TactileScaleTap(
+                              pressedScale: 0.90,
+                              child: IconButton(
+                                tooltip: playerState.isPlaying ? '一時停止' : '再生',
+                                onPressed: () =>
+                                    unawaited(controller.togglePlayPause()),
+                                icon: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 160),
+                                  switchInCurve: AppMotion.standard,
+                                  switchOutCurve: const Threshold(1.0),
+                                  transitionBuilder: (child, animation) {
+                                    return FadeTransition(
+                                      opacity: animation,
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(
+                                          begin: 0.78,
+                                          end: 1.0,
+                                        ).animate(animation),
+                                        child: child,
+                                      ),
+                                    );
+                                  },
+                                  child: Icon(
+                                    playerState.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    key: ValueKey<bool>(playerState.isPlaying),
                                     color: Colors.white,
                                   ),
                                 ),
-                                Text(
-                                  track.artist.isEmpty
-                                      ? 'YouTube Music'
-                                      : track.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white.withValues(alpha: 0.7),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (v > 0.0)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: fullTop,
+                bottom: 0,
+                child: Transform.translate(
+                  offset: Offset(0, sheetOffsetY),
+                  child: FrostedGlassSurface(
+                    key: const Key('queue_glass_sheet'),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(26),
+                    ),
+                    blurSigma: 26,
+                    tintColor: const Color(0xFF101018)
+                        .withValues(alpha: settings.lowPowerMode ? 0.90 : 0.62),
+                    borderColor: Colors.white.withValues(alpha: 0.16),
+                    lowPowerMode: settings.lowPowerMode,
+                    child: Column(
+                      children: [
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onVerticalDragStart: (_) =>
+                              _beginDrawerDrag(isWide: isWide),
+                          onVerticalDragUpdate: (details) => _updateDrawerDrag(
+                            details.delta.dy,
+                            drawerTravel,
+                            isWide: isWide,
+                          ),
+                          onVerticalDragEnd: (details) => _endDrawerDrag(
+                            details.primaryVelocity ?? 0,
+                            drawerTravel,
+                            isWide: isWide,
+                          ),
+                          child: SizedBox(
+                            height: 68,
+                            child: Column(
+                              children: [
+                                const SizedBox(height: 10),
+                                Container(
+                                  width: 38,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.28),
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        _BottomActionIcon(
+                                          buttonKey: const Key(
+                                            'drawer_tab_queue_btn',
+                                          ),
+                                          icon: Icons.queue_music_rounded,
+                                          tooltip: '再生キュー',
+                                          active: _drawerTabIndex == 0,
+                                          onPressed: () => _selectDrawerTab(0),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        _BottomActionIcon(
+                                          buttonKey: const Key(
+                                            'drawer_tab_related_btn',
+                                          ),
+                                          icon: Icons.auto_awesome_rounded,
+                                          tooltip: '関連',
+                                          active: _drawerTabIndex == 1,
+                                          onPressed: () => _selectDrawerTab(1),
+                                        ),
+                                        const Spacer(),
+                                        if (!isWide)
+                                          IconButton(
+                                            key: const Key(
+                                              'drawer_stage_toggle_btn',
+                                            ),
+                                            tooltip: v >= 0.75
+                                                ? '標準表示'
+                                                : '全画面表示',
+                                            onPressed: _toggleDrawerHalfFull,
+                                            icon: Icon(
+                                              v >= 0.75
+                                                  ? Icons
+                                                        .close_fullscreen_rounded
+                                                  : Icons.open_in_full_rounded,
+                                              size: 19,
+                                              color: Colors.white.withValues(
+                                                alpha: 0.88,
+                                              ),
+                                            ),
+                                          ),
+                                        IconButton(
+                                          tooltip: 'キューを閉じる',
+                                          onPressed: _closeDrawer,
+                                          icon: const Icon(
+                                            Icons.keyboard_arrow_down_rounded,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
                         ),
-                        TactileScaleTap(
-                          pressedScale: 0.90,
-                          child: IconButton(
-                            tooltip: playerState.isPlaying ? '一時停止' : '再生',
-                            onPressed: () =>
-                                unawaited(controller.togglePlayPause()),
-                            icon: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 160),
-                              switchInCurve: AppMotion.standard,
-                              switchOutCurve: const Threshold(1.0),
-                              transitionBuilder: (child, animation) {
-                                return FadeTransition(
-                                  opacity: animation,
-                                  child: ScaleTransition(
-                                    scale: Tween<double>(
-                                      begin: 0.78,
-                                      end: 1.0,
-                                    ).animate(animation),
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              child: Icon(
-                                playerState.isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                key: ValueKey<bool>(playerState.isPlaying),
-                                color: Colors.white,
+                        const Divider(height: 1, color: Colors.white12),
+                        Expanded(
+                          child: PageView(
+                            controller: _drawerPageController,
+                            onPageChanged: (idx) {
+                              if (_isSyncingDrawerPage) return;
+                              setState(() => _drawerTabIndex = idx);
+                            },
+                            children: [
+                              _buildQueueList(
+                                context,
+                                playerState,
+                                safePadding: safePadding,
+                                extraBottomInset: extraBottomInset,
                               ),
-                            ),
+                              _buildRelatedList(
+                                context,
+                                playerState,
+                                safePadding: safePadding,
+                                extraBottomInset: extraBottomInset,
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -2164,128 +2753,84 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ),
                 ),
               ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              top: safePadding.top + 64.0,
-              bottom: 0,
-              child: Transform.translate(
-                offset: Offset(0, sheetOffsetY),
-                child: FrostedGlassSurface(
-                  key: const Key('queue_glass_sheet'),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(26),
-                  ),
-                  blurSigma: 26,
-                  tintColor: const Color(0xFF101018)
-                      .withValues(alpha: settings.lowPowerMode ? 0.90 : 0.62),
-                  borderColor: Colors.white.withValues(alpha: 0.16),
-                  lowPowerMode: settings.lowPowerMode,
-                  child: Column(
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onVerticalDragUpdate: (details) {
-                          _drawerController.value =
-                              (_drawerController.value -
-                                      details.delta.dy /
-                                          math.max(drawerTravel, 1.0))
-                                  .clamp(0.0, 1.0);
-                        },
-                        onVerticalDragEnd: (details) {
-                          final vy = details.primaryVelocity ?? 0;
-                          if (vy > 260 ||
-                              (vy >= -260 && _drawerController.value < 0.65)) {
-                            _closeDrawer();
-                          } else {
-                            _openDrawer(_drawerTabIndex);
-                          }
-                        },
-                        child: SizedBox(
-                          height: 68,
-                          child: Column(
-                            children: [
-                              const SizedBox(height: 10),
-                              Container(
-                                width: 38,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.28),
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Expanded(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      _BottomActionIcon(
-                                        buttonKey: const Key(
-                                          'drawer_tab_queue_btn',
-                                        ),
-                                        icon: Icons.queue_music_rounded,
-                                        tooltip: '再生キュー',
-                                        active: _drawerTabIndex == 0,
-                                        onPressed: () => _selectDrawerTab(0),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      _BottomActionIcon(
-                                        buttonKey: const Key(
-                                          'drawer_tab_related_btn',
-                                        ),
-                                        icon: Icons.auto_awesome_rounded,
-                                        tooltip: '関連',
-                                        active: _drawerTabIndex == 1,
-                                        onPressed: () => _selectDrawerTab(1),
-                                      ),
-                                      const Spacer(),
-                                      IconButton(
-                                        tooltip: 'キューを閉じる',
-                                        onPressed: _closeDrawer,
-                                        icon: const Icon(
-                                          Icons.keyboard_arrow_down_rounded,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+            if (showPeekBar)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: safePadding.bottom + _queuePeekBarHeight,
+                child: IgnorePointer(
+                  ignoring: v > 0.12,
+                  child: Opacity(
+                    opacity: (1.0 - (v / 0.20)).clamp(0.0, 1.0),
+                    child: GestureDetector(
+                      key: const Key('player_queue_peek_bar'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _openDrawer(
+                        _drawerTabIndex,
+                        targetStage: _drawerHalf,
                       ),
-                      const Divider(height: 1, color: Colors.white12),
-                      Expanded(
-                        child: PageView(
-                          controller: _drawerPageController,
-                          onPageChanged: (idx) {
-                            if (_isSyncingDrawerPage) return;
-                            setState(() => _drawerTabIndex = idx);
-                          },
+                      onVerticalDragStart: (_) =>
+                          _beginDrawerDrag(isWide: isWide),
+                      onVerticalDragUpdate: (details) => _updateDrawerDrag(
+                        details.delta.dy,
+                        drawerTravel,
+                        isWide: isWide,
+                      ),
+                      onVerticalDragEnd: (details) => _endDrawerDrag(
+                        details.primaryVelocity ?? 0,
+                        drawerTravel,
+                        isWide: isWide,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: safePadding.bottom),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            _buildQueueList(
-                              context,
-                              playerState,
-                              safePadding: safePadding,
+                            Container(
+                              width: 34,
+                              height: 3.5,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.26),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
                             ),
-                            _buildRelatedList(
-                              context,
-                              playerState,
-                              safePadding: safePadding,
-                            ),
+                            const SizedBox(height: 4),
+                            if (AppGlass.isLiquidGlass)
+                              LiquidGlassPill(
+                                borderRadius: BorderRadius.circular(999),
+                                tintColor: Colors.white.withValues(alpha: 0.10),
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 3,
+                                  ),
+                                  child: Text(
+                                    '次に再生',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                '次に再生',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white.withValues(alpha: 0.78),
+                                ),
+                              ),
                           ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         );
       },
@@ -2296,6 +2841,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     BuildContext context,
     PlayerQueueState playerState, {
     required EdgeInsets safePadding,
+    double extraBottomInset = 0.0,
   }) {
     final queue = playerState.queue;
     final controller = ref.read(playerControllerProvider.notifier);
@@ -2361,7 +2907,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               0,
               6,
               0,
-              math.max(24.0, safePadding.bottom + 24.0),
+              math.max(24.0, safePadding.bottom + 24.0) + extraBottomInset,
             ),
             itemCount: queue.length,
             itemBuilder: (context, index) {
@@ -2402,6 +2948,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     BuildContext context,
     PlayerQueueState playerState, {
     required EdgeInsets safePadding,
+    double extraBottomInset = 0.0,
   }) {
     final Widget content;
     if (playerState.isLoadingRelated) {
@@ -2423,7 +2970,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           'related_data_${playerState.relatedShelves.length}',
         ),
         padding: EdgeInsets.only(
-          bottom: math.max(24.0, safePadding.bottom + 12.0),
+          bottom: math.max(24.0, safePadding.bottom + 12.0) + extraBottomInset,
         ),
         itemCount: playerState.relatedShelves.length,
         itemBuilder: (context, index) {
@@ -2886,9 +3433,12 @@ class _QueueControlPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLiquid = AppGlass.isLiquidGlass;
     final bgColor = active
         ? Colors.white
-        : Colors.white.withValues(alpha: enabled ? 0.10 : 0.05);
+        : Colors.white.withValues(
+            alpha: enabled ? (isLiquid ? 0.14 : 0.10) : 0.05,
+          );
     final fgColor = active
         ? Colors.black
         : Colors.white.withValues(alpha: enabled ? 0.90 : 0.34);
@@ -2901,7 +3451,24 @@ class _QueueControlPill extends StatelessWidget {
           curve: AppMotion.standard,
           decoration: BoxDecoration(
             color: bgColor,
+            gradient: (!active && isLiquid && enabled)
+                ? LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.white.withValues(alpha: 0.22),
+                      Colors.white.withValues(alpha: 0.07),
+                    ],
+                  )
+                : null,
             borderRadius: BorderRadius.circular(14),
+            border: isLiquid
+                ? Border.all(
+                    color: active
+                        ? Colors.white
+                        : Colors.white.withValues(alpha: enabled ? 0.24 : 0.10),
+                  )
+                : null,
           ),
           clipBehavior: Clip.antiAlias,
           child: Material(
@@ -2960,6 +3527,37 @@ class _BottomActionIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final button = IconButton(
+      key: buttonKey,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 46, height: 36),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(
+        icon,
+        size: 26,
+        color: active ? Colors.white : Colors.white.withValues(alpha: 0.62),
+      ),
+    );
+
+    if (AppGlass.isLiquidGlass) {
+      return TactileScaleTap(
+        pressedScale: 0.90,
+        child: SizedBox(
+          width: 46,
+          height: 36,
+          child: LiquidGlassPill(
+            selected: active,
+            borderRadius: BorderRadius.circular(12),
+            tintColor: active
+                ? Colors.white.withValues(alpha: 0.24)
+                : Colors.white.withValues(alpha: 0.06),
+            child: button,
+          ),
+        ),
+      );
+    }
+
     return TactileScaleTap(
       pressedScale: 0.90,
       child: AnimatedContainer(
@@ -2973,18 +3571,7 @@ class _BottomActionIcon extends StatelessWidget {
               : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
         ),
-        child: IconButton(
-          key: buttonKey,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 46, height: 36),
-          tooltip: tooltip,
-          onPressed: onPressed,
-          icon: Icon(
-            icon,
-            size: 26,
-            color: active ? Colors.white : Colors.white.withValues(alpha: 0.62),
-          ),
-        ),
+        child: button,
       ),
     );
   }

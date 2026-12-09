@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_feed_cache_store.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_quick_access_store.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 
 void main() {
@@ -103,4 +104,38 @@ void main() {
       expect(scope2, scope1);
     },
   );
+
+  test('YtmQuickAccessStore persists pins per scope with max 9 cap and mergeQuickAccessTracks deduplicates', () async {
+    final store = YtmQuickAccessStore();
+    final elevenTracks = [
+      for (var i = 0; i < 11; i++)
+        YtmTrack(videoId: 'pin_$i', title: 'Pinned $i', artist: 'Artist $i'),
+    ];
+
+    await store.savePins('user_a', elevenTracks);
+    final loadedA = await store.loadPins('user_a');
+    expect(loadedA, hasLength(9));
+    expect(loadedA.first.videoId, 'pin_0');
+    expect(loadedA.last.videoId, 'pin_8');
+    expect(await store.loadPins('guest'), isEmpty);
+
+    final merged = mergeQuickAccessTracks(
+      pinned: [loadedA[0], loadedA[1]],
+      fallbackItems: [
+        loadedA[1],
+        const YtmTrack(videoId: 'fb_1', title: 'Fallback 1', artist: 'FB'),
+        const YtmTrack(videoId: 'fb_2', title: 'Fallback 2', artist: 'FB'),
+      ],
+      maxItems: 9,
+    );
+    expect(merged.map((t) => t.videoId).toList(), [
+      'pin_0',
+      'pin_1',
+      'fb_1',
+      'fb_2',
+    ]);
+
+    await store.clearScope('user_a');
+    expect(await store.loadPins('user_a'), isEmpty);
+  });
 }

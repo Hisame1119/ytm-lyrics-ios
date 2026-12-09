@@ -8,11 +8,17 @@ import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../data/ytm_feed_cache_store.dart';
 import '../../data/ytm_innertube_client.dart';
+import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 
 /// 端末ストレージへの YTM フィード永続キャッシュプロバイダ。
 final ytmFeedCacheStoreProvider = Provider<YtmFeedCacheStore>((_) {
   return YtmFeedCacheStore();
+});
+
+/// 端末ストレージへのクイックアクセス（3×3 ピン止め）永続ストアプロバイダ。
+final ytmQuickAccessStoreProvider = Provider<YtmQuickAccessStore>((_) {
+  return YtmQuickAccessStore();
 });
 
 /// YouTube Music InnerTube API クライアントプロバイダ。
@@ -282,4 +288,62 @@ final ytmAccountLibraryProvider =
 final ytmAccountLikedSongsProvider =
     AsyncNotifierProvider<YtmAccountLikedSongsNotifier, List<YtmTrack>>(
       YtmAccountLikedSongsNotifier.new,
+    );
+
+class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
+  @override
+  Future<List<YtmTrack>> build() async {
+    final authReady = ref.watch(
+      authControllerProvider.select((s) => !s.isLoading),
+    );
+    final scope = ref.watch(
+      authControllerProvider.select((s) => s.feedCacheScope),
+    );
+    if (!authReady) {
+      return Completer<List<YtmTrack>>().future;
+    }
+    return ref.read(ytmQuickAccessStoreProvider).loadPins(scope);
+  }
+
+  bool isPinned(YtmTrack track) {
+    final current = state.asData?.value ?? const <YtmTrack>[];
+    final key = quickAccessTrackKey(track);
+    return current.any((t) => quickAccessTrackKey(t) == key);
+  }
+
+  /// ピン止め状態を切り替え、上限 9 枠を超えた場合は最も古いピンを押し出して保存する。
+  Future<bool> togglePin(YtmTrack track) async {
+    final scope = ref.read(authControllerProvider).feedCacheScope;
+    final store = ref.read(ytmQuickAccessStoreProvider);
+    final current = List<YtmTrack>.from(
+      state.asData?.value ?? await store.loadPins(scope),
+    );
+    if (!ref.mounted) return false;
+
+    final targetKey = quickAccessTrackKey(track);
+    final existingIdx = current.indexWhere(
+      (t) => quickAccessTrackKey(t) == targetKey,
+    );
+    late final bool nowPinned;
+    if (existingIdx >= 0) {
+      current.removeAt(existingIdx);
+      nowPinned = false;
+    } else {
+      if (current.length >= YtmQuickAccessStore.maxPinnedItems) {
+        current.removeAt(0);
+      }
+      current.add(track);
+      nowPinned = true;
+    }
+
+    state = AsyncData(List<YtmTrack>.unmodifiable(current));
+    await store.savePins(scope, current);
+    return nowPinned;
+  }
+}
+
+/// ホーム最上部 3×3 クイックアクセスのピン止め楽曲一覧プロバイダ。
+final ytmQuickAccessPinsProvider =
+    AsyncNotifierProvider<YtmQuickAccessPinsNotifier, List<YtmTrack>>(
+      YtmQuickAccessPinsNotifier.new,
     );

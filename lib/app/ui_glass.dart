@@ -1,8 +1,23 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Apple Music 風の浮遊透過ガラス（Frosted Glass）サーフェス。
+/// iOS（IPA）ビルドでのみ Liquid Glass を有効化するデザインフラグ。
+class AppGlass {
+  const AppGlass._();
+
+  /// テスト時に iOS Liquid Glass 描画を強制検証するためのオーバーライド。
+  @visibleForTesting
+  static bool? debugOverrideLiquidGlass;
+
+  static bool get isLiquidGlass =>
+      debugOverrideLiquidGlass ??
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+}
+
+/// Apple Music 風の浮遊透過ガラス（iOS では Liquid Glass / Android・Web では従来仕様）。
 class FrostedGlassSurface extends StatelessWidget {
   const FrostedGlassSurface({
     super.key,
@@ -27,19 +42,26 @@ class FrostedGlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final useLiquidGlass = AppGlass.isLiquidGlass && !lowPowerMode;
+    if (useLiquidGlass) {
+      return _buildLiquidGlass(context);
+    }
+
     final effectiveTint =
         tintColor ??
         const Color(0xFF16161E).withValues(alpha: lowPowerMode ? 0.92 : 0.72);
     final effectiveBorder = borderColor ?? Colors.white.withValues(alpha: 0.14);
 
-    final surfaceContent = Material(
-      type: MaterialType.transparency,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: effectiveTint,
-          borderRadius: borderRadius,
-          border: Border.all(color: effectiveBorder, width: 0.8),
-        ),
+    final surfaceContent = DecoratedBox(
+      decoration: BoxDecoration(
+        color: effectiveTint,
+        borderRadius: borderRadius,
+        border: Border.all(color: effectiveBorder, width: 0.8),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: borderRadius,
+        clipBehavior: Clip.antiAlias,
         child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
       ),
     );
@@ -67,5 +89,178 @@ class FrostedGlassSurface extends StatelessWidget {
               ),
       ),
     );
+  }
+
+  Widget _buildLiquidGlass(BuildContext context) {
+    final sigma = math.max(blurSigma, 28.0);
+    final baseTint =
+        tintColor ?? const Color(0xFF14151E).withValues(alpha: 0.42);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow:
+            boxShadow ??
+            [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.34),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+      ),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: CustomPaint(
+            foregroundPainter: _LiquidGlassRimPainter(
+              borderRadius: borderRadius,
+              highlightStrength: borderColor == null ? 1.0 : 0.78,
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: baseTint,
+                borderRadius: borderRadius,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  stops: const [0.0, 0.42, 1.0],
+                  colors: [
+                    Colors.white.withValues(alpha: 0.22),
+                    Colors.white.withValues(alpha: 0.04),
+                    Colors.white.withValues(alpha: 0.12),
+                  ],
+                ),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                borderRadius: borderRadius,
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: padding ?? EdgeInsets.zero,
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// iOS のみに Liquid Glass の屈折レンズ・光沢リム質感を適用するピルコンテナ。
+class LiquidGlassPill extends StatelessWidget {
+  const LiquidGlassPill({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(999)),
+    this.tintColor,
+    this.borderColor,
+    this.selected = false,
+  });
+
+  final Widget child;
+  final BorderRadius borderRadius;
+  final Color? tintColor;
+  final Color? borderColor;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AppGlass.isLiquidGlass) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color:
+              tintColor ??
+              Colors.white.withValues(alpha: selected ? 0.18 : 0.10),
+          borderRadius: borderRadius,
+          border: borderColor == null
+              ? null
+              : Border.all(color: borderColor!, width: 1),
+        ),
+        child: child,
+      );
+    }
+
+    return CustomPaint(
+      foregroundPainter: _LiquidGlassRimPainter(
+        borderRadius: borderRadius,
+        highlightStrength: selected ? 1.0 : 0.72,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: borderRadius,
+          color:
+              tintColor ??
+              Colors.white.withValues(alpha: selected ? 0.22 : 0.10),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.white.withValues(alpha: selected ? 0.26 : 0.16),
+              Colors.white.withValues(alpha: selected ? 0.07 : 0.03),
+              Colors.white.withValues(alpha: selected ? 0.12 : 0.06),
+            ],
+            stops: const [0.0, 0.52, 1.0],
+          ),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.22),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _LiquidGlassRimPainter extends CustomPainter {
+  const _LiquidGlassRimPainter({
+    required this.borderRadius,
+    this.highlightStrength = 1.0,
+  });
+
+  final BorderRadius borderRadius;
+  final double highlightStrength;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final outerRect = Offset.zero & size;
+    final rrect = borderRadius.toRRect(outerRect);
+
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        stops: const [0.0, 0.45, 1.0],
+        colors: [
+          Colors.white.withValues(alpha: 0.56 * highlightStrength),
+          Colors.white.withValues(alpha: 0.14 * highlightStrength),
+          Colors.white.withValues(alpha: 0.28 * highlightStrength),
+        ],
+      ).createShader(outerRect);
+    canvas.drawRRect(rrect.deflate(0.55), rimPaint);
+
+    final innerPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.6
+      ..color = Colors.white.withValues(alpha: 0.08 * highlightStrength);
+    canvas.drawRRect(rrect.deflate(1.3), innerPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiquidGlassRimPainter oldDelegate) {
+    return oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.highlightStrength != highlightStrength;
   }
 }

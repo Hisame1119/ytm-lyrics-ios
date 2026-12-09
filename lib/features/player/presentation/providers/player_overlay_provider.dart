@@ -1,9 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-
-import '../../../../app/ui_motion.dart';
 
 /// プレイヤー遷移時にミニ・展開・歌詞表示で一致させるアートワーク配置定数・座標計算。
 class PlayerArtworkLayout {
@@ -93,9 +92,11 @@ class PlayerArtworkLayout {
       if (showLyrics) {
         return 48.0;
       }
+      final heightRatio = viewportSize.height < 680 ? 0.33 : 0.38;
+      final minClamp = viewportSize.height < 680 ? 156.0 : 200.0;
       return math
-          .min(viewportSize.width - 48, viewportSize.height * 0.40)
-          .clamp(200.0, 356.0);
+          .min(viewportSize.width - 48, viewportSize.height * heightRatio)
+          .clamp(minClamp, 356.0);
     }
     if (showLyrics) {
       return math
@@ -185,12 +186,15 @@ class PlayerArtworkLayout {
 /// ミニプレイヤーと全画面プレイヤー間のインタラクティブ開閉・歌詞表示状態を管理するコントローラ。
 class PlayerOverlayController extends ChangeNotifier {
   AnimationController? _controller;
+  final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
   bool _showLyrics = false;
   Rect? _flightSourceRect;
   double _flightSourceRadius = 8.0;
   int? _pendingDrawerTab;
 
   double get progress => _controller?.value ?? 0.0;
+
+  ValueListenable<double> get progressListenable => _progressNotifier;
 
   bool get isExpanded => progress > 0.5;
 
@@ -207,14 +211,25 @@ class PlayerOverlayController extends ChangeNotifier {
   void attach(AnimationController controller) {
     if (_controller == controller) return;
     _controller?.removeStatusListener(_handleStatusChanged);
+    _controller?.removeListener(_handleProgressTick);
     _controller = controller;
+    _progressNotifier.value = controller.value;
+    controller.addListener(_handleProgressTick);
     controller.addStatusListener(_handleStatusChanged);
   }
 
   void detach(AnimationController controller) {
     if (_controller != controller) return;
+    controller.removeListener(_handleProgressTick);
     controller.removeStatusListener(_handleStatusChanged);
     _controller = null;
+  }
+
+  void _handleProgressTick() {
+    final val = _controller?.value ?? 0.0;
+    if (_progressNotifier.value != val) {
+      _progressNotifier.value = val;
+    }
   }
 
   void _handleStatusChanged(AnimationStatus status) {
@@ -246,8 +261,8 @@ class PlayerOverlayController extends ChangeNotifier {
     notifyListeners();
     _controller?.animateTo(
       1.0,
-      duration: const Duration(milliseconds: 360),
-      curve: AppMotion.standard,
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -258,8 +273,8 @@ class PlayerOverlayController extends ChangeNotifier {
     notifyListeners();
     _controller?.animateTo(
       0.0,
-      duration: const Duration(milliseconds: 280),
-      curve: AppMotion.standard,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -285,35 +300,41 @@ class PlayerOverlayController extends ChangeNotifier {
     if (c == null) return;
     _flightSourceRect = null;
     final safeHeight = math.max(viewportHeight, 1.0);
-    c.value = (c.value - deltaDy / safeHeight).clamp(0.0, 1.0);
+    c.value = (c.value - (deltaDy * 0.72) / safeHeight).clamp(0.0, 1.0);
   }
 
   void dragEnd(double velocityDy) {
     final c = _controller;
     if (c == null) return;
     final shouldExpand =
-        velocityDy < -320 || (velocityDy <= 320 && progress > 0.32);
+        velocityDy < -300 || (velocityDy <= 250 && progress > 0.35);
     if (shouldExpand) {
       FocusManager.instance.primaryFocus?.unfocus();
+      final remaining = (1.0 - progress).clamp(0.15, 1.0);
+      final durationMs = (260 * remaining).clamp(160, 260).round();
       c.animateTo(
         1.0,
-        duration: const Duration(milliseconds: 240),
-        curve: AppMotion.standard,
+        duration: Duration(milliseconds: durationMs),
+        curve: Curves.easeOutCubic,
       );
     } else {
       _pendingDrawerTab = null;
+      final remaining = progress.clamp(0.15, 1.0);
+      final durationMs = (240 * remaining).clamp(160, 240).round();
       c.animateTo(
         0.0,
-        duration: const Duration(milliseconds: 220),
-        curve: AppMotion.standard,
+        duration: Duration(milliseconds: durationMs),
+        curve: Curves.easeOutCubic,
       );
     }
   }
 
   @override
   void dispose() {
+    _controller?.removeListener(_handleProgressTick);
     _controller?.removeStatusListener(_handleStatusChanged);
     _controller = null;
+    _progressNotifier.dispose();
     super.dispose();
   }
 }

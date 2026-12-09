@@ -5,8 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
-import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/presentation/audio/local_demo_loader.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -138,7 +138,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(bottom: bottomInset),
           children: [
-            _buildAccountBanner(context, authState.credentials),
             _buildFilterAndViewToolbar(),
             SmoothContentSwitcher(
               duration: AppMotion.fast,
@@ -253,6 +252,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   Widget _buildFilterAndViewToolbar() {
+    final isLiquid = AppGlass.isLiquidGlass;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 10, 4),
       child: Row(
@@ -270,13 +270,29 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         curve: AppMotion.standard,
                         decoration: BoxDecoration(
                           color: _filter == f
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: 0.10),
+                              ? (isLiquid
+                                    ? Colors.white.withValues(alpha: 0.90)
+                                    : Colors.white)
+                              : Colors.white.withValues(
+                                  alpha: isLiquid ? 0.14 : 0.10,
+                                ),
+                          gradient: (_filter != f && isLiquid)
+                              ? LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.white.withValues(alpha: 0.22),
+                                    Colors.white.withValues(alpha: 0.08),
+                                  ],
+                                )
+                              : null,
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
                             color: _filter == f
                                 ? Colors.white
-                                : Colors.white.withValues(alpha: 0.14),
+                                : Colors.white.withValues(
+                                    alpha: isLiquid ? 0.28 : 0.14,
+                                  ),
                           ),
                         ),
                         clipBehavior: Clip.antiAlias,
@@ -440,84 +456,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ),
         _LibraryArtworkGrid(tracks: tracks, queueContext: playable),
       ],
-    );
-  }
-
-  Widget _buildAccountBanner(
-    BuildContext context,
-    YtmAuthCredentials? credentials,
-  ) {
-    final isSignedIn = credentials != null && credentials.isValid;
-    final name = isSignedIn
-        ? ((credentials.accountName?.isNotEmpty == true)
-              ? credentials.accountName!
-              : 'YouTube Music アカウント連携済み')
-        : 'ゲストモード';
-    final handle = isSignedIn
-        ? (credentials.accountHandle ?? 'ライブラリ・高評価を同期中')
-        : 'Google でログインしてライブラリや高評価を同期できます';
-    final avatarUrl = isSignedIn ? credentials.avatarUrl : null;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-      child: InkWell(
-        onTap: () => context.push(isSignedIn ? '/settings' : '/auth/login'),
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isSignedIn
-                  ? const Color(0xFF4ADE80).withValues(alpha: 0.35)
-                  : Colors.white.withValues(alpha: 0.12),
-            ),
-          ),
-          child: Row(
-            children: [
-              YtmArtwork(
-                artworkUrl: avatarUrl,
-                size: 42,
-                borderRadius: BorderRadius.circular(999),
-                fallbackIcon: isSignedIn
-                    ? Icons.verified_user_rounded
-                    : Icons.account_circle_outlined,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      handle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.66),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                isSignedIn ? Icons.tune_rounded : Icons.login_rounded,
-                color: Colors.white.withValues(alpha: 0.78),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 

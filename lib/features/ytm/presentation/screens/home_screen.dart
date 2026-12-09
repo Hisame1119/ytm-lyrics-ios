@@ -4,10 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
@@ -132,6 +134,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final shelvesAsync = ref.watch(ytmHomeShelvesProvider);
+    final pinnedTracks =
+        ref.watch(ytmQuickAccessPinsProvider).asData?.value ??
+        const <YtmTrack>[];
+    final pinnedKeys = {for (final p in pinnedTracks) quickAccessTrackKey(p)};
     final recentTracks = ref.watch(
       playerControllerProvider.select((s) => s.recentTracks),
     );
@@ -218,13 +224,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             SmoothContentSwitcher(
               alignment: Alignment.topCenter,
               child: _selectedMood != null
-                  ? _buildMoodBody(context, _selectedMood!)
+                  ? _buildMoodBody(context, _selectedMood!, pinnedKeys)
                   : shelvesAsync.when(
-                      loading: () => _buildLoadingBody(context, recentTracks),
-                      error: (err, _) =>
-                          _buildErrorBody(context, ref, recentTracks, err),
-                      data: (shelves) =>
-                          _buildShelvesList(context, recentTracks, shelves),
+                      loading: () => _buildLoadingBody(
+                        context,
+                        recentTracks,
+                        pinnedTracks,
+                        pinnedKeys,
+                      ),
+                      error: (err, _) => _buildErrorBody(
+                        context,
+                        ref,
+                        recentTracks,
+                        pinnedTracks,
+                        pinnedKeys,
+                        err,
+                      ),
+                      data: (shelves) => _buildShelvesList(
+                        context,
+                        recentTracks,
+                        pinnedTracks,
+                        pinnedKeys,
+                        shelves,
+                      ),
                     ),
             ),
           ],
@@ -234,6 +256,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _buildMoodChipBar() {
+    final isLiquid = AppGlass.isLiquidGlass;
     return SizedBox(
       height: 46,
       child: ListView.separated(
@@ -253,13 +276,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               curve: AppMotion.standard,
               decoration: BoxDecoration(
                 color: selected
-                    ? Colors.white
-                    : Colors.white.withValues(alpha: 0.10),
+                    ? (isLiquid
+                          ? Colors.white.withValues(alpha: 0.90)
+                          : Colors.white)
+                    : Colors.white.withValues(alpha: isLiquid ? 0.14 : 0.10),
+                gradient: (!selected && isLiquid)
+                    ? LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.white.withValues(alpha: 0.22),
+                          Colors.white.withValues(alpha: 0.08),
+                        ],
+                      )
+                    : null,
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(
                   color: selected
                       ? Colors.white
-                      : Colors.white.withValues(alpha: 0.14),
+                      : Colors.white.withValues(alpha: isLiquid ? 0.28 : 0.14),
                 ),
               ),
               clipBehavior: Clip.antiAlias,
@@ -285,7 +320,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               : FontWeight.w600,
                           color: selected
                               ? Colors.black
-                              : Colors.white.withValues(alpha: 0.90),
+                              : Colors.white.withValues(alpha: 0.92),
                         ),
                         child: Text(label),
                       ),
@@ -300,7 +335,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildMoodBody(BuildContext context, String mood) {
+  Widget _buildMoodBody(
+    BuildContext context,
+    String mood,
+    Set<String> pinnedKeys,
+  ) {
     final tracks = _moodCache[mood] ?? const <YtmTrack>[];
     final playable = [
       for (final t in tracks)
@@ -357,6 +396,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 title: '$mood のスピードダイヤル',
                 items: playable.take(9).toList(growable: false),
               ),
+              showHeader: true,
+              pinnedKeys: pinnedKeys,
             ),
           ),
         if (tracks.length > 9 || playable.isEmpty) ...[
@@ -381,11 +422,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildLoadingBody(BuildContext context, List<YtmTrack> recentTracks) {
+  Widget _buildLoadingBody(
+    BuildContext context,
+    List<YtmTrack> recentTracks,
+    List<YtmTrack> pinnedTracks,
+    Set<String> pinnedKeys,
+  ) {
     return Column(
       key: const ValueKey('home_loading'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (pinnedTracks.isNotEmpty)
+          _HomeSpeedDialSection(
+            shelf: YtmShelf(title: 'クイックアクセス', items: pinnedTracks),
+            showHeader: false,
+            pinnedKeys: pinnedKeys,
+          ),
         if (recentTracks.isNotEmpty)
           YtmShelfSection(
             shelf: YtmShelf(
@@ -405,12 +457,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     WidgetRef ref,
     List<YtmTrack> recentTracks,
+    List<YtmTrack> pinnedTracks,
+    Set<String> pinnedKeys,
     Object error,
   ) {
     return Column(
       key: const ValueKey('home_error'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (pinnedTracks.isNotEmpty)
+          _HomeSpeedDialSection(
+            shelf: YtmShelf(title: 'クイックアクセス', items: pinnedTracks),
+            showHeader: false,
+            pinnedKeys: pinnedKeys,
+          ),
         if (recentTracks.isNotEmpty)
           YtmShelfSection(
             shelf: YtmShelf(
@@ -457,12 +517,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  int _findSpeedDialShelfIndex(List<YtmShelf> shelves) {
+    final listenAgainIdx = shelves.indexWhere((s) {
+      final lower = s.title.toLowerCase();
+      return lower.contains('もう一度聴く') || lower.contains('listen again');
+    });
+    if (listenAgainIdx >= 0 && shelves[listenAgainIdx].items.isNotEmpty) {
+      return listenAgainIdx;
+    }
+    return shelves.indexWhere((s) => s.items.any((t) => t.isPlayable));
+  }
+
   Widget _buildShelvesList(
     BuildContext context,
     List<YtmTrack> recentTracks,
+    List<YtmTrack> pinnedTracks,
+    Set<String> pinnedKeys,
     List<YtmShelf> shelves,
   ) {
-    if (shelves.isEmpty && recentTracks.isEmpty) {
+    final speedDialIndex = _findSpeedDialShelfIndex(shelves);
+    final fallbackQuickItems = speedDialIndex >= 0
+        ? shelves[speedDialIndex].items
+        : const <YtmTrack>[];
+    final quickAccessItems = mergeQuickAccessTracks(
+      pinned: pinnedTracks,
+      fallbackItems: fallbackQuickItems,
+    );
+
+    if (quickAccessItems.isEmpty && recentTracks.isEmpty && shelves.isEmpty) {
       return const Padding(
         key: ValueKey('home_empty'),
         padding: EdgeInsets.only(top: 100),
@@ -470,19 +552,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
 
-    final speedDialIndex = shelves.indexWhere(
-      (s) => s.items.any((t) => t.isPlayable),
-    );
-
+    var staggerOffset = 0;
     return Column(
       key: ValueKey<String>(
-        'home_data_${shelves.length}_${recentTracks.length}',
+        'home_data_${shelves.length}_${recentTracks.length}_${pinnedTracks.length}',
       ),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (quickAccessItems.isNotEmpty)
+          StaggeredFadeSlide(
+            index: staggerOffset++,
+            child: _HomeSpeedDialSection(
+              shelf: YtmShelf(title: 'クイックアクセス', items: quickAccessItems),
+              showHeader: false,
+              pinnedKeys: pinnedKeys,
+            ),
+          ),
         if (recentTracks.isNotEmpty)
           StaggeredFadeSlide(
-            index: 0,
+            index: staggerOffset++,
             child: YtmShelfSection(
               shelf: YtmShelf(
                 title: '最近再生した曲',
@@ -491,22 +579,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
         for (var i = 0; i < shelves.length; i++)
-          StaggeredFadeSlide(
-            index: recentTracks.isNotEmpty ? i + 1 : i,
-            child: i == speedDialIndex
-                ? _HomeSpeedDialSection(shelf: shelves[i])
-                : YtmShelfSection(shelf: shelves[i]),
-          ),
+          if (i != speedDialIndex)
+            StaggeredFadeSlide(
+              index: staggerOffset++,
+              child: YtmShelfSection(shelf: shelves[i]),
+            ),
       ],
     );
   }
 }
 
-/// YouTube Music 風の 3×3 スピードダイヤル（ページング＋ドット＋サムネイル飛行遷移対応）。
+/// YouTube Music 風の 3×3 クイックアクセス（ページング・長押しピン止め・サムネイル飛行遷移対応）。
 class _HomeSpeedDialSection extends StatefulWidget {
-  const _HomeSpeedDialSection({required this.shelf});
+  const _HomeSpeedDialSection({
+    required this.shelf,
+    this.showHeader = false,
+    this.pinnedKeys = const {},
+  });
 
   final YtmShelf shelf;
+  final bool showHeader;
+  final Set<String> pinnedKeys;
 
   @override
   State<_HomeSpeedDialSection> createState() => _HomeSpeedDialSectionState();
@@ -545,40 +638,43 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
       key: const Key('home_speed_dial_section'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.shelf.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
+        if (widget.showHeader)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.shelf.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
-              ),
-              if (widget.shelf.browseId != null &&
-                  widget.shelf.browseId!.isNotEmpty)
-                IconButton(
-                  tooltip: 'すべて表示',
-                  onPressed: () {
-                    unawaited(
-                      showYtmBrowseSheet(
-                        context,
-                        title: widget.shelf.title,
-                        browseId: widget.shelf.browseId!,
-                        browseParams: widget.shelf.browseParams,
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.chevron_right_rounded),
-                ),
-            ],
-          ),
-        ),
+                if (widget.shelf.browseId != null &&
+                    widget.shelf.browseId!.isNotEmpty)
+                  IconButton(
+                    tooltip: 'すべて表示',
+                    onPressed: () {
+                      unawaited(
+                        showYtmBrowseSheet(
+                          context,
+                          title: widget.shelf.title,
+                          browseId: widget.shelf.browseId!,
+                          browseParams: widget.shelf.browseParams,
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.chevron_right_rounded),
+                  ),
+              ],
+            ),
+          )
+        else
+          const SizedBox(height: 10),
         LayoutBuilder(
           builder: (context, constraints) {
             const horizontalPad = 16.0;
@@ -623,9 +719,13 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                                   ),
                               itemCount: pageItems.length,
                               itemBuilder: (context, idx) {
+                                final track = pageItems[idx];
                                 return _SpeedDialTile(
-                                  item: pageItems[idx],
+                                  item: track,
                                   queueContext: playableItems,
+                                  isPinned: widget.pinnedKeys.contains(
+                                    quickAccessTrackKey(track),
+                                  ),
                                 );
                               },
                             ),
@@ -666,10 +766,15 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
 }
 
 class _SpeedDialTile extends ConsumerStatefulWidget {
-  const _SpeedDialTile({required this.item, required this.queueContext});
+  const _SpeedDialTile({
+    required this.item,
+    required this.queueContext,
+    this.isPinned = false,
+  });
 
   final YtmTrack item;
   final List<YtmTrack> queueContext;
+  final bool isPinned;
 
   @override
   ConsumerState<_SpeedDialTile> createState() => _SpeedDialTileState();
@@ -685,6 +790,208 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
+  Future<void> _showQuickAccessMenu(
+    BuildContext context,
+    YtmTrack item,
+    bool isPinned,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    await showSpringBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        return Consumer(
+          builder: (context, ref, _) {
+            final isLiked = ref.watch(
+              playerControllerProvider.select(
+                (s) => s.likedVideoIds.contains(item.videoId),
+              ),
+            );
+            final pinsAsync = ref.watch(ytmQuickAccessPinsProvider);
+            final currentPinned =
+                pinsAsync.asData?.value.any(
+                  (t) => quickAccessTrackKey(t) == quickAccessTrackKey(item),
+                ) ??
+                isPinned;
+            final controller = ref.read(playerControllerProvider.notifier);
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              child: FrostedGlassSurface(
+                borderRadius: BorderRadius.circular(24),
+                blurSigma: 26,
+                tintColor: AppGlass.isLiquidGlass
+                    ? null
+                    : const Color(0xFF171720).withValues(alpha: 0.94),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(height: 10),
+                      Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.30),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                        child: Row(
+                          children: [
+                            YtmArtwork(
+                              artworkUrl: item.artworkUrl,
+                              size: 50,
+                              borderRadius: BorderRadius.circular(10),
+                              fallbackIcon: item.isCollection
+                                  ? Icons.album_rounded
+                                  : Icons.music_note_rounded,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    item.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    item.artist.isNotEmpty
+                                        ? item.artist
+                                        : (item.subtitle ?? 'YouTube Music'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.66,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1, color: Colors.white12),
+                      ListTile(
+                        key: const Key('quick_access_pin_action'),
+                        leading: Icon(
+                          currentPinned
+                              ? Icons.push_pin_rounded
+                              : Icons.push_pin_outlined,
+                          color: currentPinned
+                              ? const Color(0xFFFF4D6D)
+                              : Colors.white,
+                        ),
+                        title: Text(
+                          currentPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        onTap: () async {
+                          Navigator.of(sheetContext).pop();
+                          final nowPinned = await ref
+                              .read(ytmQuickAccessPinsProvider.notifier)
+                              .togglePin(item);
+                          messenger?.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                nowPinned
+                                    ? '「${item.title}」をクイックアクセスにピン止めしました'
+                                    : '「${item.title}」のピン止めを解除しました',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      if (item.isPlayable) ...[
+                        ListTile(
+                          leading: const Icon(Icons.play_arrow_rounded),
+                          title: const Text('今すぐ再生'),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(
+                              controller.playTrack(
+                                item,
+                                queue: widget.queueContext,
+                              ),
+                            );
+                            ref
+                                .read(playerOverlayControllerProvider)
+                                .expand(showLyrics: false);
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.playlist_play_rounded),
+                          title: const Text('次に再生'),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            controller.enqueueNext(item);
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.queue_music_rounded),
+                          title: const Text('キューに追加'),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            controller.addToQueue(item);
+                          },
+                        ),
+                        ListTile(
+                          leading: Icon(
+                            isLiked
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            color: isLiked ? const Color(0xFFFF4D6D) : null,
+                          ),
+                          title: Text(isLiked ? 'いいね解除' : 'いいね'),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(controller.toggleLike(item));
+                          },
+                        ),
+                      ] else if (item.isCollection &&
+                          item.browseId != null) ...[
+                        ListTile(
+                          leading: const Icon(Icons.open_in_new_rounded),
+                          title: const Text('開く'),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(
+                              showYtmBrowseSheet(
+                                context,
+                                title: item.title,
+                                browseId: item.browseId!,
+                                artworkUrl: item.artworkUrl,
+                                subtitle: item.artist,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
@@ -692,6 +999,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
       playerControllerProvider.select((s) => s.currentTrack?.videoId),
     );
     final isCurrent = item.isPlayable && currentVideoId == item.videoId;
+    final pinBadgeId = item.videoId.isNotEmpty
+        ? item.videoId
+        : (item.browseId ?? item.title);
 
     return TactileScaleTap(
       pressedScale: 0.95,
@@ -732,6 +1042,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                       );
                 }
               },
+              onLongPress: () => unawaited(
+                _showQuickAccessMenu(context, item, widget.isPinned),
+              ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final side = math.min(
@@ -765,6 +1078,30 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                           ),
                         ),
                       ),
+                      if (widget.isPinned)
+                        Positioned(
+                          key: Key('quick_access_pin_badge_$pinBadgeId'),
+                          top: 6,
+                          right: 6,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.62),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.28),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.push_pin_rounded,
+                                size: 12,
+                                color: Color(0xFFFF8099),
+                              ),
+                            ),
+                          ),
+                        ),
                       Positioned.fill(
                         child: IgnorePointer(
                           child: AnimatedOpacity(

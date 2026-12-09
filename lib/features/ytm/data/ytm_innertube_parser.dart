@@ -503,7 +503,7 @@ class YtmInnerTubeParser {
     return null;
   }
 
-  /// サムネイルオブジェクトから最高解像度の URL を取り出し、`googleusercontent.com` は高解像度化する。
+  /// サムネイルオブジェクトから最高解像度の URL を取り出し、`googleusercontent.com` / `ggpht.com` は高解像度化する。
   static String? extractBestThumbnailUrl(
     dynamic container, {
     int targetSize = 544,
@@ -511,17 +511,36 @@ class YtmInnerTubeParser {
     final map = _asMap(container);
     if (map == null) return null;
 
-    List<dynamic> thumbnails = _asList(map['thumbnails']);
+    var thumbnails = _asList(map['thumbnails']);
     if (thumbnails.isEmpty) {
-      final inner = _asMap(map['thumbnail']);
-      thumbnails = _asList(inner?['thumbnails']);
-    }
-    if (thumbnails.isEmpty) {
-      final musicThumb = _asMap(map['musicThumbnailRenderer']);
-      final inner = _asMap(musicThumb?['thumbnail']);
-      thumbnails = _asList(inner?['thumbnails']);
-    }
-    if (thumbnails.isEmpty) {
+      for (final nestedKey in const [
+        'thumbnail',
+        'foregroundThumbnail',
+        'backgroundThumbnail',
+      ]) {
+        final inner = _asMap(map[nestedKey]);
+        if (inner == null) continue;
+        final nestedUrl = extractBestThumbnailUrl(
+          inner,
+          targetSize: targetSize,
+        );
+        if (nestedUrl != null) return nestedUrl;
+      }
+      for (final rendererKey in const [
+        'musicThumbnailRenderer',
+        'croppedSquareThumbnailRenderer',
+        'playlistThumbnailRenderer',
+        'playlistCustomThumbnailRenderer',
+        'musicMultiThumbnailRenderer',
+      ]) {
+        final renderer = _asMap(map[rendererKey]);
+        if (renderer == null) continue;
+        final nestedUrl = extractBestThumbnailUrl(
+          renderer,
+          targetSize: targetSize,
+        );
+        if (nestedUrl != null) return nestedUrl;
+      }
       return null;
     }
 
@@ -530,10 +549,18 @@ class YtmInnerTubeParser {
     for (final entry in thumbnails) {
       final item = _asMap(entry);
       if (item == null) continue;
-      final url = _asString(item['url']);
+      var url = _asString(item['url']);
+      var width = (item['width'] as num?)?.toInt() ?? 0;
+      var height = (item['height'] as num?)?.toInt() ?? 0;
+      if ((url == null || url.isEmpty) && item.containsKey('thumbnails')) {
+        final nested = extractBestThumbnailUrl(item, targetSize: targetSize);
+        if (nested != null && nested.isNotEmpty) {
+          url = nested;
+          width = targetSize;
+          height = targetSize;
+        }
+      }
       if (url == null || url.isEmpty) continue;
-      final width = (item['width'] as num?)?.toInt() ?? 0;
-      final height = (item['height'] as num?)?.toInt() ?? 0;
       final area = width * height;
       if (bestUrl == null || area >= bestArea) {
         bestUrl = url;
@@ -549,16 +576,24 @@ class YtmInnerTubeParser {
     var url = rawUrl.trim();
     if (url.startsWith('//')) {
       url = 'https:$url';
+    } else if (url.startsWith('/')) {
+      url = 'https://music.youtube.com$url';
     } else if (url.startsWith('http://')) {
       url = 'https://${url.substring(7)}';
     }
     final uri = Uri.tryParse(url);
-    if (uri != null &&
-        uri.host.toLowerCase().contains('googleusercontent.com')) {
-      url = url.replaceFirst(
-        RegExp(r'=(w\d+-h\d+|s\d+)[^/\s]*$'),
-        '=w$targetSize-h$targetSize-l90-rj',
-      );
+    final hostLower = uri?.host.toLowerCase() ?? '';
+    if (hostLower.contains('googleusercontent.com') ||
+        hostLower.contains('ggpht.com')) {
+      final hasCircleCrop = RegExp(r'=s\d+-c-k').hasMatch(url);
+      if (hasCircleCrop) {
+        url = url.replaceFirst(RegExp(r'=s\d+'), '=s$targetSize');
+      } else {
+        url = url.replaceFirst(
+          RegExp(r'=(w\d+-h\d+|s\d+)[^/\s]*$'),
+          '=w$targetSize-h$targetSize-l90-rj',
+        );
+      }
     }
     return url;
   }
@@ -763,7 +798,9 @@ class YtmInnerTubeParser {
       subtitleRuns,
       extraSegments: fixedRuns,
     );
-    final artworkUrl = extractBestThumbnailUrl(item['thumbnail']);
+    final artworkUrl = extractBestThumbnailUrl(
+      item['thumbnail'] ?? item['thumbnailRenderer'],
+    );
 
     return YtmTrack(
       videoId: videoId,
@@ -803,7 +840,9 @@ class YtmInnerTubeParser {
 
     final subtitleRuns = _extractRunsList(item['subtitle']);
     final parsedMeta = _parseMetadataTokens(subtitleRuns);
-    final artworkUrl = extractBestThumbnailUrl(item['thumbnailRenderer']);
+    final artworkUrl = extractBestThumbnailUrl(
+      item['thumbnailRenderer'] ?? item['thumbnail'],
+    );
 
     return YtmTrack(
       videoId: videoId,

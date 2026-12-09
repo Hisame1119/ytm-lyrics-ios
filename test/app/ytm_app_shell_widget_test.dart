@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/ui_glass.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/web_server_auth_client.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
@@ -322,9 +323,11 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   await tester.pumpWidget(_buildTestApp(backend));
   await _pumpFrames(tester);
 
-  // Home 表示確認
+  // Home 表示確認（3×3 クイックアクセスは見出しなしで先頭表示）
   expect(find.text('YTM Music'), findsOneWidget);
-  expect(find.text('クイックピック'), findsOneWidget);
+  expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
+  expect(find.text('クイックピック'), findsNothing);
+  expect(find.text('もう一度聴く'), findsNothing);
   expect(find.text('Midnight Velocity'), findsOneWidget);
 
   // 検索タブへ切り替え（空クエリ時は発見棚が表示され、検索欄に直接入力できる）
@@ -472,7 +475,7 @@ void main() {
         900,
       );
       await _pumpFrames(tester, count: 10);
-      expect(find.text('クイックピック'), findsOneWidget);
+      expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
 
       // 曲再生 -> 閉じる -> ミニプレイヤーから上スワイプで再展開
       await tester.tap(find.text('Midnight Velocity').first);
@@ -594,8 +597,10 @@ void main() {
     await tester.tap(find.byKey(const Key('nav_tab_library')));
     await _pumpFrames(tester, count: 8);
 
-    expect(find.text('Test Listener'), findsOneWidget);
-    expect(find.text('@testlistener'), findsOneWidget);
+    expect(find.byKey(const Key('account_avatar_button')), findsOneWidget);
+    expect(find.text('T'), findsOneWidget);
+    expect(find.text('連携中: Test Listener'), findsNothing);
+    expect(find.text('@testlistener'), findsNothing);
     expect(find.text('保存済みプレイリスト'), findsOneWidget);
     expect(find.text('YouTube Music の高評価した曲'), findsOneWidget);
     expect(find.text('Dawn Horizon'), findsOneWidget);
@@ -727,7 +732,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('home_mood_chip_リラックス')));
     await _pumpFrames(tester, count: 6);
-    expect(find.text('クイックピック'), findsOneWidget);
+    expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
 
     // Search タブで 2 列カラーカテゴリ（初期4件 -> 8件展開 -> タップ検索）
     await tester.tap(find.byKey(const Key('nav_tab_search')));
@@ -1224,6 +1229,257 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Home displays 3x3 Quick Access above 最近再生した曲 without header and supports long-press pin persistence',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      // 再生して最近再生した曲を生成し、ホームへ戻る
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      await tester.tap(find.byTooltip('閉じる'));
+      await _pumpFrames(tester, count: 10);
+
+      expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
+      expect(find.text('最近再生した曲'), findsOneWidget);
+      expect(find.text('もう一度聴く'), findsNothing);
+      final quickRect = tester.getRect(
+        find.byKey(const Key('home_speed_dial_section')),
+      );
+      final recentRect = tester.getRect(find.text('最近再生した曲'));
+      expect(quickRect.bottom, lessThanOrEqualTo(recentRect.top + 1.0));
+
+      // 長押しでピン止めし、ピンバッジが表示され、再起動後も維持される
+      final firstTileText = find
+          .descendant(
+            of: find.byKey(const Key('home_speed_dial_section')),
+            matching: find.text('Midnight Velocity'),
+          )
+          .first;
+      await tester.longPress(firstTileText);
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('quick_access_pin_action')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('quick_access_pin_action')));
+      await _pumpFrames(tester, count: 8);
+      expect(
+        find.byKey(const Key('quick_access_pin_badge_wt_song_1')),
+        findsOneWidget,
+      );
+
+      // 再マウント後もピン止めが永続化されていること
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpFrames(tester, count: 2);
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester, count: 6);
+      expect(
+        find.byKey(const Key('quick_access_pin_badge_wt_song_1')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Account avatar replaces gear icon and opens Settings on tap', (
+    tester,
+  ) async {
+    final backend = MockAudioBackend();
+    final signedInStore = _MemoryAuthCredentialStore(
+      YtmAuthCredentials(
+        rawCookie: 'SAPISID=test_sid; SID=abc',
+        sapisid: 'test_sid',
+        accountName: 'Test Listener',
+        accountHandle: '@testlistener',
+        savedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    await tester.pumpWidget(_buildTestApp(backend, authStore: signedInStore));
+    await _pumpFrames(tester);
+
+    expect(find.byIcon(Icons.settings_outlined), findsNothing);
+    expect(find.byKey(const Key('account_avatar_button')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('account_avatar_button')).first);
+    await _pumpFrames(tester, count: 8);
+    expect(find.text('設定・アカウント'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Player places 3-icon row above seekbar and allows direct exit from faded lyrics without touching lyrics',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+
+      final toggleRectArtwork = tester.getRect(
+        find.byKey(const Key('player_lyrics_toggle_btn')),
+      );
+      final scrubRectArtwork = tester.getRect(
+        find.byKey(const Key('player_capsule_scrub_bar')),
+      );
+      expect(toggleRectArtwork.bottom, lessThan(scrubRectArtwork.top));
+
+      // 歌詞モードでも 3アイコン列がシークバーより上にあること
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      final toggleRectLyrics = tester.getRect(
+        find.byKey(const Key('player_lyrics_toggle_btn')),
+      );
+      final scrubRectLyrics = tester.getRect(
+        find.byKey(const Key('player_capsule_scrub_bar')),
+      );
+      expect(toggleRectLyrics.bottom, lessThan(scrubRectLyrics.top));
+
+      // 4秒後のフェードアウト後も歌詞に触れず歌詞ボタン直接タップで即戻れること
+      await tester.pump(const Duration(seconds: 4));
+      await _pumpFrames(tester, count: 6);
+      final fadedControls = tester.widget<AnimatedOpacity>(
+        find.byKey(const Key('lyrics_floating_controls')),
+      );
+      expect(fadedControls.opacity, 0.0);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsNothing);
+
+      // コンパクトヘッダータップでも歌詞から戻れること
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+      await tester.tap(find.byKey(const Key('lyrics_compact_header_exit')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsNothing);
+
+      // ワイド画面でも 3アイコン列がシークバーより上にあること
+      tester.view.physicalSize = const Size(1024, 768);
+      await _pumpFrames(tester, count: 4);
+      final toggleRectWide = tester.getRect(
+        find.byKey(const Key('player_lyrics_toggle_btn')),
+      );
+      final scrubRectWide = tester.getRect(
+        find.byKey(const Key('player_capsule_scrub_bar')),
+      );
+      expect(toggleRectWide.bottom, lessThan(scrubRectWide.top));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Artwork carousel does not switch tracks until finger release and cancels on slide back',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+
+      final pager = find.byKey(const Key('player_artwork_pageview'));
+      final center = tester.getCenter(pager);
+
+      // 指を離さず 50% 超左へドラッグしてもまだ曲は切り替わらない
+      final gesture = await tester.startGesture(center);
+      await gesture.moveBy(const Offset(-250, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.descendant(
+          of: find.byType(FullScreenPlayerScreen),
+          matching: find.text('Midnight Velocity'),
+        ),
+        findsOneWidget,
+      );
+
+      // 指を戻してから離すと元の曲のままキャンセルされる
+      await gesture.moveBy(const Offset(250, 0));
+      await gesture.up();
+      await _pumpFrames(tester, count: 10);
+      expect(
+        find.descendant(
+          of: find.byType(FullScreenPlayerScreen),
+          matching: find.text('Midnight Velocity'),
+        ),
+        findsOneWidget,
+      );
+
+      // フリックして指を離すと初めて次の曲に切り替わる
+      await tester.fling(pager, const Offset(-260, 0), 900);
+      await _pumpFrames(tester, count: 10);
+      expect(find.text('Dawn Horizon'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Queue drawer transitions PEEK -> HALF -> FULL cleanly and iOS Liquid Glass renders without overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      AppGlass.debugOverrideLiquidGlass = true;
+      addTearDown(() {
+        AppGlass.debugOverrideLiquidGlass = null;
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+
+      // PEEK バーが表示されていること
+      expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
+
+      // PEEK -> HALF: 全幅アートヒーロー＋下部シート表示
+      await tester.tap(find.byKey(const Key('player_queue_peek_bar')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('queue_half_artwork_hero')), findsOneWidget);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsNothing);
+
+      // HALF -> FULL: 上部ミニバー＋全画面シート表示
+      await tester.tap(find.byKey(const Key('drawer_stage_toggle_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
+      expect(find.byKey(const Key('queue_half_artwork_hero')), findsNothing);
+
+      // FULL ミニバータップで PEEK へ直接閉じる
+      await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
+      expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _DelayedAuthCredentialStore implements AuthCredentialStore {
@@ -1276,11 +1532,12 @@ class _TrackingAuthYtmClient extends _WidgetTestYtmClient {
     }
     return const [
       YtmShelf(
-        title: 'あなたへのおすすめ',
+        title: 'もう一度聴く',
         items: [
           YtmTrack(videoId: 'pers_1', title: 'パーソナライズホーム', artist: 'TestWave'),
         ],
       ),
+      YtmShelf(title: 'あなたへのおすすめ', items: [_WidgetTestYtmClient._song2]),
     ];
   }
 

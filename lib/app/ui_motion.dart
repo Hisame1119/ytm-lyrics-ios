@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// アプリ全体で共有するアニメーションカーブと所要時間定数。
@@ -10,6 +14,205 @@ class AppMotion {
   static const Duration fast = Duration(milliseconds: 160);
   static const Duration medium = Duration(milliseconds: 240);
   static const Duration page = Duration(milliseconds: 320);
+
+  /// YTMImmersionMobile 準拠のシート用スプリング定数。
+  static const SpringDescription sheetSpring = SpringDescription(
+    mass: 0.8,
+    stiffness: 260,
+    damping: 26,
+  );
+  static const SpringDescription queueSpring = SpringDescription(
+    mass: 0.7,
+    stiffness: 240,
+    damping: 24,
+  );
+}
+
+/// 指追従ドラッグ＋上方向ラバーバンド抵抗＋スプリング復帰付きボトムシートを表示する。
+Future<T?> showSpringBottomSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.transparent,
+    transitionDuration: Duration.zero,
+    pageBuilder: (dialogContext, _, _) {
+      return _SpringBottomSheetRouteContainer(builder: builder);
+    },
+  );
+}
+
+class _SpringBottomSheetRouteContainer extends StatefulWidget {
+  const _SpringBottomSheetRouteContainer({required this.builder});
+
+  final WidgetBuilder builder;
+
+  @override
+  State<_SpringBottomSheetRouteContainer> createState() =>
+      _SpringBottomSheetRouteContainerState();
+}
+
+class _SpringBottomSheetRouteContainerState
+    extends State<_SpringBottomSheetRouteContainer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _translateController;
+  double _sheetHeight = 360.0;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _translateController = AnimationController.unbounded(
+      vsync: this,
+      value: 420.0,
+    );
+  }
+
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _translateController.value = 0.0;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _closing) return;
+        _animateSpringTo(0.0);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _translateController.dispose();
+    super.dispose();
+  }
+
+  void _animateSpringTo(double target, {double velocity = 0.0}) {
+    final simulation = SpringSimulation(
+      AppMotion.sheetSpring,
+      _translateController.value,
+      target,
+      velocity,
+    );
+    _translateController.animateWith(simulation);
+  }
+
+  Future<void> _dismiss({double startVelocity = 0.0}) async {
+    if (_closing) return;
+    _closing = true;
+    final target = math.max(_sheetHeight + 48.0, 380.0);
+    final remaining = ((target - _translateController.value) / target).clamp(
+      0.2,
+      1.0,
+    );
+    final durationMs = (180 * remaining).clamp(120, 220).round();
+    await _translateController.animateTo(
+      target,
+      duration: Duration(milliseconds: durationMs),
+      curve: AppMotion.exit,
+    );
+    if (mounted) {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedBuilder(
+            animation: _translateController,
+            builder: (context, _) {
+              final progress =
+                  (1.0 -
+                          (_translateController.value /
+                              math.max(_sheetHeight, 240.0)))
+                      .clamp(0.0, 1.0);
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _dismiss,
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.56 * progress),
+                ),
+              );
+            },
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: AnimatedBuilder(
+              animation: _translateController,
+              builder: (context, child) {
+                return Transform.translate(
+                  offset: Offset(0, _translateController.value),
+                  child: child,
+                );
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragUpdate: (details) {
+                  if (_closing) return;
+                  final next = _translateController.value + details.delta.dy;
+                  _translateController.value = next < 0 ? next * 0.15 : next;
+                },
+                onVerticalDragEnd: (details) {
+                  if (_closing) return;
+                  final vy = details.primaryVelocity ?? 0.0;
+                  if (_translateController.value > 70.0 || vy > 450.0) {
+                    unawaited(_dismiss(startVelocity: vy));
+                  } else {
+                    _animateSpringTo(0.0, velocity: vy * 0.25);
+                  }
+                },
+                child: _MeasureSizeBox(
+                  onSize: (size) {
+                    if (size.height > 0) _sheetHeight = size.height;
+                  },
+                  child: widget.builder(context),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MeasureSizeBox extends StatefulWidget {
+  const _MeasureSizeBox({required this.onSize, required this.child});
+
+  final ValueChanged<Size> onSize;
+  final Widget child;
+
+  @override
+  State<_MeasureSizeBox> createState() => _MeasureSizeBoxState();
+}
+
+class _MeasureSizeBoxState extends State<_MeasureSizeBox> {
+  Size? _last;
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final size = context.size;
+      if (size != null && size != _last) {
+        _last = size;
+        widget.onSize(size);
+      }
+    });
+    return widget.child;
+  }
 }
 
 /// タイマーを使わずにリスト／カード要素を順番にフェード＋スライドインさせるラッパー。

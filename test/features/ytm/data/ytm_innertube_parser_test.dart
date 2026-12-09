@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 
@@ -842,6 +843,99 @@ void main() {
         ),
         isFalse,
       );
+    });
+
+    test('extractBestThumbnailUrl supports croppedSquare, playlistCustom, musicMulti, and foregroundThumbnail renderers', () {
+      expect(
+        YtmInnerTubeParser.extractBestThumbnailUrl({
+          'croppedSquareThumbnailRenderer': {
+            'thumbnail': {
+              'thumbnails': [
+                {
+                  'url': 'https://yt3.ggpht.com/artist_avatar=s88-c-k-c0x00ffffff-no-rj',
+                  'width': 88,
+                  'height': 88,
+                },
+              ],
+            },
+          },
+        }),
+        'https://yt3.ggpht.com/artist_avatar=s544-c-k-c0x00ffffff-no-rj',
+      );
+
+      expect(
+        YtmInnerTubeParser.extractBestThumbnailUrl({
+          'playlistCustomThumbnailRenderer': {
+            'thumbnail': {
+              'thumbnails': [
+                {
+                  'url': '//www.gstatic.com/youtube/media/ytm/liked-songs-delhi-576.png',
+                  'width': 576,
+                  'height': 576,
+                },
+              ],
+            },
+          },
+        }),
+        'https://www.gstatic.com/youtube/media/ytm/liked-songs-delhi-576.png',
+      );
+
+      expect(
+        YtmInnerTubeParser.extractBestThumbnailUrl({
+          'musicMultiThumbnailRenderer': {
+            'foregroundThumbnail': {
+              'thumbnails': [
+                {
+                  'url': '/img/recap_highlight.png',
+                  'width': 544,
+                  'height': 544,
+                },
+              ],
+            },
+          },
+        }),
+        'https://music.youtube.com/img/recap_highlight.png',
+      );
+    });
+
+    test('upscaleThumbnailUrl handles relative paths, ggpht, and circle-crop vs square upgrades', () {
+      expect(
+        YtmInnerTubeParser.upscaleThumbnailUrl('/youtubei/cover.png'),
+        'https://music.youtube.com/youtubei/cover.png',
+      );
+      expect(
+        YtmInnerTubeParser.upscaleThumbnailUrl(
+          'https://lh3.googleusercontent.com/abc=s226-c',
+        ),
+        'https://lh3.googleusercontent.com/abc=w544-h544-l90-rj',
+      );
+      expect(
+        YtmInnerTubeParser.upscaleThumbnailUrl(
+          'https://yt3.ggpht.com/user=s88-c-k-c0x00ffffff-no-rj',
+          targetSize: 160,
+        ),
+        'https://yt3.ggpht.com/user=s160-c-k-c0x00ffffff-no-rj',
+      );
+    });
+
+    test('resolveArtworkUrl proxies gstatic.com and ggpht.com on Web and preserves direct URLs natively', () {
+      const gstatic =
+          'https://www.gstatic.com/youtube/media/ytm/YEARLY_REVIEW_2026_544x544.png';
+      const ggpht = 'https://yt3.ggpht.com/abc=s544-c-k-c0x00ffffff-no-rj';
+
+      expect(
+        YtmInnerTubeClient.resolveArtworkUrl(gstatic, isWeb: true),
+        startsWith('/api/stream-proxy?url='),
+      );
+      expect(
+        YtmInnerTubeClient.resolveArtworkUrl(ggpht, isWeb: true),
+        startsWith('/api/stream-proxy?url='),
+      );
+      expect(
+        YtmInnerTubeClient.resolveArtworkUrl(gstatic, isWeb: false),
+        gstatic,
+      );
+      expect(YtmInnerTubeClient.resolveArtworkUrl(ggpht, isWeb: false), ggpht);
     });
   });
 }

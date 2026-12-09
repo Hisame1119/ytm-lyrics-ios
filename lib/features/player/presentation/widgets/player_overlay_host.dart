@@ -38,7 +38,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     super.initState();
     _expandController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 360),
+      duration: const Duration(milliseconds: 340),
     );
     final hasInitialTrack =
         ref.read(playerControllerProvider).currentTrack != null;
@@ -148,8 +148,50 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                 ? 16.0
                 : 9.0;
 
-            final flyingRect = Rect.lerp(startRect, expandedArtRect, curved)!;
-            final flyingRadius = lerpDouble(startRadius, endRadius, curved)!;
+            late final Rect flyingRect;
+            late final double flyingRadius;
+            late final double flyingOpacity;
+            if (sourceRect != null) {
+              flyingRect = Rect.lerp(startRect, expandedArtRect, curved)!;
+              flyingRadius = lerpDouble(startRadius, endRadius, curved)!;
+              flyingOpacity = 1.0;
+            } else {
+              // YTMImmersionMobile 準拠の2段階 FLIP:
+              // 前半 0..25% は中央ほぼ等倍のまま下降し、後半 25..100% で左端ミニサムネへ縮小着地
+              final dismiss = (1.0 - progress).clamp(0.0, 1.0);
+              final centerY = lerpDouble(
+                expandedArtRect.center.dy,
+                miniArtRect.center.dy,
+                dismiss,
+              )!;
+              final phase2 = ((dismiss - 0.25) / 0.75).clamp(0.0, 1.0);
+              final centerX = lerpDouble(
+                expandedArtRect.center.dx,
+                miniArtRect.center.dx,
+                phase2,
+              )!;
+              final double side = dismiss <= 0.25
+                  ? expandedArtRect.width *
+                        lerpDouble(1.0, 0.96, dismiss / 0.25)!
+                  : lerpDouble(
+                      expandedArtRect.width * 0.96,
+                      miniArtRect.width,
+                      phase2,
+                    )!;
+              flyingRect = Rect.fromCenter(
+                center: Offset(centerX, centerY),
+                width: side,
+                height: side,
+              );
+              flyingRadius = lerpDouble(endRadius, startRadius, phase2)!;
+              flyingOpacity = dismiss <= 0.88
+                  ? lerpDouble(1.0, 0.9, dismiss / 0.88)!
+                  : lerpDouble(
+                      0.9,
+                      0.0,
+                      ((dismiss - 0.88) / 0.10).clamp(0.0, 1.0),
+                    )!;
+            }
             final sheetSlideY =
                 (1.0 - curved) *
                 (viewportSize.height -
@@ -284,22 +326,25 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       key: const ValueKey('overlay_flying_artwork'),
                       rect: flyingRect,
                       child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(flyingRadius),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.48),
-                                blurRadius: 20 * curved + 4,
-                                offset: Offset(0, 8 * curved),
-                              ),
-                            ],
-                          ),
-                          child: YtmArtwork(
-                            artworkUrl: currentTrack.artworkUrl,
-                            size: flyingRect.width,
-                            networkSize: 544,
-                            borderRadius: BorderRadius.circular(flyingRadius),
+                        child: Opacity(
+                          opacity: flyingOpacity,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(flyingRadius),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.48),
+                                  blurRadius: 20 * curved + 4,
+                                  offset: Offset(0, 8 * curved),
+                                ),
+                              ],
+                            ),
+                            child: YtmArtwork(
+                              artworkUrl: currentTrack.artworkUrl,
+                              size: flyingRect.width,
+                              networkSize: 544,
+                              borderRadius: BorderRadius.circular(flyingRadius),
+                            ),
                           ),
                         ),
                       ),

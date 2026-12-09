@@ -144,7 +144,11 @@ class YtmInnerTubeClient implements YtmApiClient {
     if (host == 'ytimg.com' ||
         host.endsWith('.ytimg.com') ||
         host == 'googleusercontent.com' ||
-        host.endsWith('.googleusercontent.com')) {
+        host.endsWith('.googleusercontent.com') ||
+        host == 'gstatic.com' ||
+        host.endsWith('.gstatic.com') ||
+        host == 'ggpht.com' ||
+        host.endsWith('.ggpht.com')) {
       return '/api/stream-proxy?url=${Uri.encodeQueryComponent(trimmed)}';
     }
     return trimmed;

@@ -21,6 +21,9 @@ const authManager = createServerAuthManager({ rootDir: REPO_ROOT });
 const webRoot = path.resolve(process.env.WEB_ROOT || DEFAULT_WEB_ROOT);
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 8765);
+const disableServerAuth =
+  process.env.DISABLE_SERVER_AUTH === '1' ||
+  process.env.DISABLE_SERVER_AUTH === 'true';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -167,6 +170,8 @@ const ALLOWED_STREAM_HOST_SUFFIXES = [
   'googlevideo.com',
   'googleusercontent.com',
   'ytimg.com',
+  'gstatic.com',
+  'ggpht.com',
 ];
 
 const DEFAULT_STREAM_UA =
@@ -230,6 +235,19 @@ async function handleAuthApi(req, res, parsedUrl) {
   if (method === 'OPTIONS') {
     res.writeHead(204, writeApiCorsHeaders());
     res.end();
+    return;
+  }
+
+  if (disableServerAuth) {
+    if (parsedUrl.pathname === '/api/auth/session' && method === 'GET') {
+      sendJson(res, 200, { available: false, signedIn: false });
+      return;
+    }
+    sendJson(res, 403, {
+      available: false,
+      signedIn: false,
+      error: 'Server-side auth is disabled',
+    });
     return;
   }
 
@@ -414,7 +432,7 @@ async function handleYtmProxy(req, res, parsedUrl) {
     ) {
       headers.Authorization = req.headers['x-ytm-auth-header'];
     }
-  } else if (hostAlias === 'music') {
+  } else if (hostAlias === 'music' && !disableServerAuth) {
     const serverHeaders = await authManager.getInjectionHeaders(targetOrigin);
     if (serverHeaders) {
       headers.Cookie = serverHeaders.Cookie;
@@ -698,7 +716,11 @@ async function handleStreamProxy(req, res, parsedUrl) {
       targetHostLower === 'ytimg.com' ||
       targetHostLower.endsWith('.ytimg.com') ||
       targetHostLower === 'googleusercontent.com' ||
-      targetHostLower.endsWith('.googleusercontent.com');
+      targetHostLower.endsWith('.googleusercontent.com') ||
+      targetHostLower === 'gstatic.com' ||
+      targetHostLower.endsWith('.gstatic.com') ||
+      targetHostLower === 'ggpht.com' ||
+      targetHostLower.endsWith('.ggpht.com');
 
     const upstreamCt = upstream.headers.get('content-type');
     const cleanedUpstreamCt = (upstreamCt || '').split(';')[0].trim().toLowerCase();
@@ -929,5 +951,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Serving ${webRoot} on http://${host}:${port} (Accept-Ranges: bytes)`);
+  console.log(
+    `Serving ${webRoot} on http://${host}:${port} (Accept-Ranges: bytes, serverAuth: ${disableServerAuth ? 'disabled' : 'enabled'})`,
+  );
 });

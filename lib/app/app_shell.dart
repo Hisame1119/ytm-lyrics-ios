@@ -128,6 +128,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final hasTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack != null),
     );
+    final overlay = ref.watch(playerOverlayControllerProvider);
     final safePadding = MediaQuery.paddingOf(context);
     final selectedIndex = widget.targetTabIndex.clamp(0, 2);
 
@@ -195,11 +196,45 @@ class _AppShellState extends ConsumerState<AppShell> {
             bottom:
                 safePadding.bottom +
                 PlayerArtworkLayout.floatingNavBottomMargin,
-            child: _FloatingGlassNavBar(
-              pageController: _pageController,
-              selectedIndex: selectedIndex,
-              lowPowerMode: lowPowerMode,
-              onSelectTab: _selectTab,
+            child: ValueListenableBuilder<double>(
+              valueListenable: overlay.progressListenable,
+              builder: (context, progress, navChild) {
+                final dismiss = (1.0 - progress).clamp(0.0, 1.0);
+                if (hasTrack && dismiss <= 0.01) {
+                  return const SizedBox.shrink();
+                }
+                final double slideY;
+                final double opacity;
+                if (!hasTrack) {
+                  slideY = 0.0;
+                  opacity = 1.0;
+                } else if (dismiss <= 0.25) {
+                  final k = dismiss / 0.25;
+                  slideY = lerpDouble(60.0, 50.0, k)!;
+                  opacity = lerpDouble(0.0, 0.2, k)!;
+                } else {
+                  final k = (dismiss - 0.25) / 0.75;
+                  slideY = lerpDouble(50.0, 0.0, k)!;
+                  final opK = ((dismiss - 0.25) / 0.45).clamp(0.0, 1.0);
+                  opacity = lerpDouble(0.2, 1.0, opK)!;
+                }
+                return IgnorePointer(
+                  ignoring: hasTrack && progress > 0.15,
+                  child: Opacity(
+                    opacity: opacity,
+                    child: Transform.translate(
+                      offset: Offset(0, slideY),
+                      child: navChild,
+                    ),
+                  ),
+                );
+              },
+              child: _FloatingGlassNavBar(
+                pageController: _pageController,
+                selectedIndex: selectedIndex,
+                lowPowerMode: lowPowerMode,
+                onSelectTab: _selectTab,
+              ),
             ),
           ),
         ],
@@ -259,12 +294,17 @@ class _FloatingGlassNavBar extends StatelessWidget {
                         child: FractionallySizedBox(
                           widthFactor: 1.0 / 3.0,
                           heightFactor: 1.0,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
+                          child: AppGlass.isLiquidGlass
+                              ? const LiquidGlassPill(
+                                  selected: true,
+                                  child: SizedBox.expand(),
+                                )
+                              : DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
                         ),
                       ),
                       Row(

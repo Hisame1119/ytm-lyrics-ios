@@ -6,11 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
+import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
 
-enum _TrackMenuAction { playNext, addToQueue, toggleLike }
+enum _TrackMenuAction { playNext, addToQueue, toggleLike, toggleQuickPin }
 
 /// YouTube Music の楽曲・コレクション 1 行表示タイル（サムネイル飛行遷移対応）。
 class YtmTrackTile extends ConsumerStatefulWidget {
@@ -58,6 +60,14 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
       playerControllerProvider.select(
         (s) => s.likedVideoIds.contains(track.videoId),
       ),
+    );
+    final isQuickPinned = ref.watch(
+      ytmQuickAccessPinsProvider.select((pins) {
+        final target = quickAccessTrackKey(track);
+        return (pins.asData?.value ?? const <YtmTrack>[]).any(
+          (t) => quickAccessTrackKey(t) == target,
+        );
+      }),
     );
     final isPlaying = track.isPlayable && currentVideoId == track.videoId;
     final subtitleText = _buildSubtitle(track);
@@ -195,6 +205,22 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       ],
                     ),
                   ),
+                  PopupMenuItem(
+                    value: _TrackMenuAction.toggleQuickPin,
+                    child: Row(
+                      children: [
+                        Icon(
+                          isQuickPinned
+                              ? Icons.push_pin_rounded
+                              : Icons.push_pin_outlined,
+                          size: 20,
+                          color: isQuickPinned ? const Color(0xFFFF4D6D) : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(isQuickPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め'),
+                      ],
+                    ),
+                  ),
                 ],
               )
             else if (track.isCollection)
@@ -260,6 +286,10 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         controller.addToQueue(track);
       case _TrackMenuAction.toggleLike:
         unawaited(controller.toggleLike(track));
+      case _TrackMenuAction.toggleQuickPin:
+        unawaited(
+          ref.read(ytmQuickAccessPinsProvider.notifier).togglePin(track),
+        );
     }
   }
 }

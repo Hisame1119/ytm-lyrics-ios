@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -285,11 +286,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 curve: AppMotion.standard,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1A1A22),
+                  color: AppGlass.isLiquidGlass
+                      ? Colors.white.withValues(alpha: 0.13)
+                      : const Color(0xFF1A1A22),
+                  gradient: AppGlass.isLiquidGlass
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Colors.white.withValues(alpha: 0.20),
+                            Colors.white.withValues(alpha: 0.06),
+                          ],
+                        )
+                      : null,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
                     color: Colors.white.withValues(
-                      alpha: _isSearchFocused ? 0.28 : 0.10,
+                      alpha: AppGlass.isLiquidGlass
+                          ? (_isSearchFocused ? 0.48 : 0.28)
+                          : (_isSearchFocused ? 0.28 : 0.10),
                     ),
                   ),
                 ),

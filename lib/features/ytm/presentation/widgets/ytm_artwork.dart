@@ -83,6 +83,8 @@ class YtmArtwork extends StatefulWidget {
 
 class _YtmArtworkState extends State<YtmArtwork> {
   /// 一度でも画像フレームを描画したか。以後の URL 切替では旧画像を残したまま差し替える。
+  ///
+  /// frameBuilder 内でのみ読み書きする描画用フラグのため setState は不要（再ビルドを起こさない）。
   bool _hasPaintedFrame = false;
 
   @override
@@ -136,7 +138,11 @@ class _YtmArtworkState extends State<YtmArtwork> {
                           child: child,
                         );
                       },
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  errorBuilder: (_, _, _) {
+                    // 失敗後の次 URL は旧画像が無いのでフェードインから始める
+                    _hasPaintedFrame = false;
+                    return const SizedBox.shrink();
+                  },
                 ),
               ),
           ],

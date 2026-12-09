@@ -516,7 +516,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _drawerRequestTimer = Timer(delay, () {
       _drawerRequestTimer = null;
       if (!mounted || gen != _drawerRequestGen) return;
+      // 待機中に歌詞へ戻った／プレイヤーを畳み始めた場合は開かない
       if (_overlayController.showLyrics) return;
+      if (_overlayController.progress < 0.99) return;
       _openDrawer(tabIndex);
     });
   }
@@ -688,6 +690,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     } else if (_verticalDragTarget == _VerticalDragTarget.collapsePlayer) {
       overlay.dragUpdate(dy, viewportHeight);
     } else if (_verticalDragTarget == _VerticalDragTarget.dismissLyrics) {
+      // ドラッグ中に外部から歌詞が閉じられたら、進行中のアニメを上書きしない
+      if (!_overlayController.showLyrics) return;
       final travel = math.max(viewportHeight * 0.42, 1.0);
       // 0 まで下げると歌詞レイヤーごとジェスチャーが破棄され end が来ないため下限を残す
       _lyricsModeController.value = (_lyricsModeController.value - dy / travel)
@@ -696,7 +700,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   void _endLyricsDismissDrag(double velocityPyPerSec) {
-    if (!_overlayController.showLyrics) return;
+    if (!_overlayController.showLyrics) {
+      // 外部で閉じられた場合も中途半端な値で止めず 0 へ揃える
+      _lyricsModeController.animateTo(
+        0.0,
+        duration: AppMotion.medium,
+        curve: AppMotion.standard,
+      );
+      return;
+    }
     final shouldDismiss =
         velocityPyPerSec > 480 ||
         (velocityPyPerSec >= -480 && _lyricsModeController.value < 0.7);
@@ -2835,6 +2847,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                     child: YtmArtwork(
                       artworkUrl: item.artworkUrl,
                       size: artSize,
+                      // 歌詞切替でサイズが補間されてもバケット・キャッシュキーを固定（飛行/モーフと共有）
+                      networkSize: 544,
                       borderRadius: BorderRadius.circular(borderRadius),
                     ),
                   ),

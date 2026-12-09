@@ -793,6 +793,12 @@ void main() {
       await tester.tap(find.byType(LyricsView));
       await _pumpFrames(tester, count: 6);
       expect(tester.widget<AnimatedOpacity>(controlsFinder).opacity, 1.0);
+
+      // 歌詞表示中は下矢印（閉じる）を出さない。歌詞を閉じてから格納する
+      expect(find.byTooltip('閉じる'), findsNothing);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsNothing);
     }
 
     // 格納してフローティングミニプレイヤーのまま Library タブ（フィルタ + グリッド切替）
@@ -921,6 +927,14 @@ void main() {
       await _pumpFrames(tester, count: 8);
       expect(find.byType(LyricsView), findsOneWidget);
 
+      // 歌詞表示中は下矢印が無いので、下スワイプでメインへ戻ってから閉じる
+      expect(find.byTooltip('閉じる'), findsNothing);
+      await tester.dragFrom(
+        tester.getCenter(find.byKey(const Key('lyrics_compact_header_exit'))),
+        const Offset(0, 360),
+      );
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(LyricsView), findsNothing);
       await tester.tap(find.byTooltip('閉じる'));
       await _pumpFrames(tester, count: 10);
       await tester.tap(find.text('Midnight Velocity').first);

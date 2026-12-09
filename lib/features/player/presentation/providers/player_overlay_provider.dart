@@ -19,6 +19,9 @@ class PlayerArtworkLayout {
   static const double mainNavBarHeight =
       floatingNavHeight + floatingNavBottomMargin;
   static const double artworkHeaderHeight = 52.0;
+
+  /// モバイル歌詞表示ヘッダーのアートワーク左端（safePadding.left からの距離）。
+  static const double lyricsHeaderArtLeft = 16.0;
   static const double headerHeight = 60.0;
 
   static double floatingBottomInset({
@@ -116,7 +119,12 @@ class PlayerArtworkLayout {
     final isWide = viewportSize.width >= 840;
     if (!isWide) {
       if (showLyrics) {
-        return Rect.fromLTWH(40.0, safePadding.top + 6.0, 48.0, 48.0);
+        return Rect.fromLTWH(
+          safePadding.left + lyricsHeaderArtLeft,
+          safePadding.top + 6.0,
+          48.0,
+          48.0,
+        );
       }
       final artSize = computeExpandedArtworkSize(
         viewportSize,

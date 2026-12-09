@@ -189,6 +189,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   int _drawerTabIndex = 0;
   int _drawerAnimGen = 0;
   int _drawerRequestGen = 0;
+  double _lyricsDismissTravel = 1.0;
   Timer? _drawerRequestTimer;
   double _drawerDragStartStage = _drawerPeek;
   bool _isWideViewport = false;
@@ -217,7 +218,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       vsync: this,
       duration: const Duration(milliseconds: 340),
       value: _overlayController.showLyrics ? 1.0 : 0.0,
-    );
+    )..addStatusListener(_onLyricsModeStatusChanged);
     _drawerPageController = PageController(initialPage: 0);
     _syncTicker = createTicker((_) {
       if (!mounted || _draggingSliderMs != null) return;
@@ -263,6 +264,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _syncLyricsAutoFadeRule();
   }
 
+  void _onLyricsModeStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) {
+      _syncLyricsAutoFadeRule();
+    }
+  }
+
   void _onDrawerAnimationChanged() {
     if (_drawerController.value > 0.01 &&
         (_lyricsAutoFadeTimer != null || !_lyricsControlsVisible)) {
@@ -301,7 +308,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _cancelLyricsAutoFadeTimer();
       _lastShowLyrics = showLyrics;
       _lastIsPlaying = isPlaying;
-      if (!_lyricsControlsVisible) {
+      // 歌詞を閉じるアニメ中に操作ドックを再表示すると高さが変わって引っ掛かるため、
+      // 歌詞レイヤーが消えきってから（_onLyricsModeStatusChanged）戻す
+      final lyricsLayerHiding =
+          !showLyrics && _lyricsModeController.value > 0.0;
+      if (!_lyricsControlsVisible && !lyricsLayerHiding) {
         setState(() => _lyricsControlsVisible = true);
       }
       return;
@@ -693,6 +704,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       // ドラッグ中に外部から歌詞が閉じられたら、進行中のアニメを上書きしない
       if (!_overlayController.showLyrics) return;
       final travel = math.max(viewportHeight * 0.42, 1.0);
+      _lyricsDismissTravel = travel;
       // 0 まで下げると歌詞レイヤーごとジェスチャーが破棄され end が来ないため下限を残す
       _lyricsModeController.value = (_lyricsModeController.value - dy / travel)
           .clamp(0.02, 1.0);
@@ -712,16 +724,36 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final shouldDismiss =
         velocityPyPerSec > 480 ||
         (velocityPyPerSec >= -480 && _lyricsModeController.value < 0.7);
+    // 固定時間＋イージングだと指を離した瞬間に一度減速して引っ掛かるため、
+    // 指の速度を初速にしたスプリングで目標へ流す
+    final target = shouldDismiss ? 0.0 : 1.0;
     if (shouldDismiss) {
-      // _onOverlayChanged が現在値から 0 へアニメーションさせる
+      // _onOverlayChanged の固定時間 animateTo を走らせない
+      _targetShowLyrics = false;
       _overlayController.setShowLyrics(false);
-    } else {
-      _lyricsModeController.animateTo(
-        1.0,
-        duration: AppMotion.medium,
-        curve: AppMotion.standard,
-      );
     }
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (disableAnimations) {
+      _lyricsModeController.value = target;
+      return;
+    }
+    final normVel = (-velocityPyPerSec / _lyricsDismissTravel).clamp(-8.0, 8.0);
+    _lyricsModeController
+        .animateWith(
+          SpringSimulation(
+            AppMotion.queueSpring,
+            _lyricsModeController.value,
+            target,
+            normVel,
+            tolerance: const Tolerance(distance: 0.002, velocity: 0.01),
+          ),
+        )
+        .whenComplete(() {
+          // 許容誤差で止まった値を目標へ揃え、0 なら dismissed を確定させる
+          if (!mounted) return;
+          _lyricsModeController.value = target;
+        });
   }
 
   void _handleMainBodyVerticalEnd(
@@ -1465,7 +1497,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final showLyricsLayer = lyricsProgress > 0.0;
 
         final endArtRect = Rect.fromLTWH(
-          safePadding.left + 40.0,
+          safePadding.left + PlayerArtworkLayout.lyricsHeaderArtLeft,
           safePadding.top + 6.0,
           48.0,
           48.0,
@@ -2555,21 +2587,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         height: PlayerArtworkLayout.headerHeight,
         child: Row(
           children: [
-            const SizedBox(width: 4),
-            SizedBox(
-              width: 36,
-              height: 44,
-              child: IconButton(
-                tooltip: '閉じる',
-                padding: EdgeInsets.zero,
-                onPressed: overlay.collapse,
-                icon: const Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: 26,
-                  color: Colors.white,
-                ),
-              ),
-            ),
+            // 歌詞表示中は下矢印（閉じる）を出さない。戻る操作は下スワイプ／ヘッダータップ
+            const SizedBox(width: PlayerArtworkLayout.lyricsHeaderArtLeft),
             Expanded(
               child: GestureDetector(
                 key: const Key('lyrics_compact_header_exit'),

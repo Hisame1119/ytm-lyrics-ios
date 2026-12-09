@@ -14,7 +14,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   _WebLocalAudioPlayer() {
     _audio = web.HTMLAudioElement()
       ..preload = 'auto'
-      ..muted = false
+      ..muted = _volume <= 0.0
+      ..volume = _volume
       ..style.display = 'none';
     _audio.setAttribute('playsinline', '');
     _audio.setAttribute('webkit-playsinline', '');
@@ -161,8 +162,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       if (!_disposed && gen == _loadGeneration) {
         _audio.pause();
         _audio.removeAttribute('src');
-        _audio.muted = false;
         _audio.volume = _volume;
+        _audio.muted = _volume <= 0.0;
       }
     }
   }
@@ -289,7 +290,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
     _isLoaded = true;
     _audio.volume = _volume;
-    _audio.muted = false;
+    _audio.muted = _volume <= 0.0;
     _audio.src = src;
     _audio.load();
 
@@ -441,7 +442,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
 
       _isLoaded = true;
       _audio.volume = _volume;
-      _audio.muted = false;
+      _audio.muted = _volume <= 0.0;
       _audio.src = blobUrl;
       _audio.load();
 
@@ -461,8 +462,8 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       return false;
     }
     try {
-      _audio.muted = false;
       _audio.volume = _volume;
+      _audio.muted = _volume <= 0.0;
       await _audio.play().toDart;
       _lastErrorMessage = null;
       _lastRawAudioMs = -1;
@@ -522,9 +523,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _volume = volume.clamp(0.0, 1.0);
     if (_disposed) return;
     _audio.volume = _volume;
-    if (_volume > 0) {
-      _audio.muted = false;
-    }
+    _audio.muted = _volume <= 0.0;
   }
 
   @override

@@ -1669,6 +1669,112 @@ void main() {
         greaterThanOrEqualTo(80.0),
       );
       expect(sheetGlass.tintColor?.a ?? 1.0, closeTo(0.0, 0.001));
+      expect(find.byKey(const Key('player_web_volume_bar')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Web-only volume bar renders on wide/mobile/lyrics, updates backend with mute & persistence, and stays hidden on native',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        FullScreenPlayerScreen.debugOverrideWebVolumeBar = null;
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      // 非 Web（デフォルト）ではワイド画面でも音量バーを表示しない
+      final nativeBackend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(nativeBackend));
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('player_web_volume_bar')), findsNothing);
+
+      // Web モードで再構築: ワイド画面に音量バーが表示され、操作・ミュート・永続化が動く
+      FullScreenPlayerScreen.debugOverrideWebVolumeBar = true;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpFrames(tester, count: 2);
+
+      final webBackend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(webBackend));
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+
+      final wideSlider = find.byKey(const Key('player_volume_slider'));
+      expect(find.byKey(const Key('player_web_volume_bar')), findsOneWidget);
+      expect(wideSlider, findsOneWidget);
+
+      // スライダー中央タップで約 50% に更新されること
+      final sliderRect = tester.getRect(wideSlider);
+      await tester.tapAt(Offset(sliderRect.center.dx, sliderRect.center.dy));
+      await _pumpFrames(tester, count: 4);
+      expect(webBackend.volume, closeTo(0.5, 0.05));
+
+      // ミュート切替で 0% -> 再タップで直前の約 50% に復帰すること
+      await tester.tap(find.byKey(const Key('player_volume_mute_btn')));
+      await _pumpFrames(tester, count: 4);
+      expect(webBackend.volume, closeTo(0.0, 0.001));
+
+      await tester.tap(find.byKey(const Key('player_volume_mute_btn')));
+      await _pumpFrames(tester, count: 4);
+      expect(webBackend.volume, closeTo(0.5, 0.05));
+
+      // 音量アップボタンで +10% され、SharedPreferences へ永続化されること
+      await tester.tap(find.byKey(const Key('player_volume_up_btn')));
+      await _pumpFrames(tester, count: 4);
+      expect(webBackend.volume, closeTo(0.6, 0.05));
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble('ytm_player_volume_v1'), closeTo(0.6, 0.05));
+
+      // 高さが低めのワイド画面 (900x600) でも音量バー込みでオーバーフローしないこと
+      tester.view.physicalSize = const Size(900, 600);
+      await _pumpFrames(tester, count: 4);
+      expect(find.byKey(const Key('player_web_volume_bar')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // モバイル Web (393x852) でプレイヤー画面・歌詞画面・HALF キュー遷移に崩れがないこと
+      tester.view.physicalSize = const Size(393, 852);
+      await _pumpFrames(tester, count: 6);
+      expect(find.byKey(const Key('player_web_volume_bar')), findsOneWidget);
+      final dockRect = tester.getRect(
+        find.byKey(const Key('player_controls_dock')),
+      );
+      final sheetRect = tester.getRect(
+        find.byKey(const Key('queue_sheet_container')),
+      );
+      expect(dockRect.bottom, lessThanOrEqualTo(sheetRect.top));
+
+      // 歌詞表示時は歌詞フローティング操作側に音量バーが表示されドラッグ操作できること
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 10);
+      final lyricsSlider = find.byKey(const Key('lyrics_volume_slider'));
+      expect(find.byKey(const Key('lyrics_web_volume_bar')), findsOneWidget);
+      expect(lyricsSlider, findsOneWidget);
+      final lyricsSliderRect = tester.getRect(lyricsSlider);
+      final drag = await tester.startGesture(lyricsSliderRect.center);
+      await drag.moveTo(
+        Offset(
+          lyricsSliderRect.left + lyricsSliderRect.width * 0.25,
+          lyricsSliderRect.center.dy,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await drag.up();
+      await _pumpFrames(tester, count: 4);
+      expect(webBackend.volume, closeTo(0.25, 0.08));
+
+      // 再起動後に永続化された音量が復元されること
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpFrames(tester, count: 2);
+      final restoredBackend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(restoredBackend));
+      await _pumpFrames(tester, count: 4);
+      expect(restoredBackend.volume, closeTo(0.25, 0.08));
       expect(tester.takeException(), isNull);
     },
   );

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -27,22 +28,26 @@ import '../providers/player_providers.dart';
 enum _VerticalDragTarget { none, collapsePlayer, drawer, dismissLyrics }
 
 class _MobileQueueGeometry {
-  _MobileQueueGeometry({required Size viewportSize, required this.safePadding})
-    : isCompactHeight = viewportSize.height < 700,
-      fullTop = safePadding.top + 64.0,
-      peekBarHeight =
-          safePadding.bottom + _FullScreenPlayerScreenState._queuePeekBarHeight,
-      peekSheetTop =
-          viewportSize.height -
-          (safePadding.bottom +
-              _FullScreenPlayerScreenState._queuePeekBarHeight),
-      artSize = PlayerArtworkLayout.computeExpandedArtworkSize(
-        viewportSize,
-        isWide: false,
-        showLyrics: false,
-      ),
-      viewportWidth = viewportSize.width,
-      viewportHeight = viewportSize.height {
+  _MobileQueueGeometry({
+    required Size viewportSize,
+    required this.safePadding,
+    this.includeWebVolumeBar = false,
+  }) : isCompactHeight = viewportSize.height < 700,
+       fullTop = safePadding.top + 64.0,
+       peekBarHeight =
+           safePadding.bottom +
+           _FullScreenPlayerScreenState._queuePeekBarHeight,
+       peekSheetTop =
+           viewportSize.height -
+           (safePadding.bottom +
+               _FullScreenPlayerScreenState._queuePeekBarHeight),
+       artSize = PlayerArtworkLayout.computeExpandedArtworkSize(
+         viewportSize,
+         isWide: false,
+         showLyrics: false,
+       ),
+       viewportWidth = viewportSize.width,
+       viewportHeight = viewportSize.height {
     topGap = PlayerArtworkLayout.computeExpandedArtworkTopGap(
       viewportSize: viewportSize,
       safePadding: safePadding,
@@ -79,7 +84,11 @@ class _MobileQueueGeometry {
 
     playSize = isCompactHeight ? 58.0 : 72.0;
     transportGap = isCompactHeight ? 8.0 : 12.0;
-    final peekControlsHeight = 44.0 + transportGap + playSize;
+    final webVolumeExtraHeight = includeWebVolumeBar
+        ? (isCompactHeight ? 36.0 : 42.0)
+        : 0.0;
+    final peekControlsHeight =
+        44.0 + transportGap + playSize + webVolumeExtraHeight;
     final baseMetaHeight = isCompactHeight ? 118.0 : 148.0;
     final availableBelowArt = peekSheetTop - peekArtRect.bottom;
     final extraSpace = math.max(
@@ -101,6 +110,7 @@ class _MobileQueueGeometry {
   }
 
   final EdgeInsets safePadding;
+  final bool includeWebVolumeBar;
   final double viewportWidth;
   final double viewportHeight;
   final bool isCompactHeight;
@@ -154,6 +164,12 @@ class FullScreenPlayerScreen extends ConsumerStatefulWidget {
     this.overlayProgress = 1.0,
   });
 
+  /// テスト時に Web 専用音量バーの表示を明示切替するためのオーバーライド。
+  @visibleForTesting
+  static bool? debugOverrideWebVolumeBar;
+
+  static bool get showWebVolumeBar => debugOverrideWebVolumeBar ?? kIsWeb;
+
   final bool hideActiveArtwork;
   final double overlayProgress;
 
@@ -184,6 +200,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   double? _draggingSliderMs;
   bool _isDraggingScrub = false;
+  double? _draggingVolume;
+  bool _isDraggingVolume = false;
   String? _lastTrackVideoId;
   int _lastSyncedQueueIndex = -1;
   int _drawerTabIndex = 0;
@@ -289,7 +307,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       final showLyrics = _overlayController.showLyrics;
       final isPlaying = ref.read(playerControllerProvider).isPlaying;
       final drawerOpen = _drawerController.value > 0.01;
-      if (showLyrics && isPlaying && !drawerOpen && _draggingSliderMs == null) {
+      if (showLyrics &&
+          isPlaying &&
+          !drawerOpen &&
+          _draggingSliderMs == null &&
+          !_isDraggingVolume) {
         if (_lyricsControlsVisible) {
           setState(() => _lyricsControlsVisible = false);
         }
@@ -302,7 +324,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final showLyrics = _overlayController.showLyrics;
     final isPlaying = ref.read(playerControllerProvider).isPlaying;
     final drawerOpen = _drawerController.value > 0.01;
-    final scrubbing = _draggingSliderMs != null;
+    final scrubbing = _draggingSliderMs != null || _isDraggingVolume;
 
     if (!showLyrics || !isPlaying || drawerOpen || scrubbing) {
       _cancelLyricsAutoFadeTimer();
@@ -1395,6 +1417,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 _buildScrubBar(context, playerState),
                                 SizedBox(height: lerpDouble(6.0, 0.0, t)!),
                                 _buildTransportControls(context, playerState),
+                                if (FullScreenPlayerScreen
+                                    .showWebVolumeBar) ...[
+                                  SizedBox(height: lerpDouble(10.0, 6.0, t)!),
+                                  _buildWebVolumeBar(
+                                    context,
+                                    playerState,
+                                    keyPrefix: 'player',
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -1480,9 +1511,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required YtmTrack track,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
+    final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
     final geom = _MobileQueueGeometry(
       viewportSize: viewportSize,
       safePadding: safePadding,
+      includeWebVolumeBar: showWebVolumeBar,
     );
 
     return AnimatedBuilder(
@@ -1811,7 +1844,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                   fadeToolbarWithControls: true,
                                                   controlsBottomInset:
                                                       _lyricsControlsVisible
-                                                      ? (216.0 +
+                                                      ? ((showWebVolumeBar
+                                                                ? 256.0
+                                                                : 216.0) +
                                                             safePadding.bottom)
                                                       : (64.0 +
                                                             safePadding.bottom),
@@ -1945,6 +1980,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                                   appleLyricsStyle:
                                                                       true,
                                                                 ),
+                                                                if (showWebVolumeBar) ...[
+                                                                  const SizedBox(
+                                                                    height: 10,
+                                                                  ),
+                                                                  _buildWebVolumeBar(
+                                                                    context,
+                                                                    playerState,
+                                                                    keyPrefix: 'lyrics',
+                                                                  ),
+                                                                ],
                                                               ],
                                                             )
                                                           : const SizedBox(
@@ -2126,6 +2171,32 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       ),
                                     ),
                                   ),
+                                  if (showWebVolumeBar)
+                                    ClipRect(
+                                      child: Align(
+                                        alignment: Alignment.topCenter,
+                                        heightFactor: timeLabelsHeightFactor,
+                                        child: IgnorePointer(
+                                          ignoring: timeLabelsOpacity < 0.25,
+                                          child: Opacity(
+                                            opacity: timeLabelsOpacity,
+                                            child: Padding(
+                                              padding: EdgeInsets.fromLTRB(
+                                                24,
+                                                geom.isCompactHeight ? 8 : 14,
+                                                24,
+                                                0,
+                                              ),
+                                              child: _buildWebVolumeBar(
+                                                context,
+                                                playerState,
+                                                keyPrefix: 'player',
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -4035,6 +4106,84 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       ],
     );
   }
+
+  Widget _buildWebVolumeBar(
+    BuildContext context,
+    PlayerQueueState playerState, {
+    required String keyPrefix,
+  }) {
+    final controller = ref.read(playerControllerProvider.notifier);
+    final volume = (_draggingVolume ?? playerState.volume).clamp(0.0, 1.0);
+
+    return _WebVolumeBar(
+      key: Key('${keyPrefix}_web_volume_bar'),
+      keyPrefix: keyPrefix,
+      volume: volume,
+      isDragging: _isDraggingVolume,
+      onToggleMute: () {
+        _extendLyricsControlsIfVisible();
+        unawaited(controller.toggleMute());
+      },
+      onStepUp: () {
+        _extendLyricsControlsIfVisible();
+        final latest =
+            (_draggingVolume ?? ref.read(playerControllerProvider).volume)
+                .clamp(0.0, 1.0);
+        unawaited(controller.setVolume((latest + 0.1).clamp(0.0, 1.0)));
+      },
+      onStepByWheel: (delta) {
+        _extendLyricsControlsIfVisible();
+        final latest =
+            (_draggingVolume ?? ref.read(playerControllerProvider).volume)
+                .clamp(0.0, 1.0);
+        unawaited(controller.setVolume((latest + delta).clamp(0.0, 1.0)));
+      },
+      onVolumeStart: (next) {
+        final clamped = next.clamp(0.0, 1.0);
+        setState(() {
+          _isDraggingVolume = true;
+          _draggingVolume = clamped;
+        });
+        _syncLyricsAutoFadeRule();
+        unawaited(controller.setVolume(clamped, persist: false));
+      },
+      onVolumeUpdate: (next) {
+        final clamped = next.clamp(0.0, 1.0);
+        setState(() => _draggingVolume = clamped);
+        unawaited(controller.setVolume(clamped, persist: false));
+      },
+      onVolumeEnd: (next) {
+        final clamped = (next ?? _draggingVolume ?? playerState.volume).clamp(
+          0.0,
+          1.0,
+        );
+        setState(() {
+          _isDraggingVolume = false;
+          _draggingVolume = null;
+        });
+        unawaited(controller.setVolume(clamped, persist: true));
+        _syncLyricsAutoFadeRule(forceRestart: true);
+      },
+      onTapCancel: () {
+        setState(() {
+          _isDraggingVolume = false;
+          _draggingVolume = null;
+        });
+        _syncLyricsAutoFadeRule(forceRestart: true);
+      },
+      onVolumeCancel: () {
+        final last = _draggingVolume;
+        setState(() {
+          _isDraggingVolume = false;
+          _draggingVolume = null;
+        });
+        if (last != null) {
+          unawaited(controller.setVolume(last, persist: true));
+        }
+        _syncLyricsAutoFadeRule(forceRestart: true);
+      },
+    );
+  }
 }
 
 class _FrostedTransportToggleButton extends StatelessWidget {
@@ -4225,6 +4374,174 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Web 版専用のカプセル型音量バー（ドラッグ・タップ・ミュート切替・マウスホイール対応）。
+class _WebVolumeBar extends StatelessWidget {
+  const _WebVolumeBar({
+    super.key,
+    required this.keyPrefix,
+    required this.volume,
+    required this.isDragging,
+    required this.onToggleMute,
+    required this.onStepUp,
+    required this.onStepByWheel,
+    required this.onVolumeStart,
+    required this.onVolumeUpdate,
+    required this.onVolumeEnd,
+    required this.onTapCancel,
+    required this.onVolumeCancel,
+  });
+
+  final String keyPrefix;
+  final double volume;
+  final bool isDragging;
+  final VoidCallback onToggleMute;
+  final VoidCallback onStepUp;
+  final ValueChanged<double> onStepByWheel;
+  final ValueChanged<double> onVolumeStart;
+  final ValueChanged<double> onVolumeUpdate;
+  final ValueChanged<double?> onVolumeEnd;
+  final VoidCallback onTapCancel;
+  final VoidCallback onVolumeCancel;
+
+  double _ratioFromDx(double dx, double width) {
+    if (width <= 0) return 0.0;
+    return (dx / width).clamp(0.0, 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isMuted = volume <= 0.001;
+    final trackHeight = isDragging ? 9.0 : 5.5;
+    final percent = (volume * 100).round();
+    final increasedPercent = ((volume + 0.05).clamp(0.0, 1.0) * 100).round();
+    final decreasedPercent = ((volume - 0.05).clamp(0.0, 1.0) * 100).round();
+
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+          GestureBinding.instance.pointerSignalResolver.register(event, (
+            PointerSignalEvent resolved,
+          ) {
+            if (resolved is PointerScrollEvent) {
+              onStepByWheel(resolved.scrollDelta.dy < 0 ? 0.05 : -0.05);
+            }
+          });
+        }
+      },
+      child: Row(
+        children: [
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: IconButton(
+              key: Key('${keyPrefix}_volume_mute_btn'),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              tooltip: isMuted ? 'ミュート解除' : 'ミュート',
+              onPressed: onToggleMute,
+              icon: Icon(
+                isMuted ? Icons.volume_off_rounded : Icons.volume_down_rounded,
+                size: 18,
+                color: Colors.white.withValues(alpha: isMuted ? 0.92 : 0.68),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Semantics(
+              slider: true,
+              label: '音量',
+              value: '$percent%',
+              increasedValue: '$increasedPercent%',
+              decreasedValue: '$decreasedPercent%',
+              onIncrease: () => onStepByWheel(0.05),
+              onDecrease: () => onStepByWheel(-0.05),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    return GestureDetector(
+                      key: Key('${keyPrefix}_volume_slider'),
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) => onVolumeStart(
+                        _ratioFromDx(d.localPosition.dx, width),
+                      ),
+                      onTapUp: (d) =>
+                          onVolumeEnd(_ratioFromDx(d.localPosition.dx, width)),
+                      onTapCancel: onTapCancel,
+                      onHorizontalDragStart: (d) => onVolumeStart(
+                        _ratioFromDx(d.localPosition.dx, width),
+                      ),
+                      onHorizontalDragUpdate: (d) => onVolumeUpdate(
+                        _ratioFromDx(d.localPosition.dx, width),
+                      ),
+                      onHorizontalDragEnd: (_) => onVolumeEnd(null),
+                      onHorizontalDragCancel: onVolumeCancel,
+                      child: SizedBox(
+                        height: 28,
+                        child: Center(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: AnimatedContainer(
+                              duration: AppMotion.fast,
+                              curve: AppMotion.standard,
+                              height: trackHeight,
+                              width: double.infinity,
+                              color: Colors.white.withValues(
+                                alpha: isDragging ? 0.28 : 0.20,
+                              ),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: volume.clamp(0.0, 1.0),
+                                  heightFactor: 1.0,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(
+                                        alpha: isDragging ? 1.0 : 0.88,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: IconButton(
+              key: Key('${keyPrefix}_volume_up_btn'),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              tooltip: '音量を上げる',
+              onPressed: onStepUp,
+              icon: Icon(
+                Icons.volume_up_rounded,
+                size: 18,
+                color: Colors.white.withValues(
+                  alpha: volume >= 0.99 ? 0.92 : 0.68,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

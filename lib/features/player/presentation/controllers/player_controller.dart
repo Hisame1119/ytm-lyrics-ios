@@ -26,6 +26,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   static const String _likedKey = 'ytm_liked_video_ids_v1';
   static const String _recentKey = 'ytm_recent_tracks_v1';
   static const String _searchHistoryKey = 'ytm_search_history_v1';
+  static const String _volumeKey = 'ytm_player_volume_v1';
   static const int _maxRecentTracks = 30;
   static const int _maxSearchHistory = 20;
 
@@ -57,6 +58,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   bool _hasMutatedLikes = false;
   bool _hasMutatedRecent = false;
   bool _hasMutatedSearchHistory = false;
+  bool _hasMutatedVolume = false;
+  double _lastNonZeroVolume = 0.85;
 
   @override
   PlayerQueueState build() {
@@ -168,6 +171,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final liked = prefs.getStringList(_likedKey) ?? const <String>[];
       final history =
           prefs.getStringList(_searchHistoryKey) ?? const <String>[];
+      final savedVolume = prefs.getDouble(_volumeKey)?.clamp(0.0, 1.0);
       final rawRecent = prefs.getString(_recentKey);
       var recent = <YtmTrack>[];
       if (rawRecent != null && rawRecent.isNotEmpty) {
@@ -197,10 +201,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
                 if (!state.searchHistory.contains(q)) q,
             ].take(_maxSearchHistory).toList(growable: false)
           : history;
+      final resolvedVolume = (!_hasMutatedVolume && savedVolume != null)
+          ? savedVolume
+          : state.volume;
+      if (!_hasMutatedVolume && savedVolume != null) {
+        if (savedVolume > 0.01) {
+          _lastNonZeroVolume = savedVolume;
+        }
+        unawaited(_backend.setVolume(savedVolume));
+      }
       state = state.copyWith(
         likedVideoIds: _hasMutatedLikes ? state.likedVideoIds : liked.toSet(),
         searchHistory: mergedHistory,
         recentTracks: mergedRecent,
+        volume: resolvedVolume,
       );
     } catch (_) {
       // 永続化ストレージが使えない環境ではメモリ状態のみで継続する
@@ -228,6 +242,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_searchHistoryKey, state.searchHistory);
+    } catch (_) {}
+  }
+
+  Future<void> _saveVolume(double volume) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_volumeKey, volume.clamp(0.0, 1.0));
     } catch (_) {}
   }
 
@@ -477,10 +498,27 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await _backend.seek(clamped);
   }
 
-  Future<void> setVolume(double volume) async {
+  Future<void> setVolume(double volume, {bool persist = true}) async {
     final clamped = volume.clamp(0.0, 1.0);
+    _hasMutatedVolume = true;
+    if (clamped > 0.01) {
+      _lastNonZeroVolume = clamped;
+    }
     state = state.copyWith(volume: clamped);
     await _backend.setVolume(clamped);
+    if (persist) {
+      unawaited(_saveVolume(clamped));
+    }
+  }
+
+  Future<void> toggleMute() async {
+    if (state.volume > 0.001) {
+      _lastNonZeroVolume = state.volume;
+      await setVolume(0.0);
+    } else {
+      final restore = _lastNonZeroVolume > 0.01 ? _lastNonZeroVolume : 0.85;
+      await setVolume(restore);
+    }
   }
 
   Future<void> skipToNext({bool fromCompletion = false}) async {
@@ -1006,6 +1044,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         explicitFallback: _activeFallbackUrl,
       );
       _suppressBackendEvents = false;
+      await _backend.setVolume(state.volume);
       await _backend.setAudioSource(
         url: selected.url,
         track: effectiveTrack,

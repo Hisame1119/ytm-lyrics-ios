@@ -14,8 +14,10 @@ import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../lyrics/data/unison/unison_community_service.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../lyrics/presentation/widgets/lyrics_view.dart';
 import '../../../translation/domain/translation_models.dart';
@@ -3323,6 +3325,79 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  bool _canRequestTrackOnUnison(YtmTrack? track, {LyricsDocument? doc}) {
+    if (track == null || !track.isPlayable) return false;
+    final id = track.videoId.trim();
+    if (id.isEmpty || id.startsWith('demo_') || id.startsWith('sample_')) {
+      return false;
+    }
+    if (doc != null && doc.source == LyricsProviderType.sample) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _handleUnisonVote({
+    required int lyricsId,
+    required int vote,
+    LyricsAttribution? attribution,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(unisonCommunityProvider.notifier)
+        .toggleVote(lyricsId: lyricsId, vote: vote, attribution: attribution);
+    if (!mounted) return;
+    messenger.showSnackBar(SnackBar(content: Text(result.message)));
+  }
+
+  Future<void> _handleUnisonRequestLyrics(YtmTrack track) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = ref.read(playerControllerProvider.notifier);
+    final result = await ref
+        .read(unisonCommunityProvider.notifier)
+        .requestLyrics(
+          videoId: track.videoId,
+          song: track.title,
+          artist: track.artist,
+          thumbnailUrl: track.artworkUrl,
+        );
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        action: result.status == UnisonRequestStatus.alreadyAvailable
+            ? SnackBarAction(
+                label: '再取得',
+                onPressed: () => unawaited(controller.retryCurrentLyrics()),
+              )
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _showUnisonReportDialog({
+    required int lyricsId,
+    LyricsAttribution? attribution,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final draft = await showDialog<_UnisonReportDraft>(
+      context: context,
+      builder: (_) => const _UnisonReportDialog(),
+    );
+
+    if (draft == null || !mounted) return;
+    final result = await ref
+        .read(unisonCommunityProvider.notifier)
+        .reportLyrics(
+          lyricsId: lyricsId,
+          reason: draft.reason,
+          details: draft.details.isEmpty ? null : draft.details,
+          attribution: attribution,
+        );
+    if (!mounted) return;
+    messenger.showSnackBar(SnackBar(content: Text(result.message)));
+  }
+
   Widget _buildLyricsPanel(
     BuildContext context,
     PlayerQueueState playerState,
@@ -3333,6 +3408,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
+    final unisonState = ref.watch(unisonCommunityProvider);
+    final currentTrack = playerState.currentTrack;
 
     final Widget innerChild;
     if (playerState.isLoadingLyrics) {
@@ -3343,6 +3420,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     } else if (outcome == null ||
         outcome.document.syncLevel == LyricsSyncLevel.none ||
         outcome.document.lines.isEmpty) {
+      final canRequest = _canRequestTrackOnUnison(
+        currentTrack,
+        doc: outcome?.document,
+      );
+      final reqState = currentTrack != null
+          ? unisonState.requestStateFor(currentTrack.videoId)
+          : const UnisonRequestUiState();
       innerChild = Center(
         key: const ValueKey('lyrics_empty'),
         child: Padding(
@@ -3357,11 +3441,43 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ),
               const SizedBox(height: 12),
               const Text('この楽曲の歌詞はまだ登録されていません', textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              IconButton.filledTonal(
-                tooltip: '歌詞を再検索',
-                onPressed: () => unawaited(controller.retryCurrentLyrics()),
-                icon: const Icon(Icons.refresh_rounded),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  IconButton.filledTonal(
+                    tooltip: '歌詞を再検索',
+                    onPressed: () => unawaited(controller.retryCurrentLyrics()),
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                  if (canRequest && currentTrack != null)
+                    FilledButton.tonalIcon(
+                      key: const Key('lyrics_unison_request_btn'),
+                      onPressed: (reqState.isSubmitting || reqState.isRequested)
+                          ? null
+                          : () => unawaited(
+                              _handleUnisonRequestLyrics(currentTrack),
+                            ),
+                      icon: Icon(
+                        reqState.isRequested
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.add_comment_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        reqState.isSubmitting
+                            ? '送信中...'
+                            : reqState.isRequested
+                            ? (reqState.requestCount != null
+                                  ? 'リクエスト済み (${reqState.requestCount}件)'
+                                  : 'リクエスト済み')
+                            : 'BetterLyrics に歌詞をリクエスト',
+                      ),
+                    ),
+                ],
               ),
             ],
           ),
@@ -3369,11 +3485,37 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     } else {
       final doc = outcome.document;
+      final unisonLyricsId = doc.source == LyricsProviderType.unison
+          ? doc.attribution?.unisonLyricsId
+          : null;
+      if (unisonLyricsId != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(
+            ref
+                .read(unisonCommunityProvider.notifier)
+                .syncVoteSnapshotIfNeeded(unisonLyricsId),
+          );
+        });
+      }
+      final voteState = unisonLyricsId != null
+          ? unisonState.voteStateFor(
+              unisonLyricsId,
+              attribution: doc.attribution,
+            )
+          : null;
+      final canRequest = _canRequestTrackOnUnison(currentTrack, doc: doc);
+      final reqState = currentTrack != null
+          ? unisonState.requestStateFor(currentTrack.videoId)
+          : const UnisonRequestUiState();
+
       final toolbar = _buildLyricsIconToolbar(
         context,
         doc,
         settings,
         playerState,
+        unisonLyricsId: unisonLyricsId,
+        voteState: voteState,
       );
       innerChild = Column(
         key: ValueKey<String>('lyrics_doc_${doc.videoId}_${doc.source.name}'),
@@ -3416,6 +3558,44 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   unawaited(controller.seekToMs(ms));
                 },
                 onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
+                unisonUserVote: voteState?.userVote,
+                unisonScore: voteState?.score,
+                unisonVoteCount: voteState?.voteCount,
+                isUnisonVoting: voteState?.isSubmitting ?? false,
+                hasUnisonReported: voteState?.hasReported ?? false,
+                onUnisonVoteUp: unisonLyricsId == null
+                    ? null
+                    : () => unawaited(
+                        _handleUnisonVote(
+                          lyricsId: unisonLyricsId,
+                          vote: 1,
+                          attribution: doc.attribution,
+                        ),
+                      ),
+                onUnisonVoteDown: unisonLyricsId == null
+                    ? null
+                    : () => unawaited(
+                        _handleUnisonVote(
+                          lyricsId: unisonLyricsId,
+                          vote: -1,
+                          attribution: doc.attribution,
+                        ),
+                      ),
+                onUnisonReport: unisonLyricsId == null
+                    ? null
+                    : () => unawaited(
+                        _showUnisonReportDialog(
+                          lyricsId: unisonLyricsId,
+                          attribution: doc.attribution,
+                        ),
+                      ),
+                canRequestUnisonLyrics: canRequest && currentTrack != null,
+                isRequestingUnisonLyrics: reqState.isSubmitting,
+                isUnisonLyricsRequested: reqState.isRequested,
+                unisonRequestCount: reqState.requestCount,
+                onRequestUnisonLyrics: (canRequest && currentTrack != null)
+                    ? () => unawaited(_handleUnisonRequestLyrics(currentTrack))
+                    : null,
               ),
             ),
           ),
@@ -3433,8 +3613,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     BuildContext context,
     LyricsDocument doc,
     LyricsSettingsState settings,
-    PlayerQueueState playerState,
-  ) {
+    PlayerQueueState playerState, {
+    int? unisonLyricsId,
+    UnisonVoteUiState? voteState,
+  }) {
     final settingsNotifier = ref.read(lyricsSettingsProvider.notifier);
     final controller = ref.read(playerControllerProvider.notifier);
 
@@ -3483,6 +3665,54 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
             ),
+            if (unisonLyricsId != null) ...[
+              _PlayerToolbarIcon(
+                buttonKey: const Key('lyrics_unison_upvote_btn'),
+                icon: voteState?.userVote == 1
+                    ? Icons.thumb_up_rounded
+                    : Icons.thumb_up_outlined,
+                tooltip: voteState?.userVote == 1
+                    ? '高評価を取り消す'
+                    : 'Unison 歌詞を高評価',
+                active: voteState?.userVote == 1,
+                activeColor: const Color(0xFF4ADE80),
+                onPressed: voteState?.isSubmitting == true
+                    ? null
+                    : () {
+                        _revealLyricsControls();
+                        unawaited(
+                          _handleUnisonVote(
+                            lyricsId: unisonLyricsId,
+                            vote: 1,
+                            attribution: doc.attribution,
+                          ),
+                        );
+                      },
+              ),
+              _PlayerToolbarIcon(
+                buttonKey: const Key('lyrics_unison_downvote_btn'),
+                icon: voteState?.userVote == -1
+                    ? Icons.thumb_down_rounded
+                    : Icons.thumb_down_outlined,
+                tooltip: voteState?.userVote == -1
+                    ? '低評価を取り消す'
+                    : 'Unison 歌詞を低評価',
+                active: voteState?.userVote == -1,
+                activeColor: const Color(0xFFF87171),
+                onPressed: voteState?.isSubmitting == true
+                    ? null
+                    : () {
+                        _revealLyricsControls();
+                        unawaited(
+                          _handleUnisonVote(
+                            lyricsId: unisonLyricsId,
+                            vote: -1,
+                            attribution: doc.attribution,
+                          ),
+                        );
+                      },
+              ),
+            ],
             const Spacer(),
             _PlayerToolbarIcon(
               icon: Icons.translate_rounded,
@@ -4866,19 +5096,24 @@ class _BottomActionIcon extends StatelessWidget {
 
 class _PlayerToolbarIcon extends StatelessWidget {
   const _PlayerToolbarIcon({
+    this.buttonKey,
     required this.icon,
     required this.tooltip,
     required this.active,
+    this.activeColor,
     required this.onPressed,
   });
 
+  final Key? buttonKey;
   final IconData icon;
   final String tooltip;
   final bool active;
+  final Color? activeColor;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final tint = activeColor ?? Colors.white;
     return Padding(
       padding: const EdgeInsets.only(left: 4),
       child: TactileScaleTap(
@@ -4890,24 +5125,108 @@ class _PlayerToolbarIcon extends StatelessWidget {
           height: 28,
           decoration: BoxDecoration(
             color: active
-                ? Colors.white.withValues(alpha: 0.22)
+                ? tint.withValues(alpha: activeColor != null ? 0.20 : 0.22)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
           child: IconButton(
+            key: buttonKey,
             padding: EdgeInsets.zero,
             tooltip: tooltip,
             onPressed: onPressed,
             icon: Icon(
               icon,
               size: 16,
-              color: active
-                  ? Colors.white
-                  : Colors.white.withValues(alpha: 0.68),
+              color: active ? tint : Colors.white.withValues(alpha: 0.68),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _UnisonReportDraft {
+  const _UnisonReportDraft({required this.reason, required this.details});
+
+  final UnisonReportReason reason;
+  final String details;
+}
+
+class _UnisonReportDialog extends StatefulWidget {
+  const _UnisonReportDialog();
+
+  @override
+  State<_UnisonReportDialog> createState() => _UnisonReportDialogState();
+}
+
+class _UnisonReportDialogState extends State<_UnisonReportDialog> {
+  UnisonReportReason _selectedReason = UnisonReportReason.badSync;
+  final TextEditingController _detailsController = TextEditingController();
+
+  @override
+  void dispose() {
+    _detailsController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      backgroundColor: const Color(0xFF17171F),
+      title: const Text('Unison 歌詞の問題を報告'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final reason in UnisonReportReason.values)
+                  ChoiceChip(
+                    label: Text(reason.label),
+                    selected: _selectedReason == reason,
+                    onSelected: (selected) {
+                      if (!selected) return;
+                      setState(() => _selectedReason = reason);
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('unison_report_details_field'),
+              controller: _detailsController,
+              maxLines: 3,
+              maxLength: 500,
+              decoration: const InputDecoration(
+                hintText: '詳細（任意）',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('unison_report_submit_btn'),
+          onPressed: () => Navigator.of(context).pop(
+            _UnisonReportDraft(
+              reason: _selectedReason,
+              details: _detailsController.text.trim(),
+            ),
+          ),
+          child: const Text('報告する'),
+        ),
+      ],
     );
   }
 }

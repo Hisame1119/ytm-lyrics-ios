@@ -3,18 +3,44 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../domain/lyrics_models.dart';
 
-/// 歌詞リスト末尾に表示するプロバイダ帰属・Unison Community License クレジットフッター。
+/// 歌詞リスト末尾に表示するプロバイダ帰属・Unison Community License クレジット・投票/リクエストフッター。
 class UnisonAttributionFooter extends StatefulWidget {
   const UnisonAttributionFooter({
     super.key,
     required this.source,
     this.attribution,
     this.confidence,
+    this.userVote,
+    this.score,
+    this.voteCount,
+    this.isVoting = false,
+    this.hasReported = false,
+    this.onVoteUp,
+    this.onVoteDown,
+    this.onReport,
+    this.canRequestLyrics = false,
+    this.isRequestingLyrics = false,
+    this.isLyricsRequested = false,
+    this.requestCount,
+    this.onRequestLyrics,
   });
 
   final LyricsProviderType source;
   final LyricsAttribution? attribution;
   final String? confidence;
+  final int? userVote;
+  final int? score;
+  final int? voteCount;
+  final bool isVoting;
+  final bool hasReported;
+  final VoidCallback? onVoteUp;
+  final VoidCallback? onVoteDown;
+  final VoidCallback? onReport;
+  final bool canRequestLyrics;
+  final bool isRequestingLyrics;
+  final bool isLyricsRequested;
+  final int? requestCount;
+  final VoidCallback? onRequestLyrics;
 
   @override
   State<UnisonAttributionFooter> createState() =>
@@ -42,6 +68,16 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
     final submitterName = attr?.submitterDisplayName;
     final submitterUrl = attr?.submitterProfileUrl;
     final confidence = widget.confidence;
+    final isUnisonWithId =
+        widget.source == LyricsProviderType.unison &&
+        attr?.unisonLyricsId != null;
+    final showVoteActions =
+        isUnisonWithId &&
+        (widget.onVoteUp != null || widget.onVoteDown != null);
+    final showRequestAction =
+        widget.source != LyricsProviderType.unison &&
+        widget.canRequestLyrics &&
+        widget.onRequestLyrics != null;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 32, 6, 48),
@@ -49,14 +85,16 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
         onEnter: (_) => setState(() => _isHovered = true),
         onExit: (_) => setState(() => _isHovered = false),
         child: AnimatedOpacity(
-          opacity: _isHovered ? 0.98 : 0.60,
+          opacity: (_isHovered || showVoteActions || showRequestAction)
+              ? 0.96
+              : 0.65,
           duration: const Duration(milliseconds: 200),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: _isHovered ? 0.08 : 0.045),
+              color: Colors.white.withValues(alpha: _isHovered ? 0.08 : 0.05),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: Colors.white.withValues(alpha: _isHovered ? 0.16 : 0.09),
+                color: Colors.white.withValues(alpha: _isHovered ? 0.16 : 0.10),
               ),
             ),
             child: Padding(
@@ -152,33 +190,41 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                           ),
                         ),
                         if (submitterUrl != null)
-                          InkWell(
-                            onTap: () => _openUrl(submitterUrl),
-                            borderRadius: BorderRadius.circular(6),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
-                                vertical: 1,
-                              ),
-                              child: Text(
-                                submitterName,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFFC4B5FD),
-                                  decoration: TextDecoration.underline,
-                                  decorationColor: Color(0xFFC4B5FD),
+                          Flexible(
+                            child: InkWell(
+                              onTap: () => _openUrl(submitterUrl),
+                              borderRadius: BorderRadius.circular(6),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                  vertical: 1,
+                                ),
+                                child: Text(
+                                  submitterName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFFC4B5FD),
+                                    decoration: TextDecoration.underline,
+                                    decorationColor: Color(0xFFC4B5FD),
+                                  ),
                                 ),
                               ),
                             ),
                           )
                         else
-                          Text(
-                            submitterName,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
+                          Flexible(
+                            child: Text(
+                              submitterName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                       ],
@@ -197,9 +243,146 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                       ),
                     ),
                   ],
+                  if (showVoteActions) ...[
+                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 24),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _FooterActionChip(
+                            buttonKey: const Key('footer_unison_upvote_btn'),
+                            icon: widget.userVote == 1
+                                ? Icons.thumb_up_rounded
+                                : Icons.thumb_up_outlined,
+                            label: widget.score != null
+                                ? '高評価 (${widget.score})'
+                                : '高評価',
+                            active: widget.userVote == 1,
+                            activeColor: const Color(0xFF4ADE80),
+                            onTap: widget.isVoting ? null : widget.onVoteUp,
+                          ),
+                          _FooterActionChip(
+                            buttonKey: const Key('footer_unison_downvote_btn'),
+                            icon: widget.userVote == -1
+                                ? Icons.thumb_down_rounded
+                                : Icons.thumb_down_outlined,
+                            label: '低評価',
+                            active: widget.userVote == -1,
+                            activeColor: const Color(0xFFF87171),
+                            onTap: widget.isVoting ? null : widget.onVoteDown,
+                          ),
+                          if (widget.onReport != null)
+                            _FooterActionChip(
+                              buttonKey: const Key('footer_unison_report_btn'),
+                              icon: widget.hasReported
+                                  ? Icons.flag_rounded
+                                  : Icons.flag_outlined,
+                              label: widget.hasReported ? '報告済み' : '問題を報告',
+                              active: widget.hasReported,
+                              activeColor: const Color(0xFFFBBF24),
+                              onTap: widget.hasReported
+                                  ? null
+                                  : widget.onReport,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (showRequestAction) ...[
+                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 24),
+                      child: _FooterActionChip(
+                        buttonKey: const Key('footer_unison_request_btn'),
+                        icon: widget.isLyricsRequested
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.add_comment_outlined,
+                        label: widget.isRequestingLyrics
+                            ? '送信中...'
+                            : widget.isLyricsRequested
+                            ? (widget.requestCount != null
+                                  ? 'Unison にリクエスト済み (${widget.requestCount}件)'
+                                  : 'Unison にリクエスト済み')
+                            : 'Unison に同期歌詞をリクエスト',
+                        active: widget.isLyricsRequested,
+                        activeColor: const Color(0xFF93C5FD),
+                        onTap:
+                            (widget.isRequestingLyrics ||
+                                widget.isLyricsRequested)
+                            ? null
+                            : widget.onRequestLyrics,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FooterActionChip extends StatelessWidget {
+  const _FooterActionChip({
+    this.buttonKey,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.activeColor,
+    required this.onTap,
+  });
+
+  final Key? buttonKey;
+  final IconData icon;
+  final String label;
+  final bool active;
+  final Color activeColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = active ? activeColor : Colors.white.withValues(alpha: 0.84);
+    final bg = active
+        ? activeColor.withValues(alpha: 0.16)
+        : Colors.white.withValues(alpha: 0.08);
+    final border = active
+        ? activeColor.withValues(alpha: 0.48)
+        : Colors.white.withValues(alpha: 0.16);
+
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(color: border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: buttonKey,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  softWrap: true,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

@@ -17,6 +17,7 @@ import '../../data/providers/lyrics_repository.dart';
 import '../../data/providers/netease_lyrics_provider.dart';
 import '../../data/providers/unison_lyrics_provider.dart';
 import '../../data/providers/ytm_official_lyrics_provider.dart';
+import 'unison_community_provider.dart';
 
 export '../../../../app/dio_provider.dart';
 
@@ -223,10 +224,14 @@ final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
   final dio = ref.watch(dioProvider);
   final ytmClient = ref.watch(ytmInnerTubeClientProvider);
   final cacheStore = ref.watch(lyricsCacheStoreProvider);
+  final unisonIdentity = ref.watch(unisonIdentityManagerProvider);
   return LyricsRepository(
     persistentCache: cacheStore,
     providers: [
-      UnisonLyricsProvider(dio: dio),
+      UnisonLyricsProvider(
+        dio: dio,
+        keyIdResolver: unisonIdentity.getStoredKeyId,
+      ),
       LyricsPlusTtmlProvider(dio: dio),
       LrchubLyricsProvider(dio: dio),
       LrclibLyricsProvider(dio: dio),

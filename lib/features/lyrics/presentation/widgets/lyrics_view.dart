@@ -26,6 +26,19 @@ class LyricsView extends StatefulWidget {
     this.controlsBottomInset = 24.0,
     this.onSeekToMs,
     this.onRetryFetch,
+    this.unisonUserVote,
+    this.unisonScore,
+    this.unisonVoteCount,
+    this.isUnisonVoting = false,
+    this.hasUnisonReported = false,
+    this.onUnisonVoteUp,
+    this.onUnisonVoteDown,
+    this.onUnisonReport,
+    this.canRequestUnisonLyrics = false,
+    this.isRequestingUnisonLyrics = false,
+    this.isUnisonLyricsRequested = false,
+    this.unisonRequestCount,
+    this.onRequestUnisonLyrics,
   });
 
   final LyricsDocument document;
@@ -37,6 +50,19 @@ class LyricsView extends StatefulWidget {
   final double controlsBottomInset;
   final ValueChanged<int>? onSeekToMs;
   final VoidCallback? onRetryFetch;
+  final int? unisonUserVote;
+  final int? unisonScore;
+  final int? unisonVoteCount;
+  final bool isUnisonVoting;
+  final bool hasUnisonReported;
+  final VoidCallback? onUnisonVoteUp;
+  final VoidCallback? onUnisonVoteDown;
+  final VoidCallback? onUnisonReport;
+  final bool canRequestUnisonLyrics;
+  final bool isRequestingUnisonLyrics;
+  final bool isUnisonLyricsRequested;
+  final int? unisonRequestCount;
+  final VoidCallback? onRequestUnisonLyrics;
 
   @override
   State<LyricsView> createState() => _LyricsViewState();
@@ -330,10 +356,12 @@ class _LyricsViewState extends State<LyricsView> {
       return _buildStatusView(
         icon: Icons.lyrics_outlined,
         title: '歌詞が見つかりませんでした',
-        subtitle:
-            'Unison・LyricsPlus・LRCLIB・YouTube Music のいずれからも歌詞を取得できませんでした。',
+        subtitle: 'Unison・LyricsPlus・LRCHub・LRCLIB・NetEase・KuGou・YouTube Music のいずれからも歌詞を取得できませんでした。',
         doc: doc,
         showRetry: widget.onRetryFetch != null,
+        showRequestButton:
+            widget.canRequestUnisonLyrics &&
+            widget.onRequestUnisonLyrics != null,
       );
     }
 
@@ -455,11 +483,7 @@ class _LyricsViewState extends State<LyricsView> {
                     }
 
                     if (rawIndex == doc.lines.length + 1) {
-                      return UnisonAttributionFooter(
-                        source: doc.source,
-                        attribution: doc.attribution,
-                        confidence: doc.confidence,
-                      );
+                      return _buildAttributionFooter(doc);
                     }
 
                     final lineIndex = rawIndex - 1;
@@ -661,11 +685,7 @@ class _LyricsViewState extends State<LyricsView> {
       itemCount: doc.lines.length + 1,
       itemBuilder: (context, index) {
         if (index == doc.lines.length) {
-          return UnisonAttributionFooter(
-            source: doc.source,
-            attribution: doc.attribution,
-            confidence: doc.confidence,
-          );
+          return _buildAttributionFooter(doc);
         }
         final line = doc.lines[index];
         final translation = line.translation?.trim() ?? '';
@@ -702,12 +722,34 @@ class _LyricsViewState extends State<LyricsView> {
     );
   }
 
+  Widget _buildAttributionFooter(LyricsDocument doc) {
+    return UnisonAttributionFooter(
+      source: doc.source,
+      attribution: doc.attribution,
+      confidence: doc.confidence,
+      userVote: widget.unisonUserVote,
+      score: widget.unisonScore,
+      voteCount: widget.unisonVoteCount,
+      isVoting: widget.isUnisonVoting,
+      hasReported: widget.hasUnisonReported,
+      onVoteUp: widget.onUnisonVoteUp,
+      onVoteDown: widget.onUnisonVoteDown,
+      onReport: widget.onUnisonReport,
+      canRequestLyrics: widget.canRequestUnisonLyrics,
+      isRequestingLyrics: widget.isRequestingUnisonLyrics,
+      isLyricsRequested: widget.isUnisonLyricsRequested,
+      requestCount: widget.unisonRequestCount,
+      onRequestLyrics: widget.onRequestUnisonLyrics,
+    );
+  }
+
   Widget _buildStatusView({
     required IconData icon,
     required String title,
     required String subtitle,
     required LyricsDocument doc,
     bool showRetry = false,
+    bool showRequestButton = false,
   }) {
     return Center(
       child: SingleChildScrollView(
@@ -749,25 +791,55 @@ class _LyricsViewState extends State<LyricsView> {
                 color: Colors.white.withValues(alpha: 0.68),
               ),
             ),
-            if (showRetry) ...[
+            if (showRetry || showRequestButton) ...[
               const SizedBox(height: 18),
-              OutlinedButton.icon(
-                onPressed: widget.onRetryFetch,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
-                ),
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('再試行'),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (showRetry)
+                    OutlinedButton.icon(
+                      onPressed: widget.onRetryFetch,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('再試行'),
+                    ),
+                  if (showRequestButton)
+                    FilledButton.tonalIcon(
+                      key: const Key('lyrics_unison_request_btn'),
+                      onPressed:
+                          (widget.isRequestingUnisonLyrics ||
+                              widget.isUnisonLyricsRequested)
+                          ? null
+                          : widget.onRequestUnisonLyrics,
+                      icon: Icon(
+                        widget.isUnisonLyricsRequested
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.add_comment_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        widget.isRequestingUnisonLyrics
+                            ? '送信中...'
+                            : widget.isUnisonLyricsRequested
+                            ? (widget.unisonRequestCount != null
+                                  ? 'リクエスト済み (${widget.unisonRequestCount}件)'
+                                  : 'リクエスト済み')
+                            : 'BetterLyrics に歌詞をリクエスト',
+                      ),
+                    ),
+                ],
               ),
             ],
             if (doc.attribution != null) ...[
               const SizedBox(height: 12),
-              UnisonAttributionFooter(
-                source: doc.source,
-                attribution: doc.attribution,
-                confidence: doc.confidence,
-              ),
+              _buildAttributionFooter(doc),
             ],
           ],
         ),

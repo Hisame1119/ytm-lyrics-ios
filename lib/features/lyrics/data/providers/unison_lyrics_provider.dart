@@ -10,11 +10,13 @@ class UnisonLyricsProvider implements LyricsProvider {
     required this.dio,
     this.parserDispatcher = const LyricsParserDispatcher(),
     this.baseUrl = 'https://unison.betterlyrics.org',
+    this.keyIdResolver,
   });
 
   final Dio dio;
   final LyricsParserDispatcher parserDispatcher;
   final String baseUrl;
+  final Future<String?> Function()? keyIdResolver;
 
   @override
   LyricsProviderType get type => LyricsProviderType.unison;
@@ -33,6 +35,15 @@ class UnisonLyricsProvider implements LyricsProvider {
     }
 
     try {
+      String? keyId;
+      if (keyIdResolver != null) {
+        try {
+          keyId = await keyIdResolver!();
+        } catch (_) {
+          keyId = null;
+        }
+      }
+
       final response = await dio.get<dynamic>(
         '$baseUrl/lyrics',
         queryParameters: {'v': videoId},
@@ -41,6 +52,7 @@ class UnisonLyricsProvider implements LyricsProvider {
           sendTimeout: const Duration(seconds: 7),
           receiveTimeout: const Duration(seconds: 7),
           responseType: ResponseType.json,
+          headers: {if (keyId != null && keyId.isNotEmpty) 'X-Key-ID': keyId},
         ),
       );
 
@@ -69,6 +81,13 @@ class UnisonLyricsProvider implements LyricsProvider {
       final songTitle = (data['song'] as String?)?.trim();
       final artistName = (data['artist'] as String?)?.trim();
       final albumName = (data['album'] as String?)?.trim();
+      final lyricsId = (data['id'] as num?)?.toInt();
+      final score = (data['score'] as num?)?.toInt();
+      final voteCount = (data['voteCount'] as num?)?.toInt();
+      final rawUserVote = (data['userVote'] as num?)?.toInt();
+      final userVote = (rawUserVote == 1 || rawUserVote == -1)
+          ? rawUserVote
+          : null;
 
       String? submitterName;
       String? submitterKeyId;
@@ -95,9 +114,15 @@ class UnisonLyricsProvider implements LyricsProvider {
       final attribution = LyricsAttribution(
         providerName: 'Unison',
         providerUrl: 'https://unison.betterlyrics.org/',
-        songPageUrl: 'https://unison.betterlyrics.org/',
+        songPageUrl: lyricsId != null
+            ? 'https://unison.betterlyrics.org/lyrics/$lyricsId'
+            : 'https://unison.betterlyrics.org/',
         submitterDisplayName: submitterName,
         submitterKeyId: submitterKeyId,
+        unisonLyricsId: lyricsId,
+        unisonScore: score,
+        unisonVoteCount: voteCount,
+        unisonUserVote: userVote,
       );
 
       final doc = parserDispatcher.parse(

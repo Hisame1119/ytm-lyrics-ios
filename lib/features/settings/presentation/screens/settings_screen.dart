@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../translation/domain/translation_models.dart';
@@ -160,10 +162,122 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _exportUnisonIdentity() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final exportedJson = await ref
+          .read(unisonCommunityProvider.notifier)
+          .exportIdentityJson();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            scrollable: true,
+            backgroundColor: const Color(0xFF17171F),
+            title: const Text('BetterLyrics / Unison ID エクスポート'),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'BetterLyrics ブラウザ拡張と互換性のある JSON です。秘密鍵が含まれるため、第三者には共有しないでください。',
+                    style: TextStyle(fontSize: 12, color: Color(0xFFFBBF24)),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 200),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        exportedJson,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('閉じる'),
+              ),
+              FilledButton.icon(
+                key: const Key('settings_unison_copy_json_btn'),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: exportedJson));
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop();
+                  }
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text('Unison ID（JSON）をクリップボードにコピーしました'),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text('コピー'),
+              ),
+            ],
+          );
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unison ID のエクスポートに失敗しました: $e')),
+      );
+    }
+  }
+
+  Future<void> _importUnisonIdentity() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final rawJson = await showDialog<String>(
+      context: context,
+      builder: (_) => const _UnisonIdentityImportDialog(),
+    );
+
+    if (rawJson == null || rawJson.isEmpty || !mounted) return;
+    try {
+      final newKeyId = await ref
+          .read(unisonCommunityProvider.notifier)
+          .importIdentityJson(rawJson);
+      if (!mounted) return;
+      final shortId = newKeyId.length > 16
+          ? '${newKeyId.substring(0, 8)}…${newKeyId.substring(newKeyId.length - 8)}'
+          : newKeyId;
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unison ID（$shortId）をインポートしました')),
+      );
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unison ID のインポートに失敗しました: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
     final downloadsState = ref.watch(downloadControllerProvider);
+    final unisonState = ref.watch(unisonCommunityProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
     final hasTrack = ref.watch(
@@ -481,6 +595,96 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
           _SectionCard(
+            title: 'BetterLyrics / Unison ID',
+            children: [
+              const Text(
+                'Unison 歌詞への投票・歌詞リクエスト・問題報告に使う匿名 ECDSA P-256 鍵ペアです。BetterLyrics ブラウザ拡張と JSON 形式で相互に引き継げます。',
+                style: TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '現在の Key ID',
+                          style: TextStyle(fontSize: 12, color: Colors.white60),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          unisonState.shortKeyId ??
+                              '未生成（初回投票・リクエスト・エクスポート時に自動作成）',
+                          key: const Key('settings_unison_key_id_text'),
+                          style: TextStyle(
+                            fontFamily: unisonState.shortKeyId != null
+                                ? 'monospace'
+                                : null,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (unisonState.keyId != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color:
+                            (unisonState.isKeyRegistered
+                                    ? const Color(0xFF4ADE80)
+                                    : const Color(0xFF93C5FD))
+                                .withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        unisonState.isKeyRegistered
+                            ? 'Unison 登録済み'
+                            : 'ローカル作成済み',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: unisonState.isKeyRegistered
+                              ? const Color(0xFF4ADE80)
+                              : const Color(0xFF93C5FD),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('settings_unison_export_btn'),
+                    onPressed: unisonState.isLoadingIdentity
+                        ? null
+                        : _exportUnisonIdentity,
+                    icon: const Icon(Icons.upload_file_rounded, size: 17),
+                    label: const Text('ID をエクスポート'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('settings_unison_import_btn'),
+                    onPressed: unisonState.isLoadingIdentity
+                        ? null
+                        : _importUnisonIdentity,
+                    icon: const Icon(Icons.download_rounded, size: 17),
+                    label: const Text('ID をインポート'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _SectionCard(
             title: 'ライセンス・帰属表示',
             children: [
               const Text(
@@ -539,6 +743,68 @@ class _SectionCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _UnisonIdentityImportDialog extends StatefulWidget {
+  const _UnisonIdentityImportDialog();
+
+  @override
+  State<_UnisonIdentityImportDialog> createState() =>
+      _UnisonIdentityImportDialogState();
+}
+
+class _UnisonIdentityImportDialogState
+    extends State<_UnisonIdentityImportDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      backgroundColor: const Color(0xFF17171F),
+      title: const Text('BetterLyrics / Unison ID インポート'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'BetterLyrics 拡張機能または別端末からエクスポートした Identity JSON（version: 1）を貼り付けてください。現在の端末 ID は上書きされます。',
+              style: TextStyle(fontSize: 12, color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('settings_unison_import_field'),
+              controller: _controller,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                hintText: '{"version": 1, "keyId": "...", ...}',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('settings_unison_import_confirm_btn'),
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('インポート'),
+        ),
+      ],
     );
   }
 }

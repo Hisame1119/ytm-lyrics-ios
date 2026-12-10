@@ -70,6 +70,10 @@ class LyricsAttribution {
     this.songPageUrl,
     this.submitterDisplayName,
     this.submitterKeyId,
+    this.unisonLyricsId,
+    this.unisonScore,
+    this.unisonVoteCount,
+    this.unisonUserVote,
   });
 
   final String providerName;
@@ -77,6 +81,10 @@ class LyricsAttribution {
   final String? songPageUrl;
   final String? submitterDisplayName;
   final String? submitterKeyId;
+  final int? unisonLyricsId;
+  final int? unisonScore;
+  final int? unisonVoteCount;
+  final int? unisonUserVote;
 
   bool get isUnison => providerName.toLowerCase() == 'unison';
 
@@ -98,7 +106,11 @@ class LyricsAttribution {
           providerUrl == other.providerUrl &&
           songPageUrl == other.songPageUrl &&
           submitterDisplayName == other.submitterDisplayName &&
-          submitterKeyId == other.submitterKeyId;
+          submitterKeyId == other.submitterKeyId &&
+          unisonLyricsId == other.unisonLyricsId &&
+          unisonScore == other.unisonScore &&
+          unisonVoteCount == other.unisonVoteCount &&
+          unisonUserVote == other.unisonUserVote;
 
   @override
   int get hashCode => Object.hash(
@@ -107,6 +119,10 @@ class LyricsAttribution {
     songPageUrl,
     submitterDisplayName,
     submitterKeyId,
+    unisonLyricsId,
+    unisonScore,
+    unisonVoteCount,
+    unisonUserVote,
   );
 
   Map<String, dynamic> toJson() {
@@ -117,16 +133,27 @@ class LyricsAttribution {
       if (submitterDisplayName != null)
         'submitterDisplayName': submitterDisplayName,
       if (submitterKeyId != null) 'submitterKeyId': submitterKeyId,
+      if (unisonLyricsId != null) 'unisonLyricsId': unisonLyricsId,
+      if (unisonScore != null) 'unisonScore': unisonScore,
+      if (unisonVoteCount != null) 'unisonVoteCount': unisonVoteCount,
+      if (unisonUserVote != null) 'unisonUserVote': unisonUserVote,
     };
   }
 
   factory LyricsAttribution.fromJson(Map<String, dynamic> json) {
+    final rawUserVote = (json['unisonUserVote'] as num?)?.toInt();
     return LyricsAttribution(
       providerName: json['providerName'] as String? ?? '',
       providerUrl: json['providerUrl'] as String? ?? '',
       songPageUrl: json['songPageUrl'] as String?,
       submitterDisplayName: json['submitterDisplayName'] as String?,
       submitterKeyId: json['submitterKeyId'] as String?,
+      unisonLyricsId: (json['unisonLyricsId'] as num?)?.toInt(),
+      unisonScore: (json['unisonScore'] as num?)?.toInt(),
+      unisonVoteCount: (json['unisonVoteCount'] as num?)?.toInt(),
+      unisonUserVote: (rawUserVote == 1 || rawUserVote == -1)
+          ? rawUserVote
+          : null,
     );
   }
 }

@@ -688,7 +688,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             title: 'ライセンス・帰属表示',
             children: [
               const Text(
-                'YTM Lyrics は MIT License の下で開発されているオープンソース・クライアントです。',
+                'Kotone は MIT License の下で開発されているオープンソース・クライアントです。',
                 style: TextStyle(fontSize: 12.5, color: Colors.white70),
               ),
               const SizedBox(height: 8),

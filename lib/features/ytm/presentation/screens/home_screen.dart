@@ -179,7 +179,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             const SizedBox(width: 10),
             const Flexible(
               child: Text(
-                'YTM Music',
+                'Kotone',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

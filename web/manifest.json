@@ -1,11 +1,11 @@
 {
-    "name": "ytm_lyrics_ios",
-    "short_name": "ytm_lyrics_ios",
+    "name": "Kotone",
+    "short_name": "Kotone",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Kotone: an unofficial, lyrics-first YouTube Music client.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

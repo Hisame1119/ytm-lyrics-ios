@@ -31,7 +31,7 @@ class YtmLyricsApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
     return MaterialApp.router(
-      title: 'YTM Lyrics',
+      title: 'Kotone',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       darkTheme: buildYtmDarkTheme(),

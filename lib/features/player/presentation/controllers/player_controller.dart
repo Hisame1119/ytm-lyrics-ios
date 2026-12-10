@@ -45,6 +45,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   StreamSubscription<void>? _completedSub;
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
+  StreamSubscription<void>? _pauseRequestedSub;
 
   CancelToken? _activeCancelToken;
   int _playbackGeneration = 0;
@@ -94,6 +95,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _completedSub?.cancel();
     _skipNextSub?.cancel();
     _skipPrevSub?.cancel();
+    _pauseRequestedSub?.cancel();
 
     _stateSub = _backend.stateStream.listen((backendState) {
       if (!ref.mounted || _suppressBackendEvents) return;
@@ -167,6 +169,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!ref.mounted) return;
       unawaited(skipToPrevious());
     });
+
+    _pauseRequestedSub = _backend.pauseRequestedStream.listen((_) {
+      if (!ref.mounted) return;
+      // OS のメディア操作による一時停止は、再生開始の空振りと
+      // 状態だけでは区別できないため、開始確認を取り消す。
+      _awaitingInitialPlayback = false;
+      _playbackStartWatchdog?.cancel();
+    });
   }
 
   Future<void> _disposeResources() async {
@@ -177,6 +187,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await _completedSub?.cancel();
     await _skipNextSub?.cancel();
     await _skipPrevSub?.cancel();
+    await _pauseRequestedSub?.cancel();
   }
 
   Future<void> _loadPersistedData() async {

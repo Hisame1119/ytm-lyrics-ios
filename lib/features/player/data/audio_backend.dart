@@ -16,6 +16,10 @@ abstract class AudioBackend {
 
   Stream<void> get skipToPreviousRequestedStream;
 
+  /// OS のメディア操作（ロック画面・ヘッドホン等）から一時停止が
+  /// 要求されたときに通知される。アプリ内操作による pause() では通知されない。
+  Stream<void> get pauseRequestedStream;
+
   int get currentPositionMs;
 
   Future<void> setAudioSource({

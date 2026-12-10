@@ -53,6 +53,7 @@ class WebAudioBackend implements AudioBackend {
   final _completedController = StreamController<void>.broadcast();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
+  final _pauseRequestedController = StreamController<void>.broadcast();
 
   Timer? _positionTimer;
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
@@ -75,6 +76,9 @@ class WebAudioBackend implements AudioBackend {
 
   @override
   Stream<void> get skipToPreviousRequestedStream => _skipPrevController.stream;
+
+  @override
+  Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
 
   @override
   int get currentPositionMs => _player.currentPositionMs;
@@ -203,5 +207,6 @@ class WebAudioBackend implements AudioBackend {
     await _completedController.close();
     await _skipNextController.close();
     await _skipPrevController.close();
+    await _pauseRequestedController.close();
   }
 }

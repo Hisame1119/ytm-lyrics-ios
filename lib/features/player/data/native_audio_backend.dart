@@ -56,6 +56,7 @@ class NativeAudioBackend implements AudioBackend {
   final _completedController = StreamController<void>.broadcast();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
+  final _pauseRequestedController = StreamController<void>.broadcast();
 
   _YtmAudioServiceHandler? _handler;
   StreamSubscription<PlayerState>? _playerStateSub;
@@ -64,6 +65,7 @@ class NativeAudioBackend implements AudioBackend {
   StreamSubscription<PlayerException>? _errorSub;
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
+  StreamSubscription<void>? _pauseRequestedSub;
 
   int _expectedDurationMs = 0;
   int _durationMs = 0;
@@ -213,6 +215,12 @@ class NativeAudioBackend implements AudioBackend {
         _skipPrevController.add(null);
       }
     });
+
+    _pauseRequestedSub = handler.pauseRequestedStream.listen((_) {
+      if (!_disposed && !_pauseRequestedController.isClosed) {
+        _pauseRequestedController.add(null);
+      }
+    });
   }
 
   @override
@@ -229,6 +237,9 @@ class NativeAudioBackend implements AudioBackend {
 
   @override
   Stream<void> get skipToPreviousRequestedStream => _skipPrevController.stream;
+
+  @override
+  Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
 
   @override
   int get currentPositionMs =>
@@ -396,7 +407,7 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed) return;
     final handler = _handler;
     if (handler != null) {
-      await handler.pause();
+      await handler.pauseFromBackend();
     }
   }
 
@@ -450,11 +461,13 @@ class NativeAudioBackend implements AudioBackend {
     await _errorSub?.cancel();
     await _skipNextSub?.cancel();
     await _skipPrevSub?.cancel();
+    await _pauseRequestedSub?.cancel();
     await _stateController.close();
     await _positionController.close();
     await _completedController.close();
     await _skipNextController.close();
     await _skipPrevController.close();
+    await _pauseRequestedController.close();
   }
 }
 
@@ -485,12 +498,14 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer player = AudioPlayer(useProxyForRequestHeaders: false);
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
+  final _pauseRequestedController = StreamController<void>.broadcast();
   int _expectedDurationMs = 0;
   double _userVolume = 0.85;
   bool _resumeAfterInterruption = false;
 
   Stream<void> get skipNextStream => _skipNextController.stream;
   Stream<void> get skipPrevStream => _skipPrevController.stream;
+  Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
 
   Future<void> _bindAudioSessionEvents() async {
     try {
@@ -575,7 +590,15 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> pause() => player.pause();
+  Future<void> pause() async {
+    if (!_pauseRequestedController.isClosed) {
+      _pauseRequestedController.add(null);
+    }
+    await player.pause();
+  }
+
+  /// バックエンド内部からの一時停止。OS のメディア操作ではないため通知しない。
+  Future<void> pauseFromBackend() => player.pause();
 
   @override
   Future<void> seek(Duration position) => player.seek(position);

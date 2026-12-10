@@ -11,6 +11,7 @@ class MockAudioBackend implements AudioBackend {
   final _completedController = StreamController<void>.broadcast();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
+  final _pauseRequestedController = StreamController<void>.broadcast();
 
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
   int _positionMs = 0;
@@ -47,6 +48,9 @@ class MockAudioBackend implements AudioBackend {
 
   @override
   Stream<void> get skipToPreviousRequestedStream => _skipPrevController.stream;
+
+  @override
+  Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
 
   @override
   int get currentPositionMs => _positionMs;
@@ -123,6 +127,14 @@ class MockAudioBackend implements AudioBackend {
     );
   }
 
+  /// テスト用: OS のメディア操作からの一時停止要求をシミュレートする。
+  void simulatePauseRequest() {
+    if (_disposed) return;
+    _pauseRequestedController.add(null);
+    _status = PlayerPlaybackStatus.paused;
+    _emitState();
+  }
+
   /// テスト用: 再生完了をシミュレートする。
   void simulateCompleted() {
     if (_disposed) return;
@@ -162,5 +174,6 @@ class MockAudioBackend implements AudioBackend {
     await _completedController.close();
     await _skipNextController.close();
     await _skipPrevController.close();
+    await _pauseRequestedController.close();
   }
 }

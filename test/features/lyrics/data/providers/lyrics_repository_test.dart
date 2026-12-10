@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/cache/lyrics_offset_store.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lrclib_lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_plus_ttml_provider.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/data/cache/lyrics_cache_store.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/unison_lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/ytm_official_lyrics_provider.dart';
@@ -52,6 +53,90 @@ void main() {
   );
 
   group('LyricsRepository & Providers', () {
+    test(
+      'refetches a cached Unison document that lacks unisonLyricsId',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final cacheStore = LyricsCacheStore();
+        final staleDoc = LyricsDocument(
+          videoId: sampleQuery.videoId,
+          title: sampleQuery.title,
+          artist: sampleQuery.artist,
+          album: sampleQuery.album,
+          syncLevel: LyricsSyncLevel.line,
+          lines: const [
+            LyricsLine(
+              index: 0,
+              startMs: 0,
+              endMs: 1000,
+              spans: [],
+              text: 'stale line',
+            ),
+          ],
+          source: LyricsProviderType.unison,
+          attribution: const LyricsAttribution(
+            providerName: 'Unison',
+            providerUrl: 'https://unison.betterlyrics.org',
+          ),
+        );
+        await cacheStore.save(
+          sampleQuery.storageKey,
+          LyricsFetchOutcome(
+            document: staleDoc,
+            attemptedProviders: const ['Unison'],
+            fromCache: true,
+          ),
+          DateTime.now().add(const Duration(days: 1)),
+        );
+
+        var unisonRequests = 0;
+        final adapter = _StubHttpClientAdapter((options) async {
+          if (options.uri.host == 'unison.betterlyrics.org') {
+            unisonRequests++;
+            return _jsonResponse({
+              'success': true,
+              'data': {
+                'id': 13529,
+                'videoId': 'Ugr4KKK_SqY',
+                'song': 'Explorer',
+                'artist': 'Justice, Connan Mockasin',
+                'album': 'Hyperdrama',
+                'lyrics':
+                    '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+                    '<p begin="00:05.000" end="00:08.000">'
+                    '<span begin="00:05.000" end="00:06.500">Deep</span> '
+                    '<span begin="00:06.500" end="00:08.000">space</span>'
+                    '</p></div></body></tt>',
+                'format': 'ttml',
+                'syncType': 'richsync',
+                'confidence': 'high',
+                'submitter': {
+                  'keyId': 'curator_42',
+                  'displayName': 'SyncMaster',
+                },
+              },
+            });
+          }
+          return _jsonResponse({'message': 'unexpected'}, statusCode: 500);
+        });
+        final dio = Dio()..httpClientAdapter = adapter;
+        final repository = LyricsRepository(
+          providers: [UnisonLyricsProvider(dio: dio)],
+          persistentCache: cacheStore,
+        );
+
+        final outcome = await repository.getLyrics(sampleQuery);
+        expect(unisonRequests, 1);
+        expect(outcome.fromCache, isFalse);
+        expect(outcome.document.attribution?.unisonLyricsId, 13529);
+
+        // The healed document is now cached with its ID: no second fetch.
+        final second = await repository.getLyrics(sampleQuery);
+        expect(unisonRequests, 1);
+        expect(second.document.attribution?.unisonLyricsId, 13529);
+      },
+    );
+
     test('returns Unison richsync TTML with submitter attribution and skips LRCLIB', () async {
       final adapter = _StubHttpClientAdapter((options) async {
         if (options.uri.host == 'unison.betterlyrics.org') {

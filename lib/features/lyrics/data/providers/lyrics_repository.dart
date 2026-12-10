@@ -49,7 +49,9 @@ class LyricsRepository {
 
     if (!forceRefresh) {
       final cached = _cache[cacheKey];
-      if (cached != null && now.isBefore(cached.expiresAt)) {
+      if (cached != null &&
+          now.isBefore(cached.expiresAt) &&
+          !_isStaleUnisonDocument(cached.outcome.document)) {
         return LyricsFetchOutcome(
           document: cached.outcome.document,
           attemptedProviders: cached.outcome.attemptedProviders,
@@ -58,7 +60,8 @@ class LyricsRepository {
       }
 
       final persisted = await _persistentCache?.load(cacheKey, now: now);
-      if (persisted != null) {
+      if (persisted != null &&
+          !_isStaleUnisonDocument(persisted.outcome.document)) {
         _cache[cacheKey] = _CacheEntry(
           outcome: persisted.outcome,
           expiresAt: persisted.expiresAt,
@@ -129,6 +132,14 @@ class LyricsRepository {
     await _persistentCache?.save(cacheKey, outcome, expiresAt);
 
     return outcome;
+  }
+
+  /// 投票機能の追加前に保存された Unison ドキュメントは `unisonLyricsId` を
+  /// 欠いたままキャッシュされ、投票ボタンが表示されなくなる。ID を欠く
+  /// Unison ドキュメントはキャッシュミスとして扱い、再取得で回復させる。
+  bool _isStaleUnisonDocument(LyricsDocument document) {
+    return document.source == LyricsProviderType.unison &&
+        document.attribution?.unisonLyricsId == null;
   }
 
   void clearCache() {

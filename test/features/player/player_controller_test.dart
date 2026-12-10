@@ -367,6 +367,35 @@ void main() {
     ]);
   });
 
+  test(
+    'mergeRemoteLikedVideoIds unions remote likes without removing local',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+
+      await controller.toggleLike(fakeApi.trackA);
+      controller.mergeRemoteLikedVideoIds(['track_b', 'track_c', '']);
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.likedVideoIds, {'track_a', 'track_b', 'track_c'});
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('ytm_liked_video_ids_v1')?.toSet(), {
+        'track_a',
+        'track_b',
+        'track_c',
+      });
+
+      // A smaller remote set must never remove local likes.
+      controller.mergeRemoteLikedVideoIds(['track_b']);
+      expect(container.read(playerControllerProvider).likedVideoIds, {
+        'track_a',
+        'track_b',
+        'track_c',
+      });
+    },
+  );
+
   test('reconcileDurationMs rejects bogus fragment or 2x container durations', () {
     // Expect ~239s (239373ms) -> reject 10s fragment & 2x 478s double duration
     expect(reconcileDurationMs(expectedMs: 239373, reportedMs: 10000), 239373);

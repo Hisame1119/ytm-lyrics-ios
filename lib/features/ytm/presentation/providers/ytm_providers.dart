@@ -10,6 +10,7 @@ import '../../data/ytm_feed_cache_store.dart';
 import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
+import '../../../player/presentation/providers/player_providers.dart';
 
 /// 端末ストレージへの YTM フィード永続キャッシュプロバイダ。
 final ytmFeedCacheStoreProvider = Provider<YtmFeedCacheStore>((_) {
@@ -77,6 +78,9 @@ abstract class _CachedFeedNotifier<T> extends AsyncNotifier<List<T>> {
     );
   }
 
+  /// リモート取得が成功した直後に呼ばれるフック（既定は何もしない）。
+  void onRemoteFetched(List<T> items) {}
+
   Future<List<T>> _loadWithAuth({
     required YtmApiClient client,
     required YtmFeedCacheStore cacheStore,
@@ -110,6 +114,7 @@ abstract class _CachedFeedNotifier<T> extends AsyncNotifier<List<T>> {
     if (!ref.mounted || gen != _generation) {
       return fresh;
     }
+    onRemoteFetched(fresh);
     unawaited(saveToCache(cacheStore, scope, fresh));
     return fresh;
   }
@@ -124,6 +129,7 @@ abstract class _CachedFeedNotifier<T> extends AsyncNotifier<List<T>> {
     try {
       final fresh = await fetchRemote(client);
       if (!ref.mounted || gen != _generation) return;
+      onRemoteFetched(fresh);
       unawaited(saveToCache(cacheStore, scope, fresh));
       if (!listEquals(previous, fresh)) {
         state = AsyncData(fresh);
@@ -161,6 +167,7 @@ abstract class _CachedFeedNotifier<T> extends AsyncNotifier<List<T>> {
     try {
       final fresh = await fetchRemote(client);
       if (!ref.mounted || gen != _generation) return;
+      onRemoteFetched(fresh);
       await saveToCache(cacheStore, authState.feedCacheScope, fresh);
       if (!ref.mounted || gen != _generation) return;
       state = AsyncData(fresh);
@@ -251,6 +258,14 @@ class YtmAccountLikedSongsNotifier extends _CachedFeedNotifier<YtmTrack> {
   @override
   Future<List<YtmTrack>> fetchRemote(YtmApiClient client) =>
       client.fetchLikedSongs();
+
+  @override
+  void onRemoteFetched(List<YtmTrack> items) {
+    // アカウント側で付けたいいねをローカルのいいね表示へ取り込む。
+    ref
+        .read(playerControllerProvider.notifier)
+        .mergeRemoteLikedVideoIds(items.map((track) => track.videoId));
+  }
 
   @override
   Future<List<YtmTrack>?> loadFromCache(

@@ -608,6 +608,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  /// アカウント側の「高く評価した音楽」に含まれる曲をローカルのいいね集合へ取り込む。
+  ///
+  /// YouTube Music 側で付けたいいねはローカル記録に無いため、LM 一覧の取得時に
+  /// 和集合でマージする。リモートで外された曲を消すことはしない（取り込み専用）。
+  void mergeRemoteLikedVideoIds(Iterable<String> videoIds) {
+    final nextLikes = Set<String>.from(state.likedVideoIds);
+    final sizeBefore = nextLikes.length;
+    nextLikes.addAll(videoIds.where((id) => id.isNotEmpty));
+    if (nextLikes.length == sizeBefore) return;
+    _hasMutatedLikes = true;
+    state = state.copyWith(likedVideoIds: nextLikes);
+    unawaited(_saveLikes());
+  }
+
   Future<void> addSearchQuery(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
@@ -804,6 +818,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       if (!ref.mounted || generation != _playbackGeneration) return;
+      debugPrint(
+        'KOTONE_PERF source-resolved t=${DateTime.now().millisecondsSinceEpoch} offline=$_isPlayingOfflineTrack url=$urlToPlay',
+      );
       _awaitingInitialPlayback = true;
       _suppressBackendEvents = false;
       await _backend.setVolume(state.volume);
@@ -820,6 +837,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
           state.status == PlayerPlaybackStatus.error) {
         return;
       }
+      debugPrint(
+        'KOTONE_PERF play-requested t=${DateTime.now().millisecondsSinceEpoch}',
+      );
       await _backend.play();
     } on DioException catch (e) {
       if (generation == _playbackGeneration) {
@@ -1121,6 +1141,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> _handleTrackCompleted() async {
+    debugPrint(
+      'KOTONE_PERF controller-completed t=${DateTime.now().millisecondsSinceEpoch}',
+    );
     await skipToNext(fromCompletion: true);
   }
 

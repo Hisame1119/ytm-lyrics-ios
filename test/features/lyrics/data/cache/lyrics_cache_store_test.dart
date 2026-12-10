@@ -37,6 +37,7 @@ class _CountingFakeProvider implements LyricsProvider {
         songPageUrl: 'https://unison.betterlyrics.org/song/abc',
         submitterDisplayName: 'CuratorA',
         submitterKeyId: 'curator_01',
+        unisonLyricsId: 13529,
       ),
       lines: const [
         LyricsLine(

@@ -50,6 +50,9 @@ enum LyricsSyncLevel {
 enum LyricsProviderType {
   unison(displayName: 'Unison'),
   betterLyricsCompat(displayName: 'Better Lyrics'),
+  lrchub(displayName: 'LRCHub'),
+  netease(displayName: 'NetEase Cloud Music'),
+  kugou(displayName: 'KuGou'),
   lrclib(displayName: 'LRCLIB'),
   ytmOfficial(displayName: 'YouTube Music'),
   sample(displayName: 'Sample');

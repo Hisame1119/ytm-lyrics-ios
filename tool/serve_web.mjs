@@ -10,6 +10,7 @@ import {
   rewriteHlsMediaPlaylist,
   selectBestAudioPlaylistUrl,
 } from './hls_proxy.mjs';
+import { resolveAllowedLyricsProxyTarget } from './lyrics_proxy.mjs';
 import { createServerAuthManager } from './server_auth.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -818,12 +819,129 @@ async function handleStreamProxy(req, res, parsedUrl) {
   }
 }
 
+const MAX_LYRICS_PROXY_BYTES = 2 * 1024 * 1024;
+
+async function handleLyricsProxy(req, res, parsedUrl) {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    res.writeHead(204, writeApiCorsHeaders({ Allow: 'GET, OPTIONS' }));
+    res.end();
+    return;
+  }
+  if (method !== 'GET') {
+    res.writeHead(
+      405,
+      writeApiCorsHeaders({
+        Allow: 'GET, OPTIONS',
+        'Content-Type': 'text/plain; charset=utf-8',
+      }),
+    );
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  try {
+    const target = resolveAllowedLyricsProxyTarget(parsedUrl);
+    if (!target) {
+      res.writeHead(
+        403,
+        writeApiCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+      );
+      res.end(JSON.stringify({ error: 'Lyrics upstream path is not allowed' }));
+      return;
+    }
+
+    const upstream = await fetch(target.targetUrl, {
+      method: 'GET',
+      headers: target.headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (upstream.status >= 300 && upstream.status < 400) {
+      try {
+        await upstream.body?.cancel();
+      } catch {}
+      res.writeHead(
+        502,
+        writeApiCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+      );
+      res.end(JSON.stringify({ error: 'Unexpected upstream redirect' }));
+      return;
+    }
+
+    const declaredLength = Number(upstream.headers.get('content-length') || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_LYRICS_PROXY_BYTES) {
+      try {
+        await upstream.body?.cancel();
+      } catch {}
+      res.writeHead(
+        502,
+        writeApiCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+      );
+      res.end(JSON.stringify({ error: 'Upstream response too large' }));
+      return;
+    }
+
+    const chunks = [];
+    let totalBytes = 0;
+    if (upstream.body) {
+      const reader = upstream.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_LYRICS_PROXY_BYTES) {
+          try {
+            await reader.cancel();
+          } catch {}
+          res.writeHead(
+            502,
+            writeApiCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+          );
+          res.end(JSON.stringify({ error: 'Upstream response too large' }));
+          return;
+        }
+        chunks.push(Buffer.from(value));
+      }
+    }
+    const buf = Buffer.concat(chunks, totalBytes);
+
+    const contentType =
+      upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+    const cacheControl =
+      upstream.status >= 200 && upstream.status < 300
+        ? 'public, max-age=300'
+        : 'no-store';
+    res.writeHead(
+      upstream.status,
+      writeApiCorsHeaders({
+        'Content-Type': contentType,
+        'Content-Length': buf.length,
+        'Cache-Control': cacheControl,
+      }),
+    );
+    res.end(buf);
+  } catch (err) {
+    if (res.writableEnded) return;
+    res.writeHead(
+      502,
+      writeApiCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+    );
+    res.end(JSON.stringify({ error: 'Upstream lyrics request failed' }));
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const method = (req.method || 'GET').toUpperCase();
   const parsedUrl = new URL(req.url || '/', `http://${host}`);
 
   if (parsedUrl.pathname.startsWith('/api/ytm-proxy/')) {
     await handleYtmProxy(req, res, parsedUrl);
+    return;
+  }
+  if (parsedUrl.pathname.startsWith('/api/lyrics-proxy/')) {
+    await handleLyricsProxy(req, res, parsedUrl);
     return;
   }
   if (parsedUrl.pathname.startsWith('/api/auth/')) {

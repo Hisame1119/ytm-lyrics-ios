@@ -9,9 +9,12 @@ import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/cache/lyrics_cache_store.dart';
 import '../../data/cache/lyrics_offset_store.dart';
+import '../../data/providers/kugou_lyrics_provider.dart';
+import '../../data/providers/lrchub_lyrics_provider.dart';
 import '../../data/providers/lrclib_lyrics_provider.dart';
 import '../../data/providers/lyrics_plus_ttml_provider.dart';
 import '../../data/providers/lyrics_repository.dart';
+import '../../data/providers/netease_lyrics_provider.dart';
 import '../../data/providers/unison_lyrics_provider.dart';
 import '../../data/providers/ytm_official_lyrics_provider.dart';
 
@@ -225,7 +228,10 @@ final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
     providers: [
       UnisonLyricsProvider(dio: dio),
       LyricsPlusTtmlProvider(dio: dio),
+      LrchubLyricsProvider(dio: dio),
       LrclibLyricsProvider(dio: dio),
+      NeteaseLyricsProvider(dio: dio),
+      KugouLyricsProvider(dio: dio),
       YtmOfficialLyricsProvider(client: ytmClient),
     ],
   );

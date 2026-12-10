@@ -19,7 +19,7 @@ class LyricsFetchOutcome {
   final bool fromCache;
 }
 
-/// 優先順（Unison → Better Lyrics 互換 / LRCLIB → YTM 公式）に従い
+/// 優先順（Unison → LyricsPlus → LRCHub → LRCLIB → NetEase → KuGou → YTM 公式）に従い
 /// フォールバックとインメモリ／永続キャッシュを制御する歌詞リポジトリ。
 class LyricsRepository {
   LyricsRepository({
@@ -84,10 +84,14 @@ class LyricsRepository {
         continue;
       }
 
+      final allowTranslationTieBreak =
+          candidate.source != LyricsProviderType.netease &&
+          candidate.source != LyricsProviderType.kugou;
       final preferCandidate =
           bestDoc == null ||
           candidate.syncLevel.priority > bestDoc.syncLevel.priority ||
           (candidate.syncLevel.priority == bestDoc.syncLevel.priority &&
+              allowTranslationTieBreak &&
               candidate.hasEmbeddedTranslations &&
               !bestDoc.hasEmbeddedTranslations);
       if (preferCandidate) {

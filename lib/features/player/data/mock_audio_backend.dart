@@ -21,6 +21,12 @@ class MockAudioBackend implements AudioBackend {
   Map<String, String> _lastHeaders = const {};
   bool _disposed = false;
 
+  /// テスト用: play() が呼ばれた回数。
+  int playCallCount = 0;
+
+  /// テスト用: この回数だけ play() が再生を開始せずに空振りする。
+  int playStartFailuresRemaining = 0;
+
   String? get lastLoadedUrl => _lastLoadedUrl;
   String? get lastFallbackUrl => _lastFallbackUrl;
   Map<String, String> get lastHeaders => _lastHeaders;
@@ -67,6 +73,11 @@ class MockAudioBackend implements AudioBackend {
   @override
   Future<void> play() async {
     if (_disposed) return;
+    playCallCount++;
+    if (playStartFailuresRemaining > 0) {
+      playStartFailuresRemaining--;
+      return;
+    }
     _status = PlayerPlaybackStatus.playing;
     _emitState();
   }

@@ -282,6 +282,50 @@ void main() {
   );
 
   test(
+    'completion advance retries play when the backend does not start playback',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.playbackStartWatchdogDelay = const Duration(milliseconds: 50);
+
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+      final playCallsBefore = mockBackend.playCallCount;
+
+      // 次曲への自動遷移で再生開始が空振りする状態を再現する
+      mockBackend.playStartFailuresRemaining = 1;
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+      expect(container.read(playerControllerProvider).isPlaying, isFalse);
+
+      // 開始確認により再生指示が再送され、再生が始まる
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+      expect(mockBackend.playCallCount, greaterThan(playCallsBefore + 1));
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+    },
+  );
+
+  test('watchdog stays quiet when playback starts normally', () async {
+    final controller = container.read(playerControllerProvider.notifier);
+    controller.playbackStartWatchdogDelay = const Duration(milliseconds: 50);
+
+    await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+    await _flushMicrotasks();
+    expect(container.read(playerControllerProvider).isPlaying, isTrue);
+    final playCallsBefore = mockBackend.playCallCount;
+
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await _flushMicrotasks();
+    expect(mockBackend.playCallCount, playCallsBefore);
+    expect(container.read(playerControllerProvider).isPlaying, isTrue);
+  });
+
+  test(
     'stream error triggers single automatic re-resolution preserving position',
     () async {
       final controller = container.read(playerControllerProvider.notifier);

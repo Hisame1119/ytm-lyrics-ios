@@ -59,6 +59,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
   String? _activeFallbackUrl;
   bool _isPlayingOfflineTrack = false;
   bool _recoveringStream = false;
+  Timer? _playbackStartWatchdog;
+  int _playbackStartRetries = 0;
+
+  /// 再生開始が OS 側で空振りしたときに、再生指示を再送するまでの間隔。
+  @visibleForTesting
+  Duration playbackStartWatchdogDelay = const Duration(seconds: 2);
+
+  static const int _maxPlaybackStartRetries = 2;
   bool _hasMutatedLikes = false;
   bool _hasMutatedRecent = false;
   bool _hasMutatedSearchHistory = false;
@@ -162,6 +170,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> _disposeResources() async {
+    _playbackStartWatchdog?.cancel();
     _activeCancelToken?.cancel('disposed');
     await _stateSub?.cancel();
     await _positionSub?.cancel();
@@ -818,9 +827,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       if (!ref.mounted || generation != _playbackGeneration) return;
-      debugPrint(
-        'KOTONE_PERF source-resolved t=${DateTime.now().millisecondsSinceEpoch} offline=$_isPlayingOfflineTrack url=$urlToPlay',
-      );
       _awaitingInitialPlayback = true;
       _suppressBackendEvents = false;
       await _backend.setVolume(state.volume);
@@ -837,9 +843,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
           state.status == PlayerPlaybackStatus.error) {
         return;
       }
-      debugPrint(
-        'KOTONE_PERF play-requested t=${DateTime.now().millisecondsSinceEpoch}',
-      );
+      _playbackStartRetries = 0;
+      _schedulePlaybackStartCheck(generation);
       await _backend.play();
     } on DioException catch (e) {
       if (generation == _playbackGeneration) {
@@ -875,6 +880,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
         errorMessage: '再生を開始できませんでした: $e',
       );
     }
+  }
+
+  /// 再生開始の確認を予約する。OS 側で再生開始が空振りすると
+  /// 状態が loading のまま止まってしまうため、一定時間たっても
+  /// 再生が始まっていなければ、再生指示を限られた回数だけ再送する。
+  void _schedulePlaybackStartCheck(int generation) {
+    _playbackStartWatchdog?.cancel();
+    _playbackStartWatchdog = Timer(playbackStartWatchdogDelay, () {
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          _recoveringStream ||
+          !_awaitingInitialPlayback ||
+          state.status == PlayerPlaybackStatus.error ||
+          _playbackStartRetries >= _maxPlaybackStartRetries) {
+        return;
+      }
+      _playbackStartRetries++;
+      unawaited(_backend.play());
+      _schedulePlaybackStartCheck(generation);
+    });
   }
 
   Future<void> _loadLyricsForTrack({
@@ -1141,9 +1166,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> _handleTrackCompleted() async {
-    debugPrint(
-      'KOTONE_PERF controller-completed t=${DateTime.now().millisecondsSinceEpoch}',
-    );
     await skipToNext(fromCompletion: true);
   }
 

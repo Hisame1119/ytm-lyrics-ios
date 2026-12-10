@@ -138,9 +138,6 @@ class NativeAudioBackend implements AudioBackend {
         );
       }
       if (processing == ProcessingState.completed) {
-        debugPrint(
-          'KOTONE_PERF backend-completed t=${DateTime.now().millisecondsSinceEpoch}',
-        );
         if (!_completedEmittedForTrack && !_completedController.isClosed) {
           _completedEmittedForTrack = true;
           _completedController.add(null);
@@ -247,9 +244,6 @@ class NativeAudioBackend implements AudioBackend {
   }) async {
     if (_disposed) return;
     final generation = ++_loadGeneration;
-    debugPrint(
-      'KOTONE_PERF set-source-begin t=${DateTime.now().millisecondsSinceEpoch} url=$url track=${track.videoId}',
-    );
     _completedEmittedForTrack = false;
     _fallbackAttempted = false;
     final hasFallback =
@@ -298,9 +292,6 @@ class NativeAudioBackend implements AudioBackend {
         );
       }
       if (_disposed || generation != _loadGeneration) return;
-      debugPrint(
-        'KOTONE_PERF set-source-loaded t=${DateTime.now().millisecondsSinceEpoch} playerDurationMs=${handler.player.duration?.inMilliseconds}',
-      );
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
         reportedMs: handler.player.duration?.inMilliseconds ?? 0,
@@ -396,9 +387,6 @@ class NativeAudioBackend implements AudioBackend {
   @override
   Future<void> play() async {
     if (_disposed) return;
-    debugPrint(
-      'KOTONE_PERF backend-play t=${DateTime.now().millisecondsSinceEpoch}',
-    );
     final handler = await _ensureHandler();
     await handler.play();
   }

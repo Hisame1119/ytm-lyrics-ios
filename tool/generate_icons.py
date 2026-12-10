@@ -3,7 +3,8 @@
 middle line in vivid pink (the line being sung), small dark eighth note.
 Geometry follows the 64x64 grid of the site mark, scaled up."""
 import math, os
-from PIL import Image, ImageDraw
+from PIL import Image
+import numpy as np, ImageDraw
 
 OUT = os.path.dirname(os.path.abspath(__file__))
 
@@ -92,7 +93,7 @@ def save(img, *path):
     img.save(p)
     print("wrote", p, img.size)
 
-master = draw_mark(1024)
+master = Image.open("tool/icon-master.png").convert("RGB")
 save(master, "master-1024.png")
 
 # iOS AppIcon set: filename -> px
@@ -107,7 +108,7 @@ ios = {
     "Icon-App-83.5x83.5@2x.png": 167,
 }
 for name, px in ios.items():
-    save(draw_mark(px) if px < 256 else master.resize((px, px), Image.LANCZOS),
+    save(master.resize((px, px), Image.LANCZOS),
          "ios", name)
 
 # Android legacy launcher icons
@@ -119,7 +120,15 @@ for folder, px in {"mipmap-mdpi": 48, "mipmap-hdpi": 72, "mipmap-xhdpi": 96,
 save(master.resize((48, 48), Image.LANCZOS), "web", "favicon.png")
 save(master.resize((192, 192), Image.LANCZOS), "web", "icons", "Icon-192.png")
 save(master.resize((512, 512), Image.LANCZOS), "web", "icons", "Icon-512.png")
-mask = draw_mark(512, pad_frac=0.10)
+# maskable: master scaled to 80% on a gradient background sampled from its corners
+_m = np.asarray(master).astype(np.float32)
+_tl = _m[:60, :60].reshape(-1, 3).mean(axis=0)
+_br = _m[-60:, -60:].reshape(-1, 3).mean(axis=0)
+_yy, _xx = np.mgrid[0:512, 0:512]
+_t = ((_xx + _yy) / (2 * 511))[..., None]
+mask = Image.fromarray((_tl[None, None, :] * (1 - _t) + _br[None, None, :] * _t).astype(np.uint8), "RGB")
+_inner = master.resize((410, 410), Image.LANCZOS)
+mask.paste(_inner, (51, 51))
 save(mask, "web", "icons", "Icon-maskable-512.png")
 save(mask.resize((192, 192), Image.LANCZOS), "web", "icons", "Icon-maskable-192.png")
 

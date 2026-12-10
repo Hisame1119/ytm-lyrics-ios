@@ -1,4 +1,4 @@
-package io.github.hisame1119.ytm_lyrics_ios
+package io.github.hisame1119.ytm_lyrics
 
 import android.webkit.CookieManager
 import com.ryanheise.audioservice.AudioServiceActivity

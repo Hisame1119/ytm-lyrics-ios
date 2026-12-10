@@ -104,7 +104,7 @@ class NativeAudioBackend implements AudioBackend {
     return AudioService.init(
       builder: () => _YtmAudioServiceHandler(),
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'dev.hisame.ytm_lyrics_ios.audio',
+        androidNotificationChannelId: 'io.github.hisame1119.ytm_lyrics.audio',
         androidNotificationChannelName: 'YTM Lyrics 再生',
         androidNotificationOngoing: true,
       ),

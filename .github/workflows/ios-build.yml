@@ -1,4 +1,4 @@
-name: CI & iOS IPA Build
+name: CI & Mobile Builds (iOS IPA / Android APK)
 
 on:
   push:
@@ -118,3 +118,144 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.ipa
+
+  build-android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    needs: analyze-and-test
+    permissions:
+      contents: write
+
+    env:
+      HAS_ANDROID_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Require Android release signing on non-PR builds
+        if: github.event_name != 'pull_request' && env.HAS_ANDROID_SIGNING != 'true'
+        run: |
+          echo "::error::Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are required for release distribution."
+          exit 1
+
+      - name: Configure Android release signing
+        if: env.HAS_ANDROID_SIGNING == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/ytm-lyrics-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          cat > android/key.properties <<EOF
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          storeFile=${KEYSTORE_PATH}
+          EOF
+          chmod 600 android/key.properties
+
+      - name: Build release Android APK
+        run: |
+          flutter build apk --release --build-number="${GITHUB_RUN_NUMBER}"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/ytm-lyrics.apk
+
+      - name: Generate Android metadata
+        run: |
+          python3 - <<'PY'
+          import glob
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          from datetime import datetime, timezone
+
+          apk_path = 'dist/ytm-lyrics.apk'
+          h = hashlib.sha256()
+          size = 0
+          with open(apk_path, 'rb') as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                  size += len(chunk)
+                  h.update(chunk)
+
+          version_name = '1.0.0'
+          version_code = int(os.environ.get('GITHUB_RUN_NUMBER', '1'))
+          min_sdk = 24
+          app_id = 'io.github.hisame1119.ytm_lyrics'
+
+          with open('pubspec.yaml', 'r', encoding='utf-8') as pf:
+              m = re.search(r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)', pf.read(), re.M)
+              if m:
+                  version_name = m.group(1)
+
+          sdk_root = os.environ.get('ANDROID_SDK_ROOT') or os.environ.get('ANDROID_HOME') or '/usr/local/lib/android/sdk'
+          aapt2_bins = sorted(glob.glob(os.path.join(sdk_root, 'build-tools', '*', 'aapt2')))
+          if aapt2_bins:
+              out = subprocess.check_output([aapt2_bins[-1], 'dump', 'badging', apk_path], text=True, errors='ignore')
+              pm = re.search(r"package:\s+name='([^']+)'\s+versionCode='(\d+)'\s+versionName='([^']+)'", out)
+              if pm:
+                  app_id = pm.group(1)
+                  version_code = int(pm.group(2))
+                  version_name = pm.group(3)
+              sm = re.search(r"(?:minSdkVersion|sdkVersion):'(\d+)'", out)
+              if sm:
+                  min_sdk = int(sm.group(1))
+
+          meta = {
+              'name': 'YTM Lyrics',
+              'applicationId': app_id,
+              'version': version_name,
+              'versionCode': version_code,
+              'minSdk': min_sdk,
+              'size': size,
+              'sha256': h.hexdigest(),
+              'updatedAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+              'runId': str(os.environ.get('GITHUB_RUN_ID', '')),
+              'runNumber': str(os.environ.get('GITHUB_RUN_NUMBER', '')),
+              'headSha': str(os.environ.get('GITHUB_SHA', '')),
+          }
+          with open('dist/metadata-android.json', 'w', encoding='utf-8') as wf:
+              json.dump(meta, wf, ensure_ascii=False, indent=2)
+              wf.write('\n')
+          print(json.dumps(meta, ensure_ascii=False))
+          PY
+
+      - name: Cleanup Android signing credentials
+        if: always()
+        run: |
+          rm -f android/key.properties "$RUNNER_TEMP/ytm-lyrics-release.jks"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ytm-lyrics-android-apk
+          path: |
+            dist/ytm-lyrics.apk
+            dist/metadata-android.json
+          if-no-files-found: error
+
+      - name: Attach APK to GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ytm-lyrics.apk

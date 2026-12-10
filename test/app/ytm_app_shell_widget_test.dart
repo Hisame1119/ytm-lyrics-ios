@@ -1970,4 +1970,3 @@ class _TrackingAuthYtmClient extends _WidgetTestYtmClient {
     return const [_WidgetTestYtmClient._song2];
   }
 }
-

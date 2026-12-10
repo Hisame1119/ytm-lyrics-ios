@@ -343,7 +343,7 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   await _pumpFrames(tester);
 
   // Home 表示確認（3×3 クイックアクセスは見出しなしで先頭表示）
-  expect(find.text('Kotone'), findsOneWidget);
+  expect(find.byKey(const Key('home_brand_wordmark')), findsOneWidget);
   expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
   expect(find.text('クイックピック'), findsNothing);
   expect(find.text('もう一度聴く'), findsNothing);
@@ -1970,3 +1970,4 @@ class _TrackingAuthYtmClient extends _WidgetTestYtmClient {
     return const [_WidgetTestYtmClient._song2];
   }
 }
+

@@ -159,34 +159,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFFFF2D55), Color(0xFFFF0033)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.play_arrow_rounded,
-                color: Colors.white,
-                size: 18,
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/branding/app_icon.png',
+                width: 28,
+                height: 28,
+                semanticLabel: 'Kotone',
               ),
             ),
             const SizedBox(width: 10),
             const Flexible(
-              child: Text(
-                'Kotone',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
-                ),
+              child: Image(
+                key: Key('home_brand_wordmark'),
+                image: AssetImage('assets/branding/wordmark.png'),
+                height: 24,
+                semanticLabel: 'Kotone',
               ),
             ),
           ],
@@ -1188,3 +1176,4 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
     );
   }
 }
+

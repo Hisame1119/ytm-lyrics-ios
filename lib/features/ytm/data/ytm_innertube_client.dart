@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../auth/data/sapisid_hash.dart';
 import '../../auth/domain/auth_models.dart';
 import '../domain/ytm_models.dart';
+import 'premium_stream_resolver.dart';
 import 'ytm_innertube_parser.dart';
 
 /// YouTube Music InnerTube API クライアントの抽象インターフェース。
@@ -74,11 +77,33 @@ class YtmInnerTubeClient implements YtmApiClient {
     bool? isWeb,
     bool? preferNativeHls,
     this._credentialsProvider,
-  }) : _dio = dio ?? Dio(),
+    this._highQualityAudioProvider,
+    PremiumAudioResolver? premiumResolver,
+    Duration? premiumTimeout,
+  }) : _premiumTimeout = premiumTimeout ?? premiumResolveTimeout,
+       _dio = dio ?? Dio(),
        _isWeb = isWeb ?? kIsWeb,
        _preferNativeHls =
            preferNativeHls ??
-           (!(isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.iOS);
+           (!(isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.iOS) {
+    // Premium 経路は音質設定が配線されている場合のみ有効化する。
+    // （テスト等で認証情報だけ渡された場合は匿名経路のみになる）
+    if (!_isWeb &&
+        _credentialsProvider != null &&
+        _highQualityAudioProvider != null) {
+      _premiumResolver =
+          premiumResolver ??
+          PremiumStreamResolver(
+            dio: _dio,
+            credentialsProvider: _credentialsProvider,
+            isIos: defaultTargetPlatform == TargetPlatform.iOS,
+          );
+    }
+  }
+
+  /// Premium 経路全体のタイムアウト予算。超えたら匿名経路へ落とす。
+  /// ウォームアップ済みなら通常 1〜3 秒で解決する。
+  static const Duration premiumResolveTimeout = Duration(seconds: 10);
 
   static const String webRemixClientVersion = '1.20250101.01.00';
   static const String webRemixUserAgent =
@@ -98,6 +123,20 @@ class YtmInnerTubeClient implements YtmApiClient {
   final bool _isWeb;
   final bool _preferNativeHls;
   final YtmAuthCredentials? Function()? _credentialsProvider;
+  final bool Function()? _highQualityAudioProvider;
+  PremiumAudioResolver? _premiumResolver;
+  final Duration _premiumTimeout;
+
+  /// Premium 経路のソルバー／プレイヤーを先行取得する。
+  /// 高音質設定が有効な場合のみ動作し、再生をブロックしない。
+  void warmUpPremiumAudio() {
+    final resolver = _premiumResolver;
+    if (resolver == null) return;
+    if (!(_highQualityAudioProvider?.call() ?? false)) return;
+    // ignore: discarded_futures
+    resolver.warmUp();
+  }
+
   String? _visitorData;
   String? _visitorAuthKey;
 
@@ -321,6 +360,55 @@ class YtmInnerTubeClient implements YtmApiClient {
       return null;
     }
     final metadata = _AlternativeMetadata.fromTrack(track);
+
+    // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする。
+    // 失敗・タイムアウト時は従来の匿名経路へフォールバックする。
+    final premiumResolver = _premiumResolver;
+    if (premiumResolver != null &&
+        (_highQualityAudioProvider?.call() ?? false)) {
+      // タイムアウト時は子 CancelToken を切って裏処理も止める。
+      // 外側のキャンセルも子へ伝播させる。
+      final premiumToken = CancelToken();
+      StreamSubscription<dynamic>? cancelSub;
+      if (cancelToken != null) {
+        if (cancelToken.isCancelled) {
+          premiumToken.cancel('cancelled');
+        } else {
+          cancelSub = cancelToken.whenCancel.asStream().listen((_) {
+            if (!premiumToken.isCancelled) premiumToken.cancel('cancelled');
+          });
+        }
+      }
+      try {
+        final premium = await premiumResolver
+            .resolve(
+              videoId,
+              visitorData: _visitorData,
+              cancelToken: premiumToken,
+            )
+            .timeout(
+              _premiumTimeout,
+              onTimeout: () {
+                if (!premiumToken.isCancelled) {
+                  premiumToken.cancel('premium timeout');
+                }
+                return null;
+              },
+            );
+        if (premium != null) {
+          return premium;
+        }
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel &&
+            (cancelToken?.isCancelled ?? false)) {
+          rethrow;
+        }
+      } catch (_) {
+        // タイムアウト等は匿名経路へ落とす。
+      } finally {
+        await cancelSub?.cancel();
+      }
+    }
 
     // キャッシュ済みの代替があれば直行する。失敗したら破棄して通常経路へ
     // 落とし、再検索で回復できるようにする。キャッシュ経路のエラー

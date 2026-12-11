@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -19,6 +20,7 @@ import '../../../translation/domain/translation_models.dart';
 import '../../../update/data/update_checker.dart';
 import '../../../update/presentation/providers/update_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+import '../providers/audio_quality_provider.dart';
 import 'sheet_route.dart';
 
 /// アカウントシートを下から開く（アカウント → 設定 → カテゴリ）。
@@ -471,6 +473,12 @@ class SettingsTopPage extends StatelessWidget {
               page: (_) => const LyricsSettingsPage(),
             ),
             category(
+              keyName: 'settings_category_audio',
+              icon: Icons.graphic_eq_rounded,
+              title: '再生と音質',
+              page: (_) => const AudioSettingsPage(),
+            ),
+            category(
               keyName: 'settings_category_display',
               icon: Icons.tune_rounded,
               title: '表示とパフォーマンス',
@@ -572,6 +580,73 @@ class LyricsSettingsPage extends ConsumerWidget {
               title: '読み仮名・ローマ字を表示',
               value: settings.showTransliteration,
               onChanged: (_) => notifier.toggleTransliteration(),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 再生と音質
+// ---------------------------------------------------------------------------
+
+class AudioSettingsPage extends ConsumerWidget {
+  const AudioSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final audioQuality = ref.watch(audioQualityProvider);
+    return _SheetPage(
+      pageKey: const Key('settings_audio_page'),
+      title: '再生と音質',
+      children: [
+        SettingsGroup(
+          header: '音質',
+          footer: kIsWeb
+              ? 'Web 版は通常音質で再生します。高音質はアプリ版（Premium アカウント）で利用できます。'
+              : '高音質は Premium アカウントで約256kbps になります。取得できない場合は自動で通常音質に切り替わります。',
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('高音質（Premium）'),
+                      selected: audioQuality == AudioQuality.high,
+                      onSelected: kIsWeb
+                          ? null
+                          : (selected) {
+                              if (!selected) return;
+                              unawaited(
+                                ref
+                                    .read(audioQualityProvider.notifier)
+                                    .setQuality(AudioQuality.high),
+                              );
+                            },
+                    ),
+                    ChoiceChip(
+                      label: const Text('通常'),
+                      selected: audioQuality == AudioQuality.normal,
+                      onSelected: kIsWeb
+                          ? null
+                          : (selected) {
+                              if (!selected) return;
+                              unawaited(
+                                ref
+                                    .read(audioQualityProvider.notifier)
+                                    .setQuality(AudioQuality.normal),
+                              );
+                            },
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -1060,6 +1135,9 @@ class AboutSettingsPage extends StatelessWidget {
           children: [
             const SettingsTile(
               title: 'Kotone は MIT License の下で開発されているオープンソース・クライアントです。',
+            ),
+            const SettingsTile(
+              title: '高音質再生の署名解読には yt-dlp/ejs の EJS ソルバー（Unlicense）を使用します。同梱ライブラリは meriyah（ISC License）および astring（MIT License）です。',
             ),
             SettingsTile(
               title: 'Unison を開く',

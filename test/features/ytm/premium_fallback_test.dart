@@ -1,0 +1,196 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+
+class _FakePremiumResolver implements PremiumAudioResolver {
+  _FakePremiumResolver(this._result);
+
+  final YtmStreamInfo? _result;
+  int resolveCalls = 0;
+  int warmUpCalls = 0;
+
+  @override
+  Future<YtmStreamInfo?> resolve(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+  }) async {
+    resolveCalls++;
+    return _result;
+  }
+
+  @override
+  Future<void> warmUp() async {
+    warmUpCalls++;
+  }
+}
+
+class _HangingPremiumResolver implements PremiumAudioResolver {
+  bool cancelled = false;
+
+  @override
+  Future<YtmStreamInfo?> resolve(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+  }) async {
+    await cancelToken?.whenCancel;
+    cancelled = true;
+    throw DioException(
+      requestOptions: RequestOptions(path: 'premium'),
+      type: DioExceptionType.cancel,
+    );
+  }
+
+  @override
+  Future<void> warmUp() async {}
+}
+
+class _Adapter implements HttpClientAdapter {
+  final List<String> clients = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    if (options.path.contains('browse')) {
+      return ResponseBody.fromString(
+        jsonEncode({
+          'responseContext': {'visitorData': 'vd_test'},
+        }),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
+    final body = options.data as Map;
+    final clientName =
+        ((body['context'] as Map)['client'] as Map)['clientName'] as String;
+    clients.add(clientName);
+    return ResponseBody.fromString(
+      jsonEncode({
+        'playabilityStatus': {'status': 'OK'},
+        'videoDetails': {'lengthSeconds': '200'},
+        'streamingData': {
+          'adaptiveFormats': [
+            {
+              'itag': 140,
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 129000,
+              'url': 'https://example.com/videoplayback?tag=anonymous',
+            },
+          ],
+        },
+      }),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+final _creds = YtmAuthCredentials(
+  rawCookie: 'SAPISID=test_sapisid; SID=test_sid',
+  sapisid: 'test_sapisid',
+  savedAt: DateTime.utc(2026, 12, 11),
+);
+
+YtmStreamInfo _premiumInfo() {
+  return const YtmStreamInfo(
+    videoId: 'vid1',
+    url: 'https://example.com/videoplayback?tag=premium',
+    mimeType: 'audio/webm; codecs="opus"',
+    bitrate: 270000,
+  );
+}
+
+void main() {
+  test('premium result wins over anonymous path', () async {
+    final adapter = _Adapter();
+    final premium = _FakePremiumResolver(_premiumInfo());
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      credentialsProvider: () => _creds,
+      highQualityAudioProvider: () => true,
+      premiumResolver: premium,
+    );
+    final info = await client.resolveAudioStream('vid1');
+    expect(info!.url, contains('tag=premium'));
+    expect(adapter.clients, isEmpty);
+  });
+
+  test('premium failure falls back to anonymous VISIONOS', () async {
+    final adapter = _Adapter();
+    final premium = _FakePremiumResolver(null);
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      credentialsProvider: () => _creds,
+      highQualityAudioProvider: () => true,
+      premiumResolver: premium,
+    );
+    final info = await client.resolveAudioStream('vid1');
+    expect(premium.resolveCalls, 1);
+    expect(adapter.clients, ['VISIONOS']);
+    expect(info!.url, contains('tag=anonymous'));
+  });
+
+  test('premium timeout cancels background work and falls back', () async {
+    final adapter = _Adapter();
+    final premium = _HangingPremiumResolver();
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      credentialsProvider: () => _creds,
+      highQualityAudioProvider: () => true,
+      premiumResolver: premium,
+      premiumTimeout: const Duration(milliseconds: 50),
+    );
+    final info = await client.resolveAudioStream('vid1');
+    expect(info!.url, contains('tag=anonymous'));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(premium.cancelled, isTrue);
+  });
+
+  test('normal quality skips premium path entirely', () async {
+    final adapter = _Adapter();
+    final premium = _FakePremiumResolver(_premiumInfo());
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      credentialsProvider: () => _creds,
+      highQualityAudioProvider: () => false,
+      premiumResolver: premium,
+    );
+    final info = await client.resolveAudioStream('vid1');
+    expect(premium.resolveCalls, 0);
+    expect(info!.url, contains('tag=anonymous'));
+  });
+
+  test('without quality wiring premium path stays disabled', () async {
+    final adapter = _Adapter();
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      credentialsProvider: () => _creds,
+    );
+    final info = await client.resolveAudioStream('vid1');
+    expect(adapter.clients, ['VISIONOS']);
+    expect(info!.url, contains('tag=anonymous'));
+  });
+}

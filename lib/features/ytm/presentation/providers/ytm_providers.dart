@@ -11,6 +11,7 @@ import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../settings/presentation/providers/audio_quality_provider.dart';
 
 /// 端末ストレージへの YTM フィード永続キャッシュプロバイダ。
 final ytmFeedCacheStoreProvider = Provider<YtmFeedCacheStore>((_) {
@@ -25,10 +26,24 @@ final ytmQuickAccessStoreProvider = Provider<YtmQuickAccessStore>((_) {
 /// YouTube Music InnerTube API クライアントプロバイダ。
 final ytmInnerTubeClientProvider = Provider<YtmApiClient>((ref) {
   final dio = ref.watch(dioProvider);
-  return YtmInnerTubeClient(
+  final client = YtmInnerTubeClient(
     dio: dio,
     credentialsProvider: () => ref.read(authControllerProvider).credentials,
+    highQualityAudioProvider: () =>
+        ref.read(audioQualityProvider) == AudioQuality.high,
   );
+  // ログイン確認後と高音質への切替時に、Premium 経路を先行初期化する。
+  ref.listen(authControllerProvider.select((s) => s.isSignedIn), (prev, next) {
+    if (next) client.warmUpPremiumAudio();
+  });
+  ref.listen(audioQualityProvider, (prev, next) {
+    if (next == AudioQuality.high) client.warmUpPremiumAudio();
+  });
+  // 起動時点でログイン済みなら即ウォームアップする。
+  if (ref.read(authControllerProvider).isSignedIn) {
+    client.warmUpPremiumAudio();
+  }
+  return client;
 });
 
 abstract class _CachedFeedNotifier<T> extends AsyncNotifier<List<T>> {

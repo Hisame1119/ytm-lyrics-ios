@@ -15,6 +15,7 @@ import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../translation/domain/translation_models.dart';
+import '../../../update/presentation/providers/update_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 
 /// アカウント連携・翻訳/音訳設定・キャッシュ管理・フレーム計測・ライセンス画面。
@@ -687,6 +688,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SectionCard(
             title: 'ライセンス・帰属表示',
             children: [
+              const _VersionLine(),
+              const SizedBox(height: 8),
               const Text(
                 'Kotone は MIT License の下で開発されているオープンソース・クライアントです。',
                 style: TextStyle(fontSize: 12.5, color: Colors.white70),
@@ -709,6 +712,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// バージョン表示行。取得できない場合は何も出さない。
+class _VersionLine extends ConsumerWidget {
+  const _VersionLine();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(packageInfoProvider).value;
+    if (info == null) return const SizedBox.shrink();
+    return Text(
+      'Kotone バージョン ${info.version}（ベータ版）',
+      style: const TextStyle(fontSize: 12.5, color: Colors.white70),
     );
   }
 }

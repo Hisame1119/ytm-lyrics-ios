@@ -77,6 +77,13 @@
    - **将来拡張（有償 Apple Developer 署名ビルド）**:
      - リポジトリ Secrets（`BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD`, `PROVISIONING_PROFILE_BASE64`, `KEYCHAIN_PASSWORD` 等）が設定されている場合のみ、一時 Keychain への証明書インポートと `flutter build ipa --export-options-plist=...`（`xcodebuild archive` / `-exportArchive`）へ自動分岐できる構造とする。
 
+### 3.4 バージョン体系とアップデート確認
+
+- バージョン表記は `0.1.<ビルド番号>` とする。ビルド番号は CI run 番号（単調増加）で、CI が `--build-name="0.1.<run 番号>" --build-number="<run 番号>"` を渡す。pubspec の version はローカルビルド用の `0.1.0+1`。
+- ベータ版であることは設定画面のバージョン行、アップデートポップアップ、配布サイトの文言で明記する。バージョン文字列自体は数字のみとする（iOS の `CFBundleShortVersionString` と AltStore の解釈に合わせる）。Build 38 までの 1.0.0 はアルファ版として扱い、更新履歴には残さない。ベータ版は本機能入りビルドから始まる。
+- アプリは起動時に1回だけ配布サイトの `/version.json`（iOS / Android 共通、両プラットフォーム公開済みのビルドのみを返す）を確認し、新しいビルドがあれば「新しいベータ版があります」ポップアップを出す。閉じ方を問わずそのビルド番号を記憶し、同じビルドでは再表示しない。取得失敗時は沈黙し、Web 版は対象外（再デプロイで常に最新）。
+- バージョンが 1.0.0 から 0.1.x へ表示上後退するため、SideStore / AltStore 側の更新表示が出なくなる可能性がある。既知の制限として受け入れ、アプリ内ポップアップで補完する。
+
 ---
 
 ## 4. アーキテクチャ・ディレクトリ構成

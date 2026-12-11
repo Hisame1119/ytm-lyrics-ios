@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/update/presentation/widgets/update_check_host.dart';
 import 'frame_timing_overlay.dart';
 import 'router.dart';
 
@@ -37,7 +38,9 @@ class YtmLyricsApp extends ConsumerWidget {
       darkTheme: buildYtmDarkTheme(),
       routerConfig: router,
       builder: (context, child) {
-        return Stack(children: [?child, const FrameTimingOverlay()]);
+        return UpdateCheckHost(
+          child: Stack(children: [?child, const FrameTimingOverlay()]),
+        );
       },
     );
   }

@@ -10,9 +10,15 @@ import '../features/settings/presentation/screens/settings_screen.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
 import 'app_shell.dart';
 
+/// ルートナビゲータのキー。アップデートポップアップなど、
+/// 画面遷移に依らず最前面へ出す表示で使う。
+final rootNavigatorKeyProvider = Provider<GlobalKey<NavigatorState>>((ref) {
+  return GlobalKey<NavigatorState>(debugLabel: 'rootNav');
+});
+
 /// アプリ全体の [GoRouter] 設定プロバイダ。
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'rootNav');
+  final rootNavigatorKey = ref.watch(rootNavigatorKeyProvider);
   final shellNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'shellNav');
 
   final router = GoRouter(

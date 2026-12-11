@@ -953,9 +953,10 @@ class _AlternativeMetadata {
       return false;
     }
     if (!_containsEitherWay(
-      _normalize(_stripTopic(artist)),
-      _normalize(_stripTopic(candidate.artist)),
-    )) {
+          _normalize(_stripTopic(artist)),
+          _normalize(_stripTopic(candidate.artist)),
+        ) &&
+        !_artistTokensInTitle(candidate.title)) {
       return false;
     }
     final duration = durationSeconds;
@@ -967,6 +968,24 @@ class _AlternativeMetadata {
       }
     }
     return !_hasExclusionWord(title, candidate.title);
+  }
+
+  /// アーティスト名の全トークンが候補タイトルに含まれるか。
+  ///
+  /// 「SawanoHiroyuki[nZk] Feat. mizuki - ViEW」のように、アップロード
+  /// チャンネル名がアーティストと一致せず、タイトル側にアーティスト表記が
+  /// ある候補を拾う。曲名一致・再生時間一致・除外語チェックと併用する。
+  bool _artistTokensInTitle(String candidateTitle) {
+    final tokens = _stripTopic(artist)
+        .toLowerCase()
+        .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+        .where((token) => token.length >= 3)
+        .toList();
+    if (tokens.isEmpty) {
+      return false;
+    }
+    final normalizedTitle = _normalize(candidateTitle);
+    return tokens.every(normalizedTitle.contains);
   }
 
   /// 小文字化し、文字と数字以外を取り除く（MV の装飾や記号差を吸収する）。
@@ -996,6 +1015,7 @@ class _AlternativeMetadata {
     'instrumental',
     'karaoke',
     'acoustic',
+    'nightcore',
   ];
   static const List<String> _exclusionWordsJa = [
     'カバー',

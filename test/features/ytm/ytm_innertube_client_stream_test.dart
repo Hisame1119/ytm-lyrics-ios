@@ -444,6 +444,59 @@ void main() {
   );
 
   test(
+    'alternative matches artist tokens in candidate title when channel differs',
+    () async {
+      final adapter = _PlayerTestAdapter((options, body) {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd_anon'},
+          };
+        }
+        if (options.path.contains('search')) {
+          return _searchResponse([
+            // アーティストのトークンが一部欠けた候補は拾わない
+            _searchItem(
+              videoId: 'cand_partial',
+              title: 'SawanoHiroyuki - ViEW',
+              artist: 'some channel',
+              duration: '3:30',
+            ),
+            // チャンネル名は違うがタイトルにアーティスト表記がある候補
+            _searchItem(
+              videoId: 'cand_view',
+              title: 'SawanoHiroyuki[nZk] Feat. mizuki - ViEW「2V-ALK」',
+              artist: 'Melodic Star',
+              duration: '3:30',
+            ),
+          ]);
+        }
+        if (body['videoId'] == 'cand_view') {
+          return _playableAudioResponse('view_alt');
+        }
+        return {
+          'playabilityStatus': {'status': 'UNPLAYABLE'},
+        };
+      });
+
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+      final info = await client.resolveAudioStream(
+        'atv_view',
+        track: const YtmTrack(
+          videoId: 'atv_view',
+          title: 'ViEW',
+          artist: 'SawanoHiroyuki[nZk]:mizuki',
+          durationSeconds: 210,
+        ),
+      );
+
+      expect(info?.url, contains('tag=view_alt'));
+      expect(info?.videoId, 'cand_view');
+    },
+  );
+  test(
     'alternative candidates must match title, artist, duration and exclusions',
     () async {
       final adapter = _PlayerTestAdapter((options, body) {

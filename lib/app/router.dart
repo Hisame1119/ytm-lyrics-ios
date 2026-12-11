@@ -218,7 +218,11 @@ class _CenteredPortraitHostState extends ConsumerState<_CenteredPortraitHost> {
         : windowSize.width;
     // 中央寄せの出入りだけアニメーションし、窓のリサイズには即追従する
     final animate = shouldCenter || _wasCentered;
-    _wasCentered = shouldCenter;
+    if (_wasCentered != shouldCenter) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _wasCentered = shouldCenter;
+      });
+    }
     return ColoredBox(
       color: const Color(0xFF030306),
       child: TweenAnimationBuilder<double>(

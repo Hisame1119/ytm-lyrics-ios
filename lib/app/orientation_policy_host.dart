@@ -75,7 +75,9 @@ class _OrientationPolicyHostState extends ConsumerState<OrientationPolicyHost>
     // 読み込み前は OS の設定どおり（全方向）のままにする
     if (!settings.prefsLoaded) return;
     // Web・デスクトップでは効かないため呼ばない
-    if (!AppLayout.canLockOrientation()) return;
+    final view = View.of(context);
+    final windowSize = view.physicalSize / view.devicePixelRatio;
+    if (!AppLayout.canLockOrientation(windowSize: windowSize)) return;
     final landscape = AppLayout.effectiveLandscape(settings);
     if (!force && landscape == _lastAppliedLandscape) return;
     _lastAppliedLandscape = landscape;

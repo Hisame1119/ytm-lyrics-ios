@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../auth/data/sapisid_hash.dart';
 import '../../auth/domain/auth_models.dart';
 import '../domain/ytm_models.dart';
+import 'premium_stream_resolver.dart';
 import 'ytm_innertube_parser.dart';
 
 /// YouTube Music InnerTube API クライアントの抽象インターフェース。
@@ -78,7 +79,15 @@ class YtmInnerTubeClient implements YtmApiClient {
        _isWeb = isWeb ?? kIsWeb,
        _preferNativeHls =
            preferNativeHls ??
-           (!(isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.iOS);
+           (!(isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (!_isWeb && _credentialsProvider != null) {
+      _premiumResolver = PremiumStreamResolver(
+        dio: _dio,
+        credentialsProvider: _credentialsProvider,
+        isIos: defaultTargetPlatform == TargetPlatform.iOS,
+      );
+    }
+  }
 
   static const String webRemixClientVersion = '1.20250101.01.00';
   static const String webRemixUserAgent =
@@ -98,6 +107,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   final bool _isWeb;
   final bool _preferNativeHls;
   final YtmAuthCredentials? Function()? _credentialsProvider;
+  PremiumStreamResolver? _premiumResolver;
   String? _visitorData;
   String? _visitorAuthKey;
 
@@ -321,6 +331,28 @@ class YtmInnerTubeClient implements YtmApiClient {
       return null;
     }
     final metadata = _AlternativeMetadata.fromTrack(track);
+
+    // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする。
+    // 失敗・タイムアウト時は従来の匿名経路へフォールバックする。
+    final premiumResolver = _premiumResolver;
+    if (premiumResolver != null) {
+      try {
+        final premium = await premiumResolver
+            .resolve(
+              videoId,
+              visitorData: _visitorData,
+              cancelToken: cancelToken,
+            )
+            .timeout(const Duration(seconds: 30));
+        if (premium != null) {
+          return premium;
+        }
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+      } catch (_) {
+        // タイムアウト等は匿名経路へ落とす。
+      }
+    }
 
     // キャッシュ済みの代替があれば直行する。失敗したら破棄して通常経路へ
     // 落とし、再検索で回復できるようにする。キャッシュ経路のエラー

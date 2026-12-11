@@ -3161,6 +3161,8 @@ void main() {
       (tester) async {
         setViewport(tester, const Size(412, 915));
         AppLayout.debugOverrideDisplayShortSide = 412;
+        AppLayout.debugOverrideCanLockOrientation = true;
+        addTearDown(() => AppLayout.debugOverrideCanLockOrientation = null);
         final calls = <List<String>>[];
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(SystemChannels.platform, (call) async {

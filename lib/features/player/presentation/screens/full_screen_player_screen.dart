@@ -234,6 +234,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   bool _targetShowLyrics = false;
   bool _lastIsPlaying = false;
   bool _pointerDownControlsWereHidden = false;
+  bool _lyricsToolbarExpanded = false;
   Timer? _lyricsAutoFadeTimer;
   _VerticalDragTarget _verticalDragTarget = _VerticalDragTarget.none;
 
@@ -3973,6 +3974,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 lowPowerMode: settings.lowPowerMode,
                 controlsBottomInset: controlsBottomInset,
                 onSeekToMs: (ms) {
+                  // 操作UIが消えている間の歌詞タップは、まず操作UIを出すだけ。
+                  // シークは操作UI表示中の明示的なタップでのみ行う。
+                  if (fadeToolbarWithControls &&
+                      (_pointerDownControlsWereHidden ||
+                          !_lyricsControlsVisible)) {
+                    _revealLyricsControls();
+                    return;
+                  }
                   _revealLyricsControls();
                   unawaited(controller.seekToMs(ms));
                 },
@@ -4071,18 +4080,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final settingsNotifier = ref.read(lyricsSettingsProvider.notifier);
     final controller = ref.read(playerControllerProvider.notifier);
     final track = playerState.currentTrack;
-    final showHeaderActions = includeHeaderActions && track != null;
+    // モバイルの没入型歌詞: 使用頻度の低い 5 アイコンは「…」の下の行にしまう
+    final useOverflow = includeHeaderActions && track != null;
     final hasVotes = doc != null && unisonLyricsId != null;
-    final iconCount =
+    final mainIconCount =
         (hasVotes ? 2 : 0) +
-        (doc != null ? 4 : 0) +
-        (showHeaderActions ? 3 : 0);
+        (doc != null ? (useOverflow ? 2 : 4) : 0) +
+        (useOverflow ? 1 : 0);
+    final expanded = useOverflow && _lyricsToolbarExpanded;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final style = _LyricsToolbarStyle.resolve(
           maxWidth: constraints.maxWidth,
-          iconCount: iconCount,
+          iconCount: mainIconCount,
           hasSourceChip: doc != null,
         );
 
@@ -4172,7 +4183,40 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ],
               );
 
-        return Padding(
+        final translateIcon = toolIcon(
+          icon: Icons.translate_rounded,
+          tooltip: '対訳',
+          active: settings.showTranslation,
+          onPressed: () {
+            settingsNotifier.toggleTranslation();
+            unawaited(controller.refreshCurrentLyricsEnhancement());
+          },
+        );
+        final transliterationIcon = toolIcon(
+          icon: Icons.abc_rounded,
+          tooltip: '読み・ローマ字',
+          active: settings.showTransliteration,
+          onPressed: () {
+            settingsNotifier.toggleTransliteration();
+            unawaited(controller.refreshCurrentLyricsEnhancement());
+          },
+        );
+        final lowPowerIcon = toolIcon(
+          icon: Icons.eco_rounded,
+          tooltip: '省電力モード',
+          active: settings.lowPowerMode,
+          onPressed: settingsNotifier.toggleLowPowerMode,
+        );
+        final retryIcon = toolIcon(
+          icon: Icons.refresh_rounded,
+          tooltip: '再取得',
+          active: false,
+          onPressed: playerState.isLoadingLyrics
+              ? null
+              : () => unawaited(controller.retryCurrentLyrics()),
+        );
+
+        final mainRow = Padding(
           padding: EdgeInsets.fromLTRB(
             style.horizontalPadding,
             2,
@@ -4180,7 +4224,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             2,
           ),
           child: SizedBox(
-            key: const Key('lyrics_icon_toolbar'),
             height: style.iconSize,
             child: Row(
               children: [
@@ -4197,66 +4240,109 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ),
                 ),
                 if (doc != null) ...[
-                  toolIcon(
-                    icon: Icons.translate_rounded,
-                    tooltip: '対訳',
-                    active: settings.showTranslation,
-                    onPressed: () {
-                      settingsNotifier.toggleTranslation();
-                      unawaited(controller.refreshCurrentLyricsEnhancement());
-                    },
-                  ),
-                  toolIcon(
-                    icon: Icons.abc_rounded,
-                    tooltip: '読み・ローマ字',
-                    active: settings.showTransliteration,
-                    onPressed: () {
-                      settingsNotifier.toggleTransliteration();
-                      unawaited(controller.refreshCurrentLyricsEnhancement());
-                    },
-                  ),
-                  toolIcon(
-                    icon: Icons.eco_rounded,
-                    tooltip: '省電力モード',
-                    active: settings.lowPowerMode,
-                    onPressed: settingsNotifier.toggleLowPowerMode,
-                  ),
-                  toolIcon(
-                    icon: Icons.refresh_rounded,
-                    tooltip: '再取得',
-                    active: false,
-                    onPressed: playerState.isLoadingLyrics
-                        ? null
-                        : () => unawaited(controller.retryCurrentLyrics()),
-                  ),
+                  translateIcon,
+                  transliterationIcon,
+                  if (!useOverflow) ...[lowPowerIcon, retryIcon],
                 ],
-                // 旧ヘッダー右の 3 アイコン（ダウンロード・いいね・歌詞設定）
-                if (showHeaderActions) ...[
-                  SizedBox(width: style.gap),
-                  _buildPlayerDownloadButton(
-                    context,
-                    track,
-                    frostedCircle: true,
-                    circleSize: style.iconSize,
-                    buttonKey: const Key('lyrics_download_btn'),
+                if (useOverflow)
+                  _LyricsToolbarMoreButton(
+                    expanded: expanded,
+                    size: style.iconSize,
+                    gap: style.gap,
+                    onPressed: _toggleLyricsToolbarExpanded,
                   ),
-                  SizedBox(width: style.gap),
-                  _buildLikeButton(
-                    playerState,
-                    controller,
-                    track,
-                    frostedCircle: true,
-                    circleSize: style.iconSize,
-                  ),
-                  SizedBox(width: style.gap),
-                  _buildLyricsSettingsCircleButton(context, style.iconSize),
-                ],
               ],
             ),
           ),
         );
+
+        if (!useOverflow) {
+          return KeyedSubtree(
+            key: const Key('lyrics_icon_toolbar'),
+            child: mainRow,
+          );
+        }
+
+        // 「…」で開く 2 段目（省電力・再取得・ダウンロード・いいね・歌詞設定）
+        final overflowRow = Padding(
+          padding: EdgeInsets.fromLTRB(
+            style.horizontalPadding,
+            4,
+            style.horizontalPadding,
+            2,
+          ),
+          child: SizedBox(
+            key: const Key('lyrics_toolbar_more_row'),
+            height: style.iconSize,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (doc != null) ...[lowPowerIcon, retryIcon],
+                SizedBox(width: style.gap),
+                _buildPlayerDownloadButton(
+                  context,
+                  track,
+                  frostedCircle: true,
+                  circleSize: style.iconSize,
+                  buttonKey: const Key('lyrics_download_btn'),
+                ),
+                SizedBox(width: style.gap),
+                _buildLikeButton(
+                  playerState,
+                  controller,
+                  track,
+                  frostedCircle: true,
+                  circleSize: style.iconSize,
+                ),
+                SizedBox(width: style.gap),
+                _buildLyricsSettingsCircleButton(context, style.iconSize),
+              ],
+            ),
+          ),
+        );
+
+        return Column(
+          key: const Key('lyrics_icon_toolbar'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            mainRow,
+            // 開閉は高さ・透明度・位置を同じ値で補間する（閉じている間は押せない）
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: expanded ? 1.0 : 0.0),
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
+              child: overflowRow,
+              builder: (context, t, child) {
+                return IgnorePointer(
+                  ignoring: t < 0.5,
+                  child: ExcludeSemantics(
+                    excluding: t < 0.5,
+                    child: ClipRect(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        heightFactor: t,
+                        child: Opacity(
+                          opacity: t,
+                          child: Transform.translate(
+                            offset: Offset(0, -10.0 * (1.0 - t)),
+                            child: child,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        );
       },
     );
+  }
+
+  void _toggleLyricsToolbarExpanded() {
+    setState(() => _lyricsToolbarExpanded = !_lyricsToolbarExpanded);
+    _revealLyricsControls();
   }
 
   Widget _buildBottomActionBar(PlayerOverlayController overlay) {
@@ -5628,6 +5714,36 @@ class _BottomActionIcon extends StatelessWidget {
 /// 歌詞ツールバーの寸法。横幅が足りないときは段階的に縮める。
 ///
 /// 1. 出典チップを文字なしにする → 2. 間隔を 4→2px → 3. 余白 18→12px・アイコン 34→30px
+/// 歌詞ツールバーの「…」ボタン。2段目の開閉を切り替える。
+class _LyricsToolbarMoreButton extends StatelessWidget {
+  const _LyricsToolbarMoreButton({
+    required this.expanded,
+    required this.size,
+    required this.gap,
+    required this.onPressed,
+  });
+
+  final bool expanded;
+  final double size;
+  final double gap;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PlayerToolbarIcon(
+      buttonKey: const Key('lyrics_toolbar_more_btn'),
+      icon: expanded
+          ? Icons.keyboard_arrow_up_rounded
+          : Icons.more_horiz_rounded,
+      tooltip: expanded ? '閉じる' : 'その他の操作',
+      active: expanded,
+      onPressed: onPressed,
+      size: size,
+      gap: gap,
+    );
+  }
+}
+
 class _LyricsToolbarStyle {
   const _LyricsToolbarStyle({
     required this.horizontalPadding,

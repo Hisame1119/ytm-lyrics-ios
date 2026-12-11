@@ -168,10 +168,13 @@ class _WidgetTestYtmClient implements YtmApiClient {
 }
 
 class _WidgetTestLyricsProvider implements LyricsProvider {
-  _WidgetTestLyricsProvider({this.unisonLyricsId});
+  _WidgetTestLyricsProvider({this.unisonLyricsId, this.extraLine = false});
 
   /// 指定すると Unison の投票ボタンが出る歌詞になる。
   final int? unisonLyricsId;
+
+  /// シーク先の行をもう1行足す（歌詞タップのテスト用）。
+  final bool extraLine;
 
   @override
   LyricsProviderType get type => LyricsProviderType.unison;
@@ -189,7 +192,7 @@ class _WidgetTestLyricsProvider implements LyricsProvider {
       title: query.title,
       artist: query.artist,
       syncLevel: LyricsSyncLevel.syllable,
-      lines: const [
+      lines: [
         LyricsLine(
           index: 0,
           startMs: 0,
@@ -204,6 +207,20 @@ class _WidgetTestLyricsProvider implements LyricsProvider {
           text: 'Racing through neon nights',
           translation: 'ネオンの夜を駆け抜ける',
         ),
+        if (extraLine)
+          const LyricsLine(
+            index: 1,
+            startMs: 60000,
+            endMs: 65000,
+            spans: [
+              LyricsSpan(
+                text: 'Second line far away',
+                startMs: 60000,
+                endMs: 65000,
+              ),
+            ],
+            text: 'Second line far away',
+          ),
       ],
       source: LyricsProviderType.unison,
       attribution: LyricsAttribution(
@@ -2343,10 +2360,44 @@ void main() {
       },
     );
 
+    testWidgets('lyrics tap while controls hidden only reveals controls, '
+        'second tap seeks', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(
+        _buildTestApp(
+          backend,
+          lyricsProvider: _WidgetTestLyricsProvider(extraLine: true),
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+      await openLyrics(tester);
+
+      // 操作が消えるまで待つ
+      await tester.pump(const Duration(seconds: 4));
+      await _pumpFrames(tester, count: 6);
+      expect(floatingControlsOpacity(tester), 0.0);
+      backend.simulatePosition(2000);
+      final lyricsCenter = tester.getCenter(find.byType(LyricsView));
+
+      // 1回目の歌詞タップ: 操作UIが出るだけでシークしない
+      await tester.tapAt(lyricsCenter);
+      await _pumpFrames(tester, count: 8);
+      expect(floatingControlsOpacity(tester), 1.0);
+      expect(backend.currentPositionMs, 2000);
+
+      // 操作UI表示中のタップではシークする
+      await tester.tapAt(lyricsCenter);
+      await _pumpFrames(tester, count: 8);
+      expect(backend.currentPositionMs, greaterThan(50000));
+      expect(tester.takeException(), isNull);
+    });
+
     for (final scenario in const [
       (width: 390.0, height: 844.0, votes: false, iconSize: 34.0),
       (width: 412.0, height: 915.0, votes: true, iconSize: 34.0),
-      (width: 360.0, height: 780.0, votes: true, iconSize: 30.0),
+      (width: 360.0, height: 780.0, votes: true, iconSize: 34.0),
       (width: 360.0, height: 780.0, votes: false, iconSize: 34.0),
     ]) {
       testWidgets(
@@ -2368,6 +2419,9 @@ void main() {
 
           final toolbar = find.byKey(const Key('lyrics_icon_toolbar'));
           expect(toolbar, findsOneWidget);
+          // 使用頻度の低いアイコンは「…」の2段目にしまう
+          await tester.tap(find.byKey(const Key('lyrics_toolbar_more_btn')));
+          await _pumpFrames(tester, count: 8);
           for (final key in const [
             'lyrics_download_btn',
             'lyrics_like_btn',

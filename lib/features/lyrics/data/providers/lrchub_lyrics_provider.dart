@@ -8,7 +8,7 @@ import '../../domain/lyrics_provider.dart';
 import '../parsers/lrc_parser.dart';
 import '../parsers/lyrics_parser_dispatcher.dart';
 
-/// LRCHub2 API (`https://lrchub.coreone.work/api/lyrics`) 歌詞プロバイダ。
+/// LRCHub API (`https://lrchub.coreone.work/api/lyrics`) 歌詞プロバイダ。
 ///
 /// 文字・単語単位の拡張 LRC（`dynamic_lrc` / `dynamic_lyrics`）、行同期 LRC
 /// （`synced_lyrics`）、通常歌詞（`lyrics`）、および登録済み対訳（`translations`）に対応する。
@@ -28,7 +28,7 @@ class LrchubLyricsProvider implements LyricsProvider {
   final String baseUrl;
 
   static const LyricsAttribution _attribution = LyricsAttribution(
-    providerName: 'LRCHub2',
+    providerName: 'LRCHub',
     providerUrl: 'https://lrchub.coreone.work/',
   );
 
@@ -36,7 +36,7 @@ class LrchubLyricsProvider implements LyricsProvider {
   LyricsProviderType get type => LyricsProviderType.lrchub;
 
   @override
-  String get displayName => 'LRCHub2';
+  String get displayName => 'LRCHub';
 
   @override
   Future<LyricsDocument?> fetchLyrics(

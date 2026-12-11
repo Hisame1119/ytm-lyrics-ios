@@ -155,6 +155,7 @@ class _WidgetTestYtmClient implements YtmApiClient {
     String videoId, {
     CancelToken? cancelToken,
     YtmTrack? track,
+    bool allowPremium = true,
   }) async {
     return YtmStreamInfo(
       videoId: videoId,

@@ -1149,10 +1149,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
         isLoadingStream: true,
         clearErrorMessage: true,
       );
+      // 再生失敗の回復では Premium 経路を再試行せず、匿名経路で再解決する。
+      // Premium 経路のストリーム自体が再生できない場合に、同じ経路で
+      // 再解決しても回復しないため。
       final refreshed = await _api.resolveAudioStream(
         track.videoId,
         cancelToken: _activeCancelToken,
         track: track,
+        allowPremium: false,
       );
       if (!ref.mounted || generation != _playbackGeneration) return;
       if (refreshed == null) {

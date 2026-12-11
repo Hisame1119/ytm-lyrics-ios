@@ -182,6 +182,42 @@ void main() {
     expect(info!.url, contains('tag=anonymous'));
   });
 
+  test('iOS never uses premium path even with high quality', () async {
+    final adapter = _Adapter();
+    final premium = _FakePremiumResolver(_premiumInfo());
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      isIos: true,
+      credentialsProvider: () => _creds,
+      highQualityAudioProvider: () => true,
+      premiumResolver: premium,
+    );
+    client.warmUpPremiumAudio();
+    final info = await client.resolveAudioStream('vid1');
+    expect(premium.warmUpCalls, 0);
+    expect(premium.resolveCalls, 0);
+    expect(adapter.clients, ['VISIONOS']);
+    expect(info!.url, contains('tag=anonymous'));
+  });
+
+  test('allowPremium false resolves via anonymous path only', () async {
+    final adapter = _Adapter();
+    final premium = _FakePremiumResolver(_premiumInfo());
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      isIos: false,
+      credentialsProvider: () => _creds,
+      highQualityAudioProvider: () => true,
+      premiumResolver: premium,
+    );
+    final info = await client.resolveAudioStream('vid1', allowPremium: false);
+    expect(premium.resolveCalls, 0);
+    expect(adapter.clients, ['VISIONOS']);
+    expect(info!.url, contains('tag=anonymous'));
+  });
+
   test('without quality wiring premium path stays disabled', () async {
     final adapter = _Adapter();
     final client = YtmInnerTubeClient(

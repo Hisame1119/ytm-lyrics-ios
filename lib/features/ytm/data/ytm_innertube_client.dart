@@ -48,10 +48,14 @@ abstract interface class YtmApiClient {
   /// [track] が渡され、匿名経路が UNPLAYABLE（Music Premium 限定曲など）の
   /// 場合は、曲名・アーティスト・再生時間が一致する代替動画（MV 等）を
   /// 検索して音源だけ差し替えるフォールバックが働く。
+  ///
+  /// [allowPremium] が false の場合は Premium 経路を使わず、匿名経路のみで
+  /// 解決する（再生失敗時の回復など、Premium 経路の再試行を避けたい場合）。
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
     YtmTrack? track,
+    bool allowPremium = true,
   });
 
   Future<YtmAccountInfo?> fetchAccountInfo({
@@ -75,6 +79,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   YtmInnerTubeClient({
     Dio? dio,
     bool? isWeb,
+    bool? isIos,
     bool? preferNativeHls,
     this._credentialsProvider,
     this._highQualityAudioProvider,
@@ -83,12 +88,22 @@ class YtmInnerTubeClient implements YtmApiClient {
   }) : _premiumTimeout = premiumTimeout ?? premiumResolveTimeout,
        _dio = dio ?? Dio(),
        _isWeb = isWeb ?? kIsWeb,
+       _isIos =
+           isIos ??
+           (!(isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.iOS),
        _preferNativeHls =
            preferNativeHls ??
-           (!(isWeb ?? kIsWeb) && defaultTargetPlatform == TargetPlatform.iOS) {
+           (isIos ??
+               (!(isWeb ?? kIsWeb) &&
+                   defaultTargetPlatform == TargetPlatform.iOS)) {
     // Premium 経路は音質設定が配線されている場合のみ有効化する。
     // （テスト等で認証情報だけ渡された場合は匿名経路のみになる）
+    // iOS では Premium 経路を無効化する: 0.1.42 の iPhone 実機で
+    // Premium 経路（WEB_REMIX progressive）が全曲再生不可になったため、
+    // 実機検証が済むまで従来の匿名 HLS 経路のみにする。
+    // resolver を作らないことで warmUpPremiumAudio も no-op になる。
     if (!_isWeb &&
+        !_isIos &&
         _credentialsProvider != null &&
         _highQualityAudioProvider != null) {
       _premiumResolver =
@@ -96,7 +111,7 @@ class YtmInnerTubeClient implements YtmApiClient {
           PremiumStreamResolver(
             dio: _dio,
             credentialsProvider: _credentialsProvider,
-            isIos: defaultTargetPlatform == TargetPlatform.iOS,
+            isIos: _isIos,
           );
     }
   }
@@ -121,6 +136,7 @@ class YtmInnerTubeClient implements YtmApiClient {
 
   final Dio _dio;
   final bool _isWeb;
+  final bool _isIos;
   final bool _preferNativeHls;
   final YtmAuthCredentials? Function()? _credentialsProvider;
   final bool Function()? _highQualityAudioProvider;
@@ -355,6 +371,7 @@ class YtmInnerTubeClient implements YtmApiClient {
     String videoId, {
     CancelToken? cancelToken,
     YtmTrack? track,
+    bool allowPremium = true,
   }) async {
     if (videoId.trim().isEmpty) {
       return null;
@@ -364,7 +381,8 @@ class YtmInnerTubeClient implements YtmApiClient {
     // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする。
     // 失敗・タイムアウト時は従来の匿名経路へフォールバックする。
     final premiumResolver = _premiumResolver;
-    if (premiumResolver != null &&
+    if (allowPremium &&
+        premiumResolver != null &&
         (_highQualityAudioProvider?.call() ?? false)) {
       // タイムアウト時は子 CancelToken を切って裏処理も止める。
       // 外側のキャンセルも子へ伝播させる。

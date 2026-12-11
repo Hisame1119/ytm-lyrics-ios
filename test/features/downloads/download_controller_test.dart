@@ -93,6 +93,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
     String videoId, {
     CancelToken? cancelToken,
     YtmTrack? track,
+    bool allowPremium = true,
   }) async {
     resolveStreamCalls++;
     if (returnHlsWithFallback) {

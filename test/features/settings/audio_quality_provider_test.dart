@@ -29,6 +29,48 @@ void main() {
     expect(prefs.getString('audio_quality_v1'), 'high');
   });
 
+  test('not effectively high quality before prefs load completes', () async {
+    SharedPreferences.setMockInitialValues({'audio_quality_v1': 'high'});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(audioQualityProvider);
+    final notifier = container.read(audioQualityProvider.notifier);
+    // 読み込み前は初期値 high でも実効高音質ではない。
+    expect(notifier.isLoaded, isFalse);
+    expect(notifier.isEffectivelyHighQuality, isFalse);
+    await notifier.whenLoaded;
+    expect(notifier.isLoaded, isTrue);
+    expect(container.read(audioQualityProvider), AudioQuality.high);
+    expect(notifier.isEffectivelyHighQuality, isTrue);
+  });
+
+  test('saved normal quality is not effectively high after load', () async {
+    SharedPreferences.setMockInitialValues({'audio_quality_v1': 'normal'});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(audioQualityProvider);
+    final notifier = container.read(audioQualityProvider.notifier);
+    expect(notifier.isEffectivelyHighQuality, isFalse);
+    await notifier.whenLoaded;
+    expect(container.read(audioQualityProvider), AudioQuality.normal);
+    expect(notifier.isEffectivelyHighQuality, isFalse);
+  });
+
+  test('user change before load becomes effective immediately', () async {
+    SharedPreferences.setMockInitialValues({'audio_quality_v1': 'normal'});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(audioQualityProvider);
+    final notifier = container.read(audioQualityProvider.notifier);
+    final change = notifier.setQuality(AudioQuality.high);
+    expect(notifier.isLoaded, isTrue);
+    expect(notifier.isEffectivelyHighQuality, isTrue);
+    await change;
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(audioQualityProvider), AudioQuality.high);
+    expect(notifier.isEffectivelyHighQuality, isTrue);
+  });
+
   test('user change is not overwritten by initial load', () async {
     SharedPreferences.setMockInitialValues({'audio_quality_v1': 'normal'});
     final container = ProviderContainer();

@@ -29,20 +29,35 @@ final ytmInnerTubeClientProvider = Provider<YtmApiClient>((ref) {
   final client = YtmInnerTubeClient(
     dio: dio,
     credentialsProvider: () => ref.read(authControllerProvider).credentials,
+    // 音質設定の保存値読み込みが済むまでは高音質として扱わない
+    // （保存値 normal でも初期値 high の間に Premium 経路が走る競合対策）。
     highQualityAudioProvider: () =>
-        ref.read(audioQualityProvider) == AudioQuality.high,
+        ref.read(audioQualityProvider.notifier).isEffectivelyHighQuality,
   );
   // ログイン確認後と高音質への切替時に、Premium 経路を先行初期化する。
+  // warmUp 自体も実効判定を通るため、読み込み前は no-op になる。
   ref.listen(authControllerProvider.select((s) => s.isSignedIn), (prev, next) {
     if (next) client.warmUpPremiumAudio();
   });
   ref.listen(audioQualityProvider, (prev, next) {
-    if (next == AudioQuality.high) client.warmUpPremiumAudio();
+    if (ref.read(audioQualityProvider.notifier).isEffectivelyHighQuality) {
+      client.warmUpPremiumAudio();
+    }
   });
-  // 起動時点でログイン済みなら即ウォームアップする。
+  // 起動時点でログイン済みなら即ウォームアップする（実効判定が通る場合のみ）。
   if (ref.read(authControllerProvider).isSignedIn) {
     client.warmUpPremiumAudio();
   }
+  // 保存値が high の場合は読み込み完了時に state が変化せずリスナーが
+  // 発火しないため、読み込み完了を別途受けてウォームアップする。
+  unawaited(
+    ref.read(audioQualityProvider.notifier).whenLoaded.then((_) {
+      if (!ref.mounted) return;
+      if (ref.read(authControllerProvider).isSignedIn) {
+        client.warmUpPremiumAudio();
+      }
+    }),
+  );
   return client;
 });
 

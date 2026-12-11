@@ -20,6 +20,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 
 class _FakeYtmApiClient implements YtmApiClient {
   int resolveStreamCallCount = 0;
+  final List<bool> allowPremiumCalls = [];
   Completer<YtmWatchNextResult>? delayedWatchNextCompleter;
   final Map<String, int> perTrackStreamCount = {};
 
@@ -117,8 +118,10 @@ class _FakeYtmApiClient implements YtmApiClient {
     String videoId, {
     CancelToken? cancelToken,
     YtmTrack? track,
+    bool allowPremium = true,
   }) async {
     resolveStreamCallCount++;
+    allowPremiumCalls.add(allowPremium);
     final count = (perTrackStreamCount[videoId] ?? 0) + 1;
     perTrackStreamCount[videoId] = count;
     return YtmStreamInfo(
@@ -373,6 +376,8 @@ void main() {
       await _flushMicrotasks();
 
       expect(fakeApi.perTrackStreamCount['track_a'], 2);
+      // 回復時の再解決は Premium 経路を使わない（匿名のみ）。
+      expect(fakeApi.allowPremiumCalls, [true, false]);
       expect(mockBackend.lastLoadedUrl, contains('attempt=2'));
       expect(mockBackend.currentPositionMs, 42000);
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
@@ -736,6 +741,7 @@ class _HlsWithFallbackYtmApiClient extends _FakeYtmApiClient {
     String videoId, {
     CancelToken? cancelToken,
     YtmTrack? track,
+    bool allowPremium = true,
   }) async {
     return YtmStreamInfo(
       videoId: videoId,
@@ -760,6 +766,7 @@ class _HomeDurationFakeYtmApiClient extends _FakeYtmApiClient {
     String videoId, {
     CancelToken? cancelToken,
     YtmTrack? track,
+    bool allowPremium = true,
   }) async {
     return YtmStreamInfo(
       videoId: videoId,

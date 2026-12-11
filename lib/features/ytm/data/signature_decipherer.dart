@@ -27,6 +27,20 @@ class DecipherResult {
 
 /// EJS ソルバーで signatureCipher の sig / n を解読する抽象インターフェース。
 abstract interface class SignatureDecipherer {
+  /// ソルバーとプレイヤーを先行ロードする（ウォームアップ）。
+  /// 前処理済みスクリプトを返し、呼び出し側が永続キャッシュできる。
+  /// 失敗時は null。
+  Future<String?> prepare({required String playerId, required String playerJs});
+
+  /// 永続キャッシュした前処理済みスクリプトをロードする。
+  Future<bool> preparePreprocessed({
+    required String playerId,
+    required String preprocessed,
+  });
+
+  /// ロード済みプレイヤーを破棄する（解読失敗時の再取得用）。
+  void reset();
+
   Future<DecipherResult?> decipher({
     required String playerId,
     required String playerJs,

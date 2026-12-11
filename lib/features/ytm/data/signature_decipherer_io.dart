@@ -24,6 +24,55 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
   Future<void> _queue = Future<void>.value();
 
   @override
+  Future<String?> prepare({
+    required String playerId,
+    required String playerJs,
+  }) {
+    final completer = Completer<String?>();
+    _queue = _queue.then((_) async {
+      try {
+        final loaded = await _ensurePlayerLoaded(playerId, playerJs);
+        completer.complete(loaded?.preprocessed);
+      } catch (_) {
+        completer.complete(null);
+      }
+    });
+    return completer.future;
+  }
+
+  @override
+  Future<bool> preparePreprocessed({
+    required String playerId,
+    required String preprocessed,
+  }) {
+    final completer = Completer<bool>();
+    _queue = _queue.then((_) async {
+      try {
+        if (_loadedPlayerId == playerId) {
+          completer.complete(true);
+          return;
+        }
+        final controller = await _ensureController();
+        final loaded = await _runJson(
+          controller,
+          'globalThis.__kotone.loadPreprocessed(${jsonEncode(preprocessed)})',
+        ).timeout(const Duration(seconds: 30));
+        final ok = loaded != null && loaded['error'] == null;
+        _loadedPlayerId = ok ? playerId : null;
+        completer.complete(ok);
+      } catch (_) {
+        completer.complete(false);
+      }
+    });
+    return completer.future;
+  }
+
+  @override
+  void reset() {
+    _loadedPlayerId = null;
+  }
+
+  @override
   Future<DecipherResult?> decipher({
     required String playerId,
     required String playerJs,
@@ -48,28 +97,40 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
     return completer.future;
   }
 
+  /// プレイヤーを WebView へロードし、前処理済み関数を用意する。
+  /// ロード済みなら前処理時間は null のレコードを返す。失敗時は null。
+  Future<({int? preprocessMs, int? evalMs, String? preprocessed})?>
+  _ensurePlayerLoaded(String playerId, String playerJs) async {
+    final controller = await _ensureController();
+    if (_loadedPlayerId == playerId) {
+      return (preprocessMs: null, evalMs: null, preprocessed: null);
+    }
+    final loaded = await _runJson(
+      controller,
+      'globalThis.__kotone.loadPlayer(${jsonEncode(playerId)}, ${jsonEncode(playerJs)})',
+    ).timeout(const Duration(seconds: 30));
+    if (loaded == null || loaded['error'] != null) {
+      _loadedPlayerId = null;
+      return null;
+    }
+    _loadedPlayerId = playerId;
+    final preprocessed = loaded['preprocessed'];
+    return (
+      preprocessMs: (loaded['preprocessMs'] as num?)?.toInt(),
+      evalMs: (loaded['evalMs'] as num?)?.toInt(),
+      preprocessed: preprocessed is String ? preprocessed : null,
+    );
+  }
+
   Future<DecipherResult?> _decipherNow({
     required String playerId,
     required String playerJs,
     required String sigChallenge,
     required String nChallenge,
   }) async {
+    final loaded = await _ensurePlayerLoaded(playerId, playerJs);
+    if (loaded == null) return null;
     final controller = await _ensureController();
-    int? preprocessMs;
-    int? evalMs;
-    if (_loadedPlayerId != playerId) {
-      final loaded = await _runJson(
-        controller,
-        'globalThis.__kotone.loadPlayer(${jsonEncode(playerId)}, ${jsonEncode(playerJs)})',
-      ).timeout(const Duration(seconds: 30));
-      if (loaded == null || loaded['error'] != null) {
-        _loadedPlayerId = null;
-        return null;
-      }
-      preprocessMs = (loaded['preprocessMs'] as num?)?.toInt();
-      evalMs = (loaded['evalMs'] as num?)?.toInt();
-      _loadedPlayerId = playerId;
-    }
 
     final solved = await _runJson(
       controller,
@@ -87,8 +148,8 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
       sig: sig,
       n: n,
       solveMs: (solved['ms'] as num?)?.toInt() ?? 0,
-      preprocessMs: preprocessMs,
-      evalMs: evalMs,
+      preprocessMs: loaded.preprocessMs,
+      evalMs: loaded.evalMs,
     );
   }
 
@@ -175,8 +236,25 @@ globalThis.__kotone = {
       this.fns = _result;
       return JSON.stringify({
         preprocessMs: Math.round(t1 - t0),
-        evalMs: Math.round(performance.now() - t1)
+        evalMs: Math.round(performance.now() - t1),
+        preprocessed: out.preprocessed_player
       });
+    } catch (e) {
+      return JSON.stringify({error: (e && e.name) || 'error'});
+    }
+  },
+  loadPreprocessed: function (preprocessed) {
+    try {
+      var _result = {};
+      var _yt_player = {};
+      new Function('_result', '_yt_player', preprocessed)(
+        _result, _yt_player);
+      if (typeof _result.n !== 'function' ||
+          typeof _result.sig !== 'function') {
+        return JSON.stringify({error: 'no_functions'});
+      }
+      this.fns = _result;
+      return JSON.stringify({ok: true});
     } catch (e) {
       return JSON.stringify({error: (e && e.name) || 'error'});
     }

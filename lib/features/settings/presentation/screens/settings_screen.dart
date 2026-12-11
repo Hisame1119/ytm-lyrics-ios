@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,6 +18,7 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../../translation/domain/translation_models.dart';
 import '../../../update/presentation/providers/update_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+import '../providers/audio_quality_provider.dart';
 
 /// アカウント連携・翻訳/音訳設定・キャッシュ管理・フレーム計測・ライセンス画面。
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -280,6 +282,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final downloadsState = ref.watch(downloadControllerProvider);
     final unisonState = ref.watch(unisonCommunityProvider);
     final settings = ref.watch(lyricsSettingsProvider);
+    final audioQuality = ref.watch(audioQualityProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
     final hasTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack != null),
@@ -437,6 +440,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
               ],
+            ],
+          ),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: '音質',
+            children: [
+              const Text(
+                '再生・ダウンロードの音質',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                kIsWeb ? 'Web 版は通常音質で再生します。高音質はアプリ版（Premium アカウント）で利用できます。' : '高音質は Premium アカウントで約256kbps になります。取得できない場合は自動で通常音質に切り替わります。',
+                style: const TextStyle(fontSize: 11.5, color: Colors.white60),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('高音質（Premium）'),
+                    selected: audioQuality == AudioQuality.high,
+                    onSelected: kIsWeb
+                        ? null
+                        : (selected) {
+                            if (!selected) return;
+                            unawaited(
+                              ref
+                                  .read(audioQualityProvider.notifier)
+                                  .setQuality(AudioQuality.high),
+                            );
+                          },
+                  ),
+                  ChoiceChip(
+                    label: const Text('通常'),
+                    selected: audioQuality == AudioQuality.normal,
+                    onSelected: kIsWeb
+                        ? null
+                        : (selected) {
+                            if (!selected) return;
+                            unawaited(
+                              ref
+                                  .read(audioQualityProvider.notifier)
+                                  .setQuality(AudioQuality.normal),
+                            );
+                          },
+                  ),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -697,6 +750,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 8),
               const Text(
                 '最優先歌詞プロバイダとして利用する Unison には Unison Community License が適用されます（個人利用・非営利・OSS 限定）。歌詞表示画面の末尾に Unison および投稿キュレーターのクレジットを表示しています。',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '高音質再生の署名解読には yt-dlp/ejs の EJS ソルバー（Unlicense）を使用します。同梱ライブラリは meriyah（ISC License）および astring（MIT License）です。',
                 style: TextStyle(fontSize: 12, color: Colors.white60),
               ),
               const SizedBox(height: 8),

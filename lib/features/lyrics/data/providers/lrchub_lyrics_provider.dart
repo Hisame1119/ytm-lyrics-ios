@@ -28,7 +28,7 @@ class LrchubLyricsProvider implements LyricsProvider {
   final String baseUrl;
 
   static const LyricsAttribution _attribution = LyricsAttribution(
-    providerName: 'LRCHub',
+    providerName: 'LRCHub2',
     providerUrl: 'https://lrchub.coreone.work/',
   );
 
@@ -36,7 +36,7 @@ class LrchubLyricsProvider implements LyricsProvider {
   LyricsProviderType get type => LyricsProviderType.lrchub;
 
   @override
-  String get displayName => 'LRCHub';
+  String get displayName => 'LRCHub2';
 
   @override
   Future<LyricsDocument?> fetchLyrics(

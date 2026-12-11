@@ -356,7 +356,7 @@ class _LyricsViewState extends State<LyricsView> {
       return _buildStatusView(
         icon: Icons.lyrics_outlined,
         title: '歌詞が見つかりませんでした',
-        subtitle: 'Unison・LyricsPlus・LRCHub・LRCLIB・NetEase・KuGou・YouTube Music のいずれからも歌詞を取得できませんでした。',
+        subtitle: 'Unison・LyricsPlus・LRCHub2・LRCLIB・NetEase・KuGou・YouTube Music のいずれからも歌詞を取得できませんでした。',
         doc: doc,
         showRetry: widget.onRetryFetch != null,
         showRequestButton:

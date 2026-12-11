@@ -99,12 +99,12 @@ void main() {
           'ば',
         ]);
         expect(doc.lines.first.translationsByLang['en'], 'If it were a dream');
-        expect(doc.attribution?.providerName, 'LRCHub');
+        expect(doc.attribution?.providerName, 'LRCHub2');
       },
     );
 
     test(
-      'rejects LRCHub result when duration differs by more than 30 seconds',
+      'rejects LRCHub2 result when duration differs by more than 30 seconds',
       () async {
         final dio = Dio()
           ..httpClientAdapter = _StubHttpAdapter((_) {
@@ -416,7 +416,7 @@ void main() {
   });
 
   group('LyricsRepository multi-provider chain', () {
-    test('falls back through LRCHub -> NetEase -> KuGou and selects highest sync precision', () async {
+    test('falls back through LRCHub2 -> NetEase -> KuGou and selects highest sync precision', () async {
       final emptyDio = Dio()
         ..httpClientAdapter = _StubHttpAdapter((_) => _jsonResponse({}));
       final kugouLrc = base64Encode(utf8.encode('[00:02.00]KuGou line\n'));
@@ -457,7 +457,7 @@ void main() {
       );
 
       expect(outcome.attemptedProviders, [
-        'LRCHub',
+        'LRCHub2',
         'NetEase Cloud Music',
         'KuGou',
       ]);

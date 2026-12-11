@@ -28,4 +28,17 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('audio_quality_v1'), 'high');
   });
+
+  test('user change is not overwritten by initial load', () async {
+    SharedPreferences.setMockInitialValues({'audio_quality_v1': 'normal'});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(audioQualityProvider);
+    // 初期読み込み完了前にユーザーが切り替える。
+    await container
+        .read(audioQualityProvider.notifier)
+        .setQuality(AudioQuality.high);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(audioQualityProvider), AudioQuality.high);
+  });
 }

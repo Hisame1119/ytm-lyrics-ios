@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -80,6 +81,10 @@ class PremiumStreamResolver implements PremiumAudioResolver {
   /// ない場合は無効化せず、次曲で再試行する。
   String? _authDisabledKey;
 
+  /// 解決処理を直列化するキュー。タイムアウト後も裏で走る解決と
+  /// 次曲の解決が競合しないようにする。
+  Future<void> _resolveQueue = Future<void>.value();
+
   @override
   Future<void> warmUp() {
     final existing = _warmUpFuture;
@@ -96,6 +101,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
         final solverFuture = _loadSolverScripts().then((_) {}, onError: (_) {});
         final meta = await _ensurePlayerMeta();
         await solverFuture;
+        if (meta != null) await _cleanupStaleCaches(meta.playerId);
         if (meta == null) return;
         _log('warmUp metaMs=${stopwatch.elapsedMilliseconds}');
         await _ensureDeciphererPrepared(meta);
@@ -117,7 +123,30 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+  }) {
+    final completer = Completer<YtmStreamInfo?>();
+    _resolveQueue = _resolveQueue.then((_) async {
+      try {
+        completer.complete(
+          await _resolveWithRetry(
+            videoId,
+            visitorData: visitorData,
+            cancelToken: cancelToken,
+          ),
+        );
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<YtmStreamInfo?> _resolveWithRetry(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
   }) async {
+    _throwIfCancelled(cancelToken);
     final first = await _resolveOnce(
       videoId,
       visitorData: visitorData,
@@ -127,6 +156,8 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       return first.stream;
     }
     // 解読失敗時はプレイヤーキャッシュを捨てて1回だけ再試行する。
+    // ただしキャンセル済み（タイムアウト含む）なら予算外なので止める。
+    _throwIfCancelled(cancelToken);
     _log('decipher failed; invalidating player cache and retrying once');
     await _invalidatePlayerCache();
     final second = await _resolveOnce(
@@ -135,6 +166,15 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       cancelToken: cancelToken,
     );
     return second.stream;
+  }
+
+  static void _throwIfCancelled(CancelToken? cancelToken) {
+    if (cancelToken?.isCancelled ?? false) {
+      throw DioException(
+        requestOptions: RequestOptions(path: 'premium-resolve'),
+        type: DioExceptionType.cancel,
+      );
+    }
   }
 
   Future<({YtmStreamInfo? stream, bool decipherFailed})> _resolveOnce(
@@ -152,6 +192,9 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     final stopwatch = Stopwatch()..start();
     try {
       final meta = await _ensurePlayerMeta(cancelToken: cancelToken);
+      if (meta != null) {
+        unawaited(_cleanupStaleCaches(meta.playerId));
+      }
       if (meta == null) {
         _log('player meta unavailable');
         return (stream: null, decipherFailed: false);
@@ -255,12 +298,11 @@ class PremiumStreamResolver implements PremiumAudioResolver {
           _log('cipher parse failed itag=$itag');
           return (stream: null, decipherFailed: true);
         }
-        final nChallenge = Uri.parse(baseUrl).queryParameters['n'];
-        if (nChallenge == null || nChallenge.isEmpty) {
-          _log('n challenge missing itag=$itag');
-          return (stream: null, decipherFailed: true);
-        }
+        // n がないフォーマットは解読失敗ではなく、sig のみ解読する。
+        final nChallenge = Uri.parse(baseUrl).queryParameters['n'] ?? '';
+        _throwIfCancelled(cancelToken);
         await _ensureDeciphererPrepared(meta);
+        _throwIfCancelled(cancelToken);
         final deciphered = await _decipherer.decipher(
           playerId: meta.playerId,
           playerJs: meta.playerJs,
@@ -269,6 +311,17 @@ class PremiumStreamResolver implements PremiumAudioResolver {
         );
         if (deciphered == null) {
           _log('decipher failed itag=$itag');
+          return (stream: null, decipherFailed: true);
+        }
+        if (!isPlausibleDeciphered(
+          sig: deciphered.sig,
+          n: deciphered.n,
+          sigChallenge: sigChallenge,
+          nChallenge: nChallenge,
+        )) {
+          // キャッシュ汚染等で誤った解読結果が返ると再生が止まるため、
+          // 形式が怪しければ解読失敗として再取得＋匿名フォールバックへ。
+          _log('decipher result implausible itag=$itag');
           return (stream: null, decipherFailed: true);
         }
         solveMs = deciphered.solveMs;
@@ -371,6 +424,42 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     final separator = replaced.contains('?') ? '&' : '?';
     return '$replaced$separator${Uri.encodeQueryComponent(sp)}='
         '${Uri.encodeQueryComponent(sig)}';
+  }
+
+  static final RegExp _decipheredCharset = RegExp(r'^[A-Za-z0-9\-_.~%=+/]+$');
+
+  /// 解読結果の形式検証。汚染キャッシュ由来の誤 sig / n を弾く。
+  static bool isPlausibleDeciphered({
+    required String sig,
+    required String n,
+    required String sigChallenge,
+    required String nChallenge,
+  }) {
+    if (sig.length < 8 || sig.length > 256) return false;
+    if (!_decipheredCharset.hasMatch(sig)) return false;
+    if (sig == sigChallenge) return false;
+    if (nChallenge.isEmpty) return n.isEmpty;
+    if (n.length < 4 || n.length > 128) return false;
+    if (!_decipheredCharset.hasMatch(n)) return false;
+    if (n == nChallenge) return false;
+    return true;
+  }
+
+  /// 前処理済みキャッシュの保存形式（ハッシュ行＋本体）。
+  static String encodePreprocessedCache(String preprocessed) {
+    final digest = sha256.convert(utf8.encode(preprocessed)).toString();
+    return 'sha256:$digest\n$preprocessed';
+  }
+
+  /// ハッシュが一致する場合のみ本体を返す。旧形式・汚染は null。
+  static String? decodePreprocessedCache(String raw) {
+    final newline = raw.indexOf('\n');
+    if (newline < 0) return null;
+    final header = raw.substring(0, newline).trim();
+    if (!header.startsWith('sha256:')) return null;
+    final body = raw.substring(newline + 1);
+    final digest = sha256.convert(utf8.encode(body)).toString();
+    return digest == header.substring('sha256:'.length) ? body : null;
   }
 
   static String get _solverLibCacheName => 'ejs-$ejsVersion-lib.js';
@@ -496,6 +585,9 @@ class PremiumStreamResolver implements PremiumAudioResolver {
         'playerId': playerId,
         'sts': sts,
         'fetchedAtMs': meta.fetchedAt.millisecondsSinceEpoch,
+        // player.js と meta の非原子な組み合わせ検出用。
+        'jsSha256': sha256.convert(utf8.encode(playerJs)).toString(),
+        'jsLength': playerJs.length,
       }),
     );
     _log('player meta playerId=$playerId sts=$sts jsLen=${playerJs.length}');
@@ -516,6 +608,14 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       final fetchedAtMs = decoded['fetchedAtMs'];
       if (playerId is! String || sts is! int || fetchedAtMs is! int) {
         throw const FormatException('meta fields invalid');
+      }
+      final jsSha256 = decoded['jsSha256'];
+      final jsLength = decoded['jsLength'];
+      if (jsSha256 is! String ||
+          jsLength is! int ||
+          jsLength != playerJs.length ||
+          sha256.convert(utf8.encode(playerJs)).toString() != jsSha256) {
+        throw const FormatException('player js hash mismatch');
       }
       final fetchedAt = DateTime.fromMillisecondsSinceEpoch(fetchedAtMs);
       if (DateTime.now().difference(fetchedAt) >= playerCacheTtl) {
@@ -547,9 +647,17 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     ({String playerId, String playerJs, int sts, DateTime fetchedAt}) meta,
   ) async {
     if (_preparedPlayerId == meta.playerId) return;
-    final cached = await _scriptCache.read(
+    final cachedRaw = await _scriptCache.read(
       _preprocessedCacheName(meta.playerId),
     );
+    final cached = cachedRaw == null
+        ? null
+        : decodePreprocessedCache(cachedRaw);
+    if (cachedRaw != null && cached == null) {
+      // ハッシュ不一致・旧形式は汚染の可能性があるため破棄して再生成。
+      _log('preprocessed cache hash mismatch; discarding');
+      await _scriptCache.delete(_preprocessedCacheName(meta.playerId));
+    }
     if (cached != null) {
       final ok = await _decipherer.preparePreprocessed(
         playerId: meta.playerId,
@@ -570,9 +678,28 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       _preparedPlayerId = meta.playerId;
       await _scriptCache.write(
         _preprocessedCacheName(meta.playerId),
-        preprocessed,
+        encodePreprocessedCache(preprocessed),
       );
     }
+  }
+
+  /// 旧プレイヤーの前処理済み・旧バージョンのソルバーキャッシュを掃除する。
+  Future<void> _cleanupStaleCaches(String currentPlayerId) async {
+    try {
+      final keep = {
+        _solverLibCacheName,
+        _solverCoreCacheName,
+        _preprocessedCacheName(currentPlayerId),
+      };
+      for (final name in await _scriptCache.listNames()) {
+        final stale =
+            (name.startsWith('preprocessed-') || name.startsWith('ejs-')) &&
+            !keep.contains(name);
+        if (stale) {
+          await _scriptCache.delete(name);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _invalidatePlayerCache() async {

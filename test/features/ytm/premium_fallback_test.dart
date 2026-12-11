@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -29,6 +30,27 @@ class _FakePremiumResolver implements PremiumAudioResolver {
   Future<void> warmUp() async {
     warmUpCalls++;
   }
+}
+
+class _HangingPremiumResolver implements PremiumAudioResolver {
+  bool cancelled = false;
+
+  @override
+  Future<YtmStreamInfo?> resolve(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+  }) async {
+    await cancelToken?.whenCancel;
+    cancelled = true;
+    throw DioException(
+      requestOptions: RequestOptions(path: 'premium'),
+      type: DioExceptionType.cancel,
+    );
+  }
+
+  @override
+  Future<void> warmUp() async {}
 }
 
 class _Adapter implements HttpClientAdapter {
@@ -126,6 +148,23 @@ void main() {
     expect(premium.resolveCalls, 1);
     expect(adapter.clients, ['VISIONOS']);
     expect(info!.url, contains('tag=anonymous'));
+  });
+
+  test('premium timeout cancels background work and falls back', () async {
+    final adapter = _Adapter();
+    final premium = _HangingPremiumResolver();
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      credentialsProvider: () => _creds,
+      highQualityAudioProvider: () => true,
+      premiumResolver: premium,
+      premiumTimeout: const Duration(milliseconds: 50),
+    );
+    final info = await client.resolveAudioStream('vid1');
+    expect(info!.url, contains('tag=anonymous'));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(premium.cancelled, isTrue);
   });
 
   test('normal quality skips premium path entirely', () async {

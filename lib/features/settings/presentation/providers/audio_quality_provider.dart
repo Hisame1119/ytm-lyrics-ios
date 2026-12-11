@@ -16,6 +16,10 @@ enum AudioQuality {
 class AudioQualityNotifier extends Notifier<AudioQuality> {
   static const String _key = 'audio_quality_v1';
 
+  /// ユーザーが明示的に切り替えたか。初期読み込みが後から
+  /// 上書きしないようにする。
+  bool _userChanged = false;
+
   @override
   AudioQuality build() {
     unawaited(_loadPrefs());
@@ -26,6 +30,7 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!ref.mounted) return;
+      if (_userChanged) return;
       final saved = prefs.getString(_key);
       if (saved == AudioQuality.normal.name) {
         state = AudioQuality.normal;
@@ -36,6 +41,7 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
   }
 
   Future<void> setQuality(AudioQuality quality) async {
+    _userChanged = true;
     if (state == quality) return;
     state = quality;
     try {

@@ -9,8 +9,11 @@ import 'signature_decipherer.dart';
 /// 実行する解読器。
 ///
 /// 空白ページのみを読み込み、ナビゲーションは全面禁止、JS チャンネル
-/// （ホストバインディング）は登録しない。プレイヤースクリプト由来の
-/// コードはこの隔離されたページ内でのみ評価される。
+/// （ホストバインディング）は登録しない。CSP でサブresource・fetch 等の
+/// ネットワークアクセスも遮断する。JS 実行には各操作にタイムアウトを
+/// 設け、超過時は WebView を破棄して次回再生成する（実行時間上限）。
+/// プレイヤースクリプト由来のコードはこの隔離されたページ内でのみ
+/// 評価される。
 class _WebViewSignatureDecipherer implements SignatureDecipherer {
   _WebViewSignatureDecipherer(this._loadSolverScripts);
 
@@ -23,21 +26,39 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
   /// 解読リクエストを直列化するキュー。
   Future<void> _queue = Future<void>.value();
 
+  /// 操作を直列キューへ積む。JS がタイムアウトした場合は WebView を
+  /// 破棄し、キューが詰まったままにならないようにする。
+  Future<T> _enqueue<T>(Future<T> Function() op, T fallback) {
+    final completer = Completer<T>();
+    _queue = _queue.then((_) async {
+      try {
+        completer.complete(await op());
+      } on TimeoutException {
+        _discardController();
+        completer.complete(fallback);
+      } catch (_) {
+        completer.complete(fallback);
+      }
+    });
+    return completer.future;
+  }
+
+  /// WebView を破棄する。次回操作で再生成される。
+  void _discardController() {
+    _controller = null;
+    _initFuture = null;
+    _loadedPlayerId = null;
+  }
+
   @override
   Future<String?> prepare({
     required String playerId,
     required String playerJs,
   }) {
-    final completer = Completer<String?>();
-    _queue = _queue.then((_) async {
-      try {
-        final loaded = await _ensurePlayerLoaded(playerId, playerJs);
-        completer.complete(loaded?.preprocessed);
-      } catch (_) {
-        completer.complete(null);
-      }
-    });
-    return completer.future;
+    return _enqueue(() async {
+      final loaded = await _ensurePlayerLoaded(playerId, playerJs);
+      return loaded?.preprocessed;
+    }, null);
   }
 
   @override
@@ -45,26 +66,17 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
     required String playerId,
     required String preprocessed,
   }) {
-    final completer = Completer<bool>();
-    _queue = _queue.then((_) async {
-      try {
-        if (_loadedPlayerId == playerId) {
-          completer.complete(true);
-          return;
-        }
-        final controller = await _ensureController();
-        final loaded = await _runJson(
-          controller,
-          'globalThis.__kotone.loadPreprocessed(${jsonEncode(preprocessed)})',
-        ).timeout(const Duration(seconds: 30));
-        final ok = loaded != null && loaded['error'] == null;
-        _loadedPlayerId = ok ? playerId : null;
-        completer.complete(ok);
-      } catch (_) {
-        completer.complete(false);
-      }
-    });
-    return completer.future;
+    return _enqueue(() async {
+      if (_loadedPlayerId == playerId) return true;
+      final controller = await _ensureController();
+      final loaded = await _runJson(
+        controller,
+        'globalThis.__kotone.loadPreprocessed(${jsonEncode(preprocessed)})',
+      ).timeout(const Duration(seconds: 30));
+      final ok = loaded != null && loaded['error'] == null;
+      _loadedPlayerId = ok ? playerId : null;
+      return ok;
+    }, false);
   }
 
   @override
@@ -79,22 +91,15 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
     required String sigChallenge,
     required String nChallenge,
   }) {
-    final completer = Completer<DecipherResult?>();
-    _queue = _queue.then((_) async {
-      try {
-        completer.complete(
-          await _decipherNow(
-            playerId: playerId,
-            playerJs: playerJs,
-            sigChallenge: sigChallenge,
-            nChallenge: nChallenge,
-          ),
-        );
-      } catch (_) {
-        completer.complete(null);
-      }
-    });
-    return completer.future;
+    return _enqueue(
+      () => _decipherNow(
+        playerId: playerId,
+        playerJs: playerJs,
+        sigChallenge: sigChallenge,
+        nChallenge: nChallenge,
+      ),
+      null,
+    );
   }
 
   /// プレイヤーを WebView へロードし、前処理済み関数を用意する。
@@ -141,7 +146,11 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
     }
     final sig = solved['sig'];
     final n = solved['n'];
-    if (sig is! String || sig.isEmpty || n is! String || n.isEmpty) {
+    // n チャレンジがないフォーマットでは n は空でよい（sig のみ解読）。
+    if (sig is! String || sig.isEmpty || n is! String) {
+      return null;
+    }
+    if (nChallenge.isNotEmpty && n.isEmpty) {
       return null;
     }
     return DecipherResult(
@@ -156,8 +165,13 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
   Future<WebViewController> _ensureController() async {
     final existing = _controller;
     if (existing != null) {
-      await _initFuture;
-      return existing;
+      try {
+        await _initFuture;
+        return existing;
+      } catch (_) {
+        // 初期化失敗をキャッシュしない。破棄して下で再生成する。
+        _discardController();
+      }
     }
     final pageLoaded = Completer<void>();
     final controller = WebViewController()
@@ -171,9 +185,12 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
         ),
       );
     _controller = controller;
-    _initFuture = () async {
+    final initFuture = () async {
       await controller.loadHtmlString(
-        '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>',
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" content="'
+        "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'"
+        '"></head><body></body></html>',
       );
       await pageLoaded.future.timeout(const Duration(seconds: 15));
       final scripts = await _loadSolverScripts();
@@ -185,7 +202,16 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
       await controller.runJavaScript(scripts.core);
       await controller.runJavaScript(_bootstrapJs);
     }();
-    await _initFuture;
+    _initFuture = initFuture;
+    try {
+      await initFuture;
+    } catch (_) {
+      // 失敗した初期化を残すとセッション中回復しないため破棄する。
+      if (identical(_controller, controller)) {
+        _discardController();
+      }
+      rethrow;
+    }
     return controller;
   }
 
@@ -263,7 +289,7 @@ globalThis.__kotone = {
     try {
       var t0 = performance.now();
       var solvedSig = this.fns.sig(sig);
-      var solvedN = this.fns.n(n);
+      var solvedN = n ? this.fns.n(n) : '';
       return JSON.stringify({
         sig: solvedSig,
         n: solvedN,

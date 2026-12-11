@@ -16,6 +16,9 @@ class _MemoryPremiumScriptCache implements PremiumScriptCache {
   Future<void> delete(String name) async {
     _entries.remove(name);
   }
+
+  @override
+  Future<List<String>> listNames() async => _entries.keys.toList();
 }
 
 PremiumScriptCache createPremiumScriptCache() {

@@ -18,6 +18,9 @@ abstract interface class PremiumScriptCache {
 
   /// 保存済みテキストを破棄する。
   Future<void> delete(String name);
+
+  /// 保存済みエントリ名の一覧（旧キャッシュ掃除用）。
+  Future<List<String>> listNames();
 }
 
 /// プラットフォームに応じたキャッシュを生成する。

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
@@ -77,7 +79,9 @@ class YtmInnerTubeClient implements YtmApiClient {
     this._credentialsProvider,
     this._highQualityAudioProvider,
     PremiumAudioResolver? premiumResolver,
-  }) : _dio = dio ?? Dio(),
+    Duration? premiumTimeout,
+  }) : _premiumTimeout = premiumTimeout ?? premiumResolveTimeout,
+       _dio = dio ?? Dio(),
        _isWeb = isWeb ?? kIsWeb,
        _preferNativeHls =
            preferNativeHls ??
@@ -121,6 +125,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   final YtmAuthCredentials? Function()? _credentialsProvider;
   final bool Function()? _highQualityAudioProvider;
   PremiumAudioResolver? _premiumResolver;
+  final Duration _premiumTimeout;
 
   /// Premium 経路のソルバー／プレイヤーを先行取得する。
   /// 高音質設定が有効な場合のみ動作し、再生をブロックしない。
@@ -361,21 +366,47 @@ class YtmInnerTubeClient implements YtmApiClient {
     final premiumResolver = _premiumResolver;
     if (premiumResolver != null &&
         (_highQualityAudioProvider?.call() ?? false)) {
+      // タイムアウト時は子 CancelToken を切って裏処理も止める。
+      // 外側のキャンセルも子へ伝播させる。
+      final premiumToken = CancelToken();
+      StreamSubscription<dynamic>? cancelSub;
+      if (cancelToken != null) {
+        if (cancelToken.isCancelled) {
+          premiumToken.cancel('cancelled');
+        } else {
+          cancelSub = cancelToken.whenCancel.asStream().listen((_) {
+            if (!premiumToken.isCancelled) premiumToken.cancel('cancelled');
+          });
+        }
+      }
       try {
         final premium = await premiumResolver
             .resolve(
               videoId,
               visitorData: _visitorData,
-              cancelToken: cancelToken,
+              cancelToken: premiumToken,
             )
-            .timeout(premiumResolveTimeout);
+            .timeout(
+              _premiumTimeout,
+              onTimeout: () {
+                if (!premiumToken.isCancelled) {
+                  premiumToken.cancel('premium timeout');
+                }
+                return null;
+              },
+            );
         if (premium != null) {
           return premium;
         }
       } on DioException catch (e) {
-        if (e.type == DioExceptionType.cancel) rethrow;
+        if (e.type == DioExceptionType.cancel &&
+            (cancelToken?.isCancelled ?? false)) {
+          rethrow;
+        }
       } catch (_) {
         // タイムアウト等は匿名経路へ落とす。
+      } finally {
+        await cancelSub?.cancel();
       }
     }
 

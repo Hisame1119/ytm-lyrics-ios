@@ -51,6 +51,23 @@ class _FilePremiumScriptCache implements PremiumScriptCache {
   }
 
   @override
+  Future<List<String>> listNames() async {
+    try {
+      final dir = await _ensureDir();
+      final names = <String>[];
+      await for (final entity in dir.list()) {
+        if (entity is File) {
+          final name = entity.path.split(Platform.pathSeparator).last;
+          if (!name.endsWith('.tmp')) names.add(name);
+        }
+      }
+      return names;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
   Future<void> delete(String name) async {
     try {
       final file = await _file(name);

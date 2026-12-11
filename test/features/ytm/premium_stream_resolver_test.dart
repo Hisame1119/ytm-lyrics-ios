@@ -9,9 +9,11 @@ import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/signature_decipherer.dart';
 
 class _FakeDecipherer implements SignatureDecipherer {
-  _FakeDecipherer({this.failFirst = false});
+  _FakeDecipherer({this.failFirst = false, this.implausible = false});
 
   final bool failFirst;
+  final bool implausible;
+  String? lastNChallenge;
   int decipherCalls = 0;
   int prepareCalls = 0;
   int resetCalls = 0;
@@ -46,8 +48,16 @@ class _FakeDecipherer implements SignatureDecipherer {
     required String nChallenge,
   }) async {
     decipherCalls++;
+    lastNChallenge = nChallenge;
     if (failFirst && decipherCalls == 1) return null;
-    return const DecipherResult(sig: 'solved-sig', n: 'solved-n', solveMs: 1);
+    if (implausible) {
+      return const DecipherResult(sig: 'bad sig!', n: 'solved-n', solveMs: 1);
+    }
+    return DecipherResult(
+      sig: 'solved-sig',
+      n: nChallenge.isEmpty ? '' : 'solved-n',
+      solveMs: 1,
+    );
   }
 }
 
@@ -66,6 +76,9 @@ class _MemoryCache implements PremiumScriptCache {
   Future<void> delete(String name) async {
     entries.remove(name);
   }
+
+  @override
+  Future<List<String>> listNames() async => entries.keys.toList();
 }
 
 class _Adapter implements HttpClientAdapter {
@@ -127,7 +140,10 @@ final _creds = YtmAuthCredentials(
   savedAt: DateTime.utc(2026, 12, 11),
 );
 
-Map<String, dynamic> _premiumResponse({List<int> itags = const [774, 141]}) {
+Map<String, dynamic> _premiumResponse({
+  List<int> itags = const [774, 141],
+  bool withN = true,
+}) {
   return {
     'playabilityStatus': {'status': 'OK'},
     'videoDetails': {'lengthSeconds': '200'},
@@ -142,7 +158,7 @@ Map<String, dynamic> _premiumResponse({List<int> itags = const [774, 141]}) {
             'bitrate': itag == 774 ? 270000 : 256000,
             'signatureCipher':
                 's=synthetic-challenge&sp=sig&url='
-                '${Uri.encodeQueryComponent('https://example.com/videoplayback?n=old-n&itag=$itag')}',
+                '${Uri.encodeQueryComponent(withN ? 'https://example.com/videoplayback?n=old-n&itag=$itag' : 'https://example.com/videoplayback?itag=$itag')}',
           },
       ],
     },
@@ -317,6 +333,77 @@ void main() {
       final info = await _resolver(adapter, cache: cache).resolve('vid1');
       expect(info, isNotNull);
       expect(adapter.baseJsGets, 1);
+    });
+
+    test('format without n challenge still resolves via sig only', () async {
+      final adapter = _Adapter(() => _premiumResponse(withN: false));
+      final decipherer = _FakeDecipherer();
+      final info = await _resolver(
+        adapter,
+        decipherer: decipherer,
+      ).resolve('vid1');
+      expect(info, isNotNull);
+      expect(decipherer.lastNChallenge, '');
+      expect(info!.url, contains('sig=solved-sig'));
+      expect(info.url, isNot(contains('n=')));
+    });
+
+    test('implausible decipher result retries once then gives up', () async {
+      final adapter = _Adapter(() => _premiumResponse());
+      final decipherer = _FakeDecipherer(implausible: true);
+      final info = await _resolver(
+        adapter,
+        decipherer: decipherer,
+      ).resolve('vid1');
+      expect(info, isNull);
+      expect(decipherer.decipherCalls, 2);
+    });
+
+    test('preprocessed cache hash mismatch is discarded', () async {
+      final cache = _MemoryCache();
+      final adapter1 = _Adapter(() => _premiumResponse());
+      await _resolver(adapter1, cache: cache).resolve('vid1');
+      final key = cache.entries.keys.firstWhere(
+        (k) => k.startsWith('preprocessed-'),
+      );
+      // 本体だけ改竄してハッシュ不一致にする。
+      cache.entries[key] = '${cache.entries[key]}tampered';
+
+      final adapter2 = _Adapter(() => _premiumResponse());
+      final decipherer2 = _FakeDecipherer();
+      final info = await _resolver(
+        adapter2,
+        decipherer: decipherer2,
+        cache: cache,
+      ).resolve('vid2');
+      expect(info, isNotNull);
+      // 汚染キャッシュは使われず前処理からやり直す。
+      expect(decipherer2.prepareCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('player js hash mismatch in meta is refetched', () async {
+      final cache = _MemoryCache();
+      final adapter1 = _Adapter(() => _premiumResponse());
+      await _resolver(adapter1, cache: cache).resolve('vid1');
+      cache.entries['player.js'] = 'x={signatureTimestamp:99999};';
+
+      final adapter2 = _Adapter(() => _premiumResponse());
+      final info = await _resolver(adapter2, cache: cache).resolve('vid2');
+      expect(info, isNotNull);
+      expect(adapter2.baseJsGets, 1);
+    });
+
+    test('stale preprocessed and solver caches are cleaned up', () async {
+      final cache = _MemoryCache();
+      cache.entries['preprocessed-oldplayer.js'] = 'old';
+      cache.entries['ejs-0.8.0-lib.js'] = 'old';
+      final adapter = _Adapter(() => _premiumResponse());
+      final info = await _resolver(adapter, cache: cache).resolve('vid1');
+      expect(info, isNotNull);
+      // 掃除は非同期で走るため少し待つ。
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(cache.entries.containsKey('preprocessed-oldplayer.js'), isFalse);
+      expect(cache.entries.containsKey('ejs-0.8.0-lib.js'), isFalse);
     });
 
     test('warmUp prepares decipherer without resolving', () async {

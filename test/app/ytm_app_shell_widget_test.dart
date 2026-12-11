@@ -160,6 +160,11 @@ class _WidgetTestYtmClient implements YtmApiClient {
 }
 
 class _WidgetTestLyricsProvider implements LyricsProvider {
+  _WidgetTestLyricsProvider({this.unisonLyricsId});
+
+  /// 指定すると Unison の投票ボタンが出る歌詞になる。
+  final int? unisonLyricsId;
+
   @override
   LyricsProviderType get type => LyricsProviderType.unison;
 
@@ -193,10 +198,11 @@ class _WidgetTestLyricsProvider implements LyricsProvider {
         ),
       ],
       source: LyricsProviderType.unison,
-      attribution: const LyricsAttribution(
+      attribution: LyricsAttribution(
         providerName: 'Unison',
         providerUrl: 'https://unison.betterlyrics.org',
         submitterDisplayName: 'TestCurator',
+        unisonLyricsId: unisonLyricsId,
       ),
     );
   }
@@ -294,6 +300,7 @@ Widget _buildTestApp(
   WebServerAuthClient? webAuthClient,
   YtmApiClient? ytmClient,
   OfflineMediaStore? offlineStore,
+  LyricsProvider? lyricsProvider,
 }) {
   return ProviderScope(
     overrides: [
@@ -317,7 +324,9 @@ Widget _buildTestApp(
         );
       }),
       lyricsRepositoryProvider.overrideWithValue(
-        LyricsRepository(providers: [_WidgetTestLyricsProvider()]),
+        LyricsRepository(
+          providers: [lyricsProvider ?? _WidgetTestLyricsProvider()],
+        ),
       ),
       lyricsTranslationServiceProvider.overrideWithValue(
         _NoOpWidgetTranslationService(),
@@ -1879,6 +1888,361 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  group('Player UI phase 1', () {
+    void setViewport(WidgetTester tester, Size size) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+    }
+
+    Future<void> openPlayer(WidgetTester tester) async {
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+    }
+
+    Future<void> openLyrics(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byType(LyricsView), findsOneWidget);
+    }
+
+    bool isCurrentTrack(WidgetTester tester, String title) {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      return container.read(playerControllerProvider).currentTrack?.title ==
+          title;
+    }
+
+    double headerTransportOpacity(WidgetTester tester) {
+      return tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.byKey(const Key('lyrics_header_play_btn')),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity;
+    }
+
+    double floatingControlsOpacity(WidgetTester tester) => tester
+        .widget<AnimatedOpacity>(
+          find.byKey(const Key('lyrics_floating_controls')),
+        )
+        .opacity;
+
+    testWidgets('header drag handle is centered on mobile and wide layouts', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      final mobileHandle = tester.getRect(
+        find.byKey(const Key('player_header_drag_handle')),
+      );
+      expect(mobileHandle.center.dx, closeTo(195.0, 1.0));
+
+      tester.view.physicalSize = const Size(1024, 768);
+      await _pumpFrames(tester, count: 4);
+      final wideHandle = tester.getRect(
+        find.byKey(const Key('player_header_drag_handle')),
+      );
+      expect(wideHandle.center.dx, closeTo(512.0, 1.0));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'immersive lyrics shows play/next in the header only while controls are hidden',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+        await openLyrics(tester);
+
+        // 操作が見えている間はヘッダーの再生ボタンは出ていない
+        expect(headerTransportOpacity(tester), closeTo(0.0, 0.01));
+
+        // 4 秒で操作が消えると、ヘッダーに再生／次へが出る
+        await tester.pump(const Duration(seconds: 4));
+        await _pumpFrames(tester, count: 6);
+        expect(floatingControlsOpacity(tester), 0.0);
+        expect(headerTransportOpacity(tester), closeTo(1.0, 0.01));
+
+        // 次へ: 曲が変わり、歌詞は閉じない
+        await tester.tap(find.byKey(const Key('lyrics_header_next_btn')));
+        await _pumpFrames(tester, count: 8);
+        expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
+        expect(find.byType(LyricsView), findsOneWidget);
+
+        // 再び消えたあと一時停止すると、下の操作が戻りヘッダーのボタンは消える
+        await tester.pump(const Duration(seconds: 4));
+        await _pumpFrames(tester, count: 6);
+        expect(headerTransportOpacity(tester), closeTo(1.0, 0.01));
+        await tester.tap(find.byKey(const Key('lyrics_header_play_btn')));
+        await _pumpFrames(tester, count: 8);
+        expect(find.byType(LyricsView), findsOneWidget);
+        expect(floatingControlsOpacity(tester), 1.0);
+        expect(headerTransportOpacity(tester), closeTo(0.0, 0.01));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final scenario in const [
+      (width: 390.0, height: 844.0, votes: false, iconSize: 34.0),
+      (width: 412.0, height: 915.0, votes: true, iconSize: 34.0),
+      (width: 360.0, height: 780.0, votes: true, iconSize: 30.0),
+      (width: 360.0, height: 780.0, votes: false, iconSize: 34.0),
+    ]) {
+      testWidgets(
+        'lyrics toolbar holds the moved header icons without overflow '
+        'at ${scenario.width.toInt()}dp (votes: ${scenario.votes})',
+        (tester) async {
+          setViewport(tester, Size(scenario.width, scenario.height));
+          await tester.pumpWidget(
+            _buildTestApp(
+              MockAudioBackend(),
+              lyricsProvider: _WidgetTestLyricsProvider(
+                unisonLyricsId: scenario.votes ? 4242 : null,
+              ),
+            ),
+          );
+          await _pumpFrames(tester);
+          await openPlayer(tester);
+          await openLyrics(tester);
+
+          final toolbar = find.byKey(const Key('lyrics_icon_toolbar'));
+          expect(toolbar, findsOneWidget);
+          for (final key in const [
+            'lyrics_download_btn',
+            'lyrics_like_btn',
+            'lyrics_settings_btn',
+          ]) {
+            expect(
+              find.descendant(of: toolbar, matching: find.byKey(Key(key))),
+              findsOneWidget,
+              reason: '$key should live in the lyrics toolbar',
+            );
+          }
+          expect(
+            find.descendant(
+              of: toolbar,
+              matching: find.byKey(const Key('lyrics_unison_upvote_btn')),
+            ),
+            scenario.votes ? findsOneWidget : findsNothing,
+          );
+          // 旧位置（コンパクトヘッダー）には残っていない
+          final headerRect = tester.getRect(
+            find.byKey(const Key('lyrics_compact_header_exit')),
+          );
+          final settingsRect = tester.getRect(
+            find.byKey(const Key('lyrics_settings_btn')),
+          );
+          expect(settingsRect.top, greaterThanOrEqualTo(headerRect.bottom));
+          expect(settingsRect.width, closeTo(scenario.iconSize, 0.5));
+          expect(
+            tester.getRect(toolbar).right,
+            lessThanOrEqualTo(scenario.width),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets(
+      'compact lyrics header swipes tracks without breaking tap/vertical exit',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(_buildTestApp(backend));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+        await openLyrics(tester);
+        final header = find.byKey(const Key('lyrics_compact_header_exit'));
+
+        // 先頭曲で右スワイプ（前の曲なし）→ 曲は変わらず戻る
+        await tester.drag(header, const Offset(120, 0));
+        await _pumpFrames(tester, count: 8);
+        expect(isCurrentTrack(tester, 'Midnight Velocity'), isTrue);
+
+        // 小さく動かして離す → 曲は変わらない
+        await tester.drag(header, const Offset(-20, 0));
+        await _pumpFrames(tester, count: 8);
+        expect(isCurrentTrack(tester, 'Midnight Velocity'), isTrue);
+
+        // 左スワイプ → 次の曲。歌詞は開いたまま
+        await tester.drag(header, const Offset(-120, 0));
+        await _pumpFrames(tester, count: 10);
+        expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
+        expect(find.byType(LyricsView), findsOneWidget);
+
+        // 3 秒を超えて再生中に右スワイプ → 頭出しのみ（曲は変わらない）
+        backend.simulatePosition(8000);
+        await tester.drag(header, const Offset(120, 0));
+        await _pumpFrames(tester, count: 8);
+        expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
+        expect(backend.currentPositionMs, 0);
+
+        // 先頭付近で右スワイプ → 前の曲へ
+        await tester.drag(header, const Offset(120, 0));
+        await _pumpFrames(tester, count: 10);
+        expect(isCurrentTrack(tester, 'Midnight Velocity'), isTrue);
+
+        // 縦の下スワイプで歌詞を閉じる操作は今まで通り効く
+        await tester.dragFrom(tester.getCenter(header), const Offset(0, 360));
+        await _pumpFrames(tester, count: 10);
+        expect(find.byType(LyricsView), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'queue half artwork and full mini bar swipe tracks; tap still closes',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 12);
+        final hero = find.byKey(const Key('queue_half_artwork_hero'));
+        expect(hero, findsOneWidget);
+
+        await tester.drag(hero, const Offset(-160, 0));
+        await _pumpFrames(tester, count: 10);
+        expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
+        expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+        // スワイプ後はモーフアートワークが元の位置へ戻っている
+        expect(
+          tester.getRect(find.byKey(const Key('queue_morph_artwork'))).left,
+          closeTo(0.0, 0.5),
+        );
+
+        await tester.tap(find.byKey(const Key('drawer_stage_toggle_btn')));
+        await _pumpFrames(tester, count: 16);
+        final miniBar = find.byKey(const Key('queue_full_mini_bar_swipe'));
+        expect(miniBar, findsOneWidget);
+        await tester.drag(miniBar, const Offset(140, 0));
+        await _pumpFrames(tester, count: 10);
+        expect(isCurrentTrack(tester, 'Midnight Velocity'), isTrue);
+
+        // タップでキューを閉じる動作は残る
+        await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'queue sheet lyrics button closes the sheet first, then opens lyrics',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 12);
+        // 並びは メインプレイヤーと同じ「歌詞・再生キュー・関連」
+        final lyricsTab = tester.getRect(
+          find.byKey(const Key('drawer_tab_lyrics_btn')),
+        );
+        final queueTab = tester.getRect(
+          find.byKey(const Key('drawer_tab_queue_btn')),
+        );
+        final relatedTab = tester.getRect(
+          find.byKey(const Key('drawer_tab_related_btn')),
+        );
+        expect(lyricsTab.left, lessThan(queueTab.left));
+        expect(queueTab.left, lessThan(relatedTab.left));
+
+        await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
+        int? sheetGoneAt;
+        int? lyricsShownAt;
+        for (var frame = 0; frame < 120; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (sheetGoneAt == null &&
+              find.byKey(const Key('queue_glass_sheet')).evaluate().isEmpty) {
+            sheetGoneAt = frame;
+          }
+          if (lyricsShownAt == null &&
+              find.byType(LyricsView).evaluate().isNotEmpty) {
+            lyricsShownAt = frame;
+          }
+        }
+        expect(sheetGoneAt, isNotNull);
+        expect(lyricsShownAt, isNotNull);
+        // シートが閉じきってから（メインプレイヤーを経由して）歌詞が開く
+        expect(sheetGoneAt!, lessThan(lyricsShownAt!));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'pending lyrics request is cancelled when the queue is reopened',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 12);
+        await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
+        // シートが閉じきった直後（歌詞を開く前の「間」）にキューを開き直す
+        for (var frame = 0; frame < 120; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (find.byKey(const Key('queue_glass_sheet')).evaluate().isEmpty) {
+            break;
+          }
+        }
+        expect(find.byType(LyricsView), findsNothing);
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+        expect(find.byType(LyricsView), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('wide queue lyrics button opens lyrics while closing queue', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(1024, 768));
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+
+      // ワイドのキュー全画面ミニバーでも横スワイプで曲送り
+      await tester.drag(
+        find.byKey(const Key('wide_queue_mini_bar_swipe')),
+        const Offset(-140, 0),
+      );
+      await _pumpFrames(tester, count: 10);
+      expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
+
+      await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
+      await _pumpFrames(tester, count: 16);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
 
 class _DelayedAuthCredentialStore implements AuthCredentialStore {

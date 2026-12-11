@@ -571,23 +571,40 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
   }
 
+  /// 手動の「次へ」で別の曲に切り替わるか（UI のスワイプ演出判定用・副作用なし）。
+  ///
+  /// 手動送りは末尾で先頭へ折り返すため、2 曲以上あれば必ず別の曲になる。
+  bool get canSkipToNextTrack => state.queue.length > 1;
+
+  /// 手動の「前へ」が別の曲への切り替えになるか（頭出しになる場合は false）。
+  bool get willSkipToPreviousTrack {
+    if (state.queue.isEmpty) return false;
+    if (_currentPositionForSkipMs() > 3000) return false;
+    return _previousIndex() != state.currentIndex;
+  }
+
+  int _currentPositionForSkipMs() => _backend.currentPositionMs > 0
+      ? _backend.currentPositionMs
+      : state.positionMs;
+
+  int _previousIndex() {
+    final prevIndex = state.currentIndex - 1;
+    if (prevIndex >= 0) return prevIndex;
+    return state.repeatMode == PlayerRepeatMode.all
+        ? state.queue.length - 1
+        : 0;
+  }
+
   Future<void> skipToPrevious() async {
     if (state.queue.isEmpty) return;
 
-    final currentPos = _backend.currentPositionMs > 0
-        ? _backend.currentPositionMs
-        : state.positionMs;
+    final currentPos = _currentPositionForSkipMs();
     if (currentPos > 3000) {
       await seekToMs(0);
       return;
     }
 
-    var prevIndex = state.currentIndex - 1;
-    if (prevIndex < 0) {
-      prevIndex = state.repeatMode == PlayerRepeatMode.all
-          ? state.queue.length - 1
-          : 0;
-    }
+    final prevIndex = _previousIndex();
     if (prevIndex == state.currentIndex && currentPos > 0) {
       await seekToMs(0);
       return;

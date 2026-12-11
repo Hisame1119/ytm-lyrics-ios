@@ -28,6 +28,7 @@ import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
 import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
+import '../widgets/horizontal_track_swipe.dart';
 
 enum _VerticalDragTarget { none, collapsePlayer, drawer, dismissLyrics }
 
@@ -227,6 +228,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Timer? _lyricsAutoFadeTimer;
   _VerticalDragTarget _verticalDragTarget = _VerticalDragTarget.none;
 
+  /// 上部ミニバー／キュー表示中サムネイルの横スワイプ量（曲送り演出用）。
+  final ValueNotifier<double> _compactHeaderSwipe = ValueNotifier(0.0);
+  final ValueNotifier<double> _mobileQueueSwipe = ValueNotifier(0.0);
+  final ValueNotifier<double> _wideQueueSwipe = ValueNotifier(0.0);
+
   @override
   void initState() {
     super.initState();
@@ -270,7 +276,26 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _lyricsModeController.dispose();
     _drawerPageController.dispose();
     _artworkPageController?.dispose();
+    _compactHeaderSwipe.dispose();
+    _mobileQueueSwipe.dispose();
+    _wideQueueSwipe.dispose();
     super.dispose();
+  }
+
+  void _handleTrackSwipe(TrackSwipeDirection direction) {
+    final controller = ref.read(playerControllerProvider.notifier);
+    if (direction == TrackSwipeDirection.next) {
+      unawaited(controller.skipToNext());
+    } else {
+      unawaited(controller.skipToPrevious());
+    }
+  }
+
+  bool _willTrackSwipeChangeTrack(TrackSwipeDirection direction) {
+    final controller = ref.read(playerControllerProvider.notifier);
+    return direction == TrackSwipeDirection.next
+        ? controller.canSkipToNextTrack
+        : controller.willSkipToPreviousTrack;
   }
 
   void _onOverlayChanged() {
@@ -469,7 +494,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return existing;
   }
 
-  void _snapDrawerTo(
+  /// ドロワーを [target] へスナップする。返り値はスナップ完了で完了する
+  /// （別のアニメ・ドラッグで中断された場合は完了しない）。
+  Future<void> _snapDrawerTo(
     double target, {
     double velocityPxPerSec = 0.0,
     double travel = 600.0,
@@ -483,8 +510,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       if (resolved == _drawerPeek) {
         _syncLyricsAutoFadeRule(forceRestart: true);
       }
-      return;
+      return Future<void>.value();
     }
+    final done = Completer<void>();
 
     final normVel = (-velocityPxPerSec / math.max(travel, 1.0)).clamp(
       -6.0,
@@ -506,10 +534,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       if (resolved == _drawerPeek) {
         _syncLyricsAutoFadeRule(forceRestart: true);
       }
+      done.complete();
     });
+    return done.future;
+  }
+
+  /// 待機中の「キュー／歌詞を開く」要求を取り消す（ユーザー操作が割り込んだとき）。
+  void _cancelPendingDrawerRequest() {
+    ++_drawerRequestGen;
+    _drawerRequestTimer?.cancel();
+    _drawerRequestTimer = null;
   }
 
   void _openDrawer(int tabIndex, {double? targetStage}) {
+    _cancelPendingDrawerRequest();
     final clampedTab = tabIndex.clamp(0, 1);
     setState(() {
       _drawerTabIndex = clampedTab;
@@ -561,12 +599,42 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   void _closeDrawer() {
-    _snapDrawerTo(_drawerPeek);
+    unawaited(_snapDrawerTo(_drawerPeek));
+  }
+
+  /// キューシートの「歌詞」ボタン。シートを閉じ、メインプレイヤーを一瞬見せてから歌詞を開く。
+  /// 待機中にキューを開き直す・プレイヤーを畳むなどの操作があれば取り消す。
+  void _requestLyricsFromDrawer() {
+    _cancelPendingDrawerRequest();
+    final gen = _drawerRequestGen;
+    final closing = _snapDrawerTo(_drawerPeek);
+    if (_isWideViewport) {
+      // ワイドはキューと歌詞を同時に出せるため、閉じるのと並行して歌詞を開く
+      _overlayController.setShowLyrics(true);
+      return;
+    }
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    unawaited(
+      closing.then((_) {
+        if (!mounted || gen != _drawerRequestGen) return;
+        _drawerRequestTimer = Timer(
+          disableAnimations ? Duration.zero : _lyricsToDrawerPause,
+          () {
+            _drawerRequestTimer = null;
+            if (!mounted || gen != _drawerRequestGen) return;
+            if (_drawerController.value > 0.01) return;
+            if (_overlayController.progress < 0.99) return;
+            _overlayController.setShowLyrics(true);
+          },
+        );
+      }),
+    );
   }
 
   void _toggleDrawerHalfFull() {
     final target = _drawerController.value >= 0.75 ? _drawerHalf : _drawerFull;
-    _snapDrawerTo(target);
+    unawaited(_snapDrawerTo(target));
   }
 
   void _selectDrawerTab(int tabIndex) {
@@ -593,6 +661,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   void _beginDrawerDrag({required bool isWide}) {
+    _cancelPendingDrawerRequest();
     ++_drawerAnimGen;
     final v = _drawerController.value;
     if (isWide) {
@@ -1855,6 +1924,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                   playerState,
                                                   settings,
                                                   fadeToolbarWithControls: true,
+                                                  includeHeaderActions: true,
                                                   controlsBottomInset:
                                                       _lyricsControlsVisible
                                                       ? ((showWebVolumeBar
@@ -2040,26 +2110,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       Positioned.fromRect(
                         key: const Key('queue_morph_artwork'),
                         rect: morphRect,
-                        child: IgnorePointer(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(morphRadius),
-                            child: FittedBox(
-                              fit: BoxFit.cover,
-                              alignment: Alignment.center,
-                              clipBehavior: Clip.hardEdge,
-                              child: YtmArtwork(
-                                artworkUrl:
-                                    ref.watch(
-                                      downloadControllerProvider.select(
-                                        (s) => s.offlineArtworkUrlFor(
-                                          track.videoId,
+                        // 半分表示のサムネイル／全画面ミニバーの横スワイプと同じだけずらす
+                        child: TrackSwipeShift(
+                          offset: _mobileQueueSwipe,
+                          child: IgnorePointer(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(morphRadius),
+                              child: FittedBox(
+                                fit: BoxFit.cover,
+                                alignment: Alignment.center,
+                                clipBehavior: Clip.hardEdge,
+                                child: YtmArtwork(
+                                  artworkUrl:
+                                      ref.watch(
+                                        downloadControllerProvider.select(
+                                          (s) => s.offlineArtworkUrlFor(
+                                            track.videoId,
+                                          ),
                                         ),
-                                      ),
-                                    ) ??
-                                    track.artworkUrl,
-                                size: morphTextureSize,
-                                networkSize: 544,
-                                borderRadius: BorderRadius.zero,
+                                      ) ??
+                                      track.artworkUrl,
+                                  size: morphTextureSize,
+                                  networkSize: 544,
+                                  borderRadius: BorderRadius.zero,
+                                ),
                               ),
                             ),
                           ),
@@ -2080,60 +2154,69 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               key: const Key('queue_half_artwork_hero'),
                               behavior: HitTestBehavior.opaque,
                               onTap: _closeDrawer,
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: SizedBox(
-                                  height: 88.0,
-                                  width: double.infinity,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [
-                                          Colors.transparent,
-                                          Colors.black.withValues(alpha: 0.78),
-                                        ],
-                                      ),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        16,
-                                        16,
-                                        16,
-                                        20,
-                                      ),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.end,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            track.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w800,
-                                              color: Colors.white,
+                              child: HorizontalTrackSwipe(
+                                key: const Key('queue_half_artwork_swipe'),
+                                offset: _mobileQueueSwipe,
+                                onSwipe: _handleTrackSwipe,
+                                willChangeTrack: _willTrackSwipeChangeTrack,
+                                travel: 140,
+                                child: Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: SizedBox(
+                                    height: 88.0,
+                                    width: double.infinity,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.transparent,
+                                            Colors.black.withValues(
+                                              alpha: 0.78,
                                             ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            track.artist.isEmpty
-                                                ? 'YouTube Music'
-                                                : track.artist,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: Colors.white.withValues(
-                                                alpha: 0.78,
+                                          ],
+                                        ),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          16,
+                                          16,
+                                          16,
+                                          20,
+                                        ),
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.end,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              track.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.white,
                                               ),
                                             ),
-                                          ),
-                                        ],
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              track.artist.isEmpty
+                                                  ? 'YouTube Music'
+                                                  : track.artist,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                color: Colors.white.withValues(
+                                                  alpha: 0.78,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -2245,45 +2328,72 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 ),
                                 child: Row(
                                   children: [
-                                    const SizedBox(width: 40, height: 40),
-                                    const SizedBox(width: 12),
+                                    // サムネイル（別レイヤーのモーフアートワーク）と曲名を横スワイプで曲送り
                                     Expanded(
-                                      child: SmoothContentSwitcher(
-                                        duration: const Duration(
-                                          milliseconds: 220,
+                                      child: HorizontalTrackSwipe(
+                                        key: const Key(
+                                          'queue_full_mini_bar_swipe',
                                         ),
-                                        beginOffset: const Offset(0.05, 0),
-                                        alignment: Alignment.centerLeft,
-                                        child: Column(
-                                          key: ValueKey<String>(
-                                            'drawer_meta_${track.videoId}:${track.title}',
-                                          ),
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.min,
+                                        offset: _mobileQueueSwipe,
+                                        onSwipe: _handleTrackSwipe,
+                                        willChangeTrack:
+                                            _willTrackSwipeChangeTrack,
+                                        child: Row(
                                           children: [
-                                            Text(
-                                              track.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w700,
-                                                color: Colors.white,
-                                              ),
+                                            const SizedBox(
+                                              width: 40,
+                                              height: 40,
                                             ),
-                                            Text(
-                                              track.artist.isEmpty
-                                                  ? 'YouTube Music'
-                                                  : track.artist,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.7,
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: SmoothContentSwitcher(
+                                                duration: const Duration(
+                                                  milliseconds: 220,
+                                                ),
+                                                beginOffset: const Offset(
+                                                  0.05,
+                                                  0,
+                                                ),
+                                                alignment: Alignment.centerLeft,
+                                                child: Column(
+                                                  key: ValueKey<String>(
+                                                    'drawer_meta_${track.videoId}:${track.title}',
+                                                  ),
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Text(
+                                                      track.title,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      track.artist.isEmpty
+                                                          ? 'YouTube Music'
+                                                          : track.artist,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.white
+                                                            .withValues(
+                                                              alpha: 0.7,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
                                               ),
                                             ),
@@ -2558,6 +2668,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       children: [
                                         _BottomActionIcon(
                                           buttonKey: const Key(
+                                            'drawer_tab_lyrics_btn',
+                                          ),
+                                          icon: Icons.lyrics_outlined,
+                                          tooltip: '歌詞',
+                                          active: false,
+                                          onPressed: _requestLyricsFromDrawer,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        _BottomActionIcon(
+                                          buttonKey: const Key(
                                             'drawer_tab_queue_btn',
                                           ),
                                           icon: Icons.queue_music_rounded,
@@ -2697,8 +2817,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required bool showCompactMeta,
     bool hideArtwork = false,
   }) {
-    final controller = ref.read(playerControllerProvider.notifier);
-
     if (showCompactMeta) {
       return SizedBox(
         height: PlayerArtworkLayout.headerHeight,
@@ -2711,111 +2829,79 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 key: const Key('lyrics_compact_header_exit'),
                 behavior: HitTestBehavior.opaque,
                 onTap: () => overlay.setShowLyrics(false),
-                child: Row(
-                  children: [
-                    Opacity(
-                      opacity: (widget.hideActiveArtwork || hideArtwork)
-                          ? 0.0
-                          : 1.0,
-                      child: _buildAnimatedArtwork(
-                        keyPrefix: 'compact_art',
-                        track: track,
-                        size: 48,
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: SmoothContentSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        beginOffset: const Offset(0.05, 0),
-                        alignment: Alignment.centerLeft,
-                        child: Column(
-                          key: ValueKey<String>(
-                            '${track.videoId}:${track.title}',
-                          ),
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(
-                                    fontSize: 16,
-                                    height: 1.2,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                            ),
-                            const SizedBox(height: 1),
-                            Text(
-                              track.artist.isEmpty
-                                  ? 'YouTube Music'
-                                  : track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    fontSize: 13.5,
-                                    color: Colors.white.withValues(alpha: 0.68),
-                                  ),
-                            ),
-                          ],
+                child: HorizontalTrackSwipe(
+                  key: const Key('lyrics_compact_header_swipe'),
+                  offset: _compactHeaderSwipe,
+                  onSwipe: _handleTrackSwipe,
+                  willChangeTrack: _willTrackSwipeChangeTrack,
+                  child: Row(
+                    children: [
+                      Opacity(
+                        opacity: (widget.hideActiveArtwork || hideArtwork)
+                            ? 0.0
+                            : 1.0,
+                        child: _buildAnimatedArtwork(
+                          keyPrefix: 'compact_art',
+                          track: track,
+                          size: 48,
+                          borderRadius: BorderRadius.circular(9),
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SmoothContentSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          beginOffset: const Offset(0.05, 0),
+                          alignment: Alignment.centerLeft,
+                          child: Column(
+                            key: ValueKey<String>(
+                              '${track.videoId}:${track.title}',
+                            ),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(
+                                      fontSize: 16,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                track.artist.isEmpty
+                                    ? 'YouTube Music'
+                                    : track.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(
+                                      fontSize: 13.5,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.68,
+                                      ),
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            _buildPlayerDownloadButton(
-              context,
-              track,
-              frostedCircle: true,
-              buttonKey: const Key('lyrics_download_btn'),
-            ),
-            const SizedBox(width: 8),
-            _buildLikeButton(
+            // 操作が自動で消えている間だけ、再生／次へをヘッダー右に出す
+            _buildCompactHeaderTransport(
               playerState,
-              controller,
-              track,
-              frostedCircle: true,
+              visible: overlay.showLyrics && !_lyricsControlsVisible,
             ),
-            const SizedBox(width: 8),
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(
-                  alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
-                ),
-                shape: BoxShape.circle,
-                border: AppGlass.isLiquidGlass
-                    ? Border.all(
-                        color: Colors.white.withValues(alpha: 0.30),
-                        width: 0.9,
-                      )
-                    : null,
-              ),
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 34,
-                  height: 34,
-                ),
-                tooltip: '歌詞設定',
-                onPressed: () => unawaited(_showOffsetSheet(context)),
-                icon: const Icon(
-                  Icons.tune_rounded,
-                  size: 18,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 12),
           ],
         ),
       );
@@ -2825,56 +2911,189 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       height: PlayerArtworkLayout.artworkHeaderHeight,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(
+        child: Stack(
+          alignment: Alignment.center,
           children: [
-            SizedBox(
-              width: 40,
-              height: 40,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                tooltip: '閉じる',
-                onPressed: overlay.collapse,
-                icon: const Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: 30,
-                  color: Colors.white,
+            // ハンドルは左右のボタン数に関係なくヘッダー幅の中央に置く
+            Center(
+              child: Container(
+                key: const Key('player_header_drag_handle'),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.24),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
-            Expanded(
-              child: Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.24),
-                    borderRadius: BorderRadius.circular(999),
+            Row(
+              children: [
+                SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: '閉じる',
+                    onPressed: overlay.collapse,
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 30,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
-              ),
-            ),
-            _buildPlayerDownloadButton(
-              context,
-              track,
-              frostedCircle: false,
-              buttonKey: const Key('player_download_btn'),
-            ),
-            SizedBox(
-              width: 40,
-              height: 40,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                tooltip: '歌詞設定',
-                onPressed: () => unawaited(_showOffsetSheet(context)),
-                icon: Icon(
-                  Icons.tune_rounded,
-                  size: 22,
-                  color: Colors.white.withValues(alpha: 0.88),
+                const Spacer(),
+                _buildPlayerDownloadButton(
+                  context,
+                  track,
+                  frostedCircle: false,
+                  buttonKey: const Key('player_download_btn'),
                 ),
-              ),
+                SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: '歌詞設定',
+                    onPressed: () => unawaited(_showOffsetSheet(context)),
+                    icon: Icon(
+                      Icons.tune_rounded,
+                      size: 22,
+                      color: Colors.white.withValues(alpha: 0.88),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// 没入型歌詞で操作が消えている間、コンパクトヘッダー右に出す再生／次へ。
+  /// 出し入れは幅・透明度・拡大率を同じ値で補間する（下の操作のフェードと同じ時間）。
+  Widget _buildCompactHeaderTransport(
+    PlayerQueueState playerState, {
+    required bool visible,
+  }) {
+    final controller = ref.read(playerControllerProvider.notifier);
+    return TweenAnimationBuilder<double>(
+      key: const Key('lyrics_header_transport'),
+      tween: Tween<double>(end: visible ? 1.0 : 0.0),
+      duration: AppMotion.medium,
+      curve: AppMotion.standard,
+      builder: (context, t, child) {
+        return IgnorePointer(
+          ignoring: t < 0.5,
+          child: ExcludeSemantics(
+            excluding: t < 0.5,
+            child: ClipRect(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                widthFactor: t,
+                child: Opacity(
+                  opacity: t,
+                  child: Transform.scale(scale: 0.85 + 0.15 * t, child: child),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(width: 8),
+          TactileScaleTap(
+            pressedScale: 0.90,
+            child: IconButton(
+              key: const Key('lyrics_header_play_btn'),
+              tooltip: playerState.isPlaying ? '一時停止' : '再生',
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              padding: EdgeInsets.zero,
+              onPressed: () => unawaited(controller.togglePlayPause()),
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                switchInCurve: AppMotion.standard,
+                switchOutCurve: const Threshold(1.0),
+                transitionBuilder: (child, animation) {
+                  return FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.78,
+                        end: 1.0,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  );
+                },
+                child: playerState.isLoadingStream
+                    ? const SizedBox(
+                        key: ValueKey('lyrics_header_loading'),
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(
+                        playerState.isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        key: ValueKey<bool>(playerState.isPlaying),
+                        size: 26,
+                        color: Colors.white,
+                      ),
+              ),
+            ),
+          ),
+          TactileScaleTap(
+            pressedScale: 0.90,
+            child: IconButton(
+              key: const Key('lyrics_header_next_btn'),
+              tooltip: '次の曲',
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              padding: EdgeInsets.zero,
+              onPressed: () => unawaited(controller.skipToNext()),
+              icon: const Icon(
+                Icons.skip_next_rounded,
+                size: 24,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 歌詞ツールバーへ移した「歌詞設定」ボタン（フロスト円）。
+  Widget _buildLyricsSettingsCircleButton(BuildContext context, double size) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(
+          alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
+        ),
+        shape: BoxShape.circle,
+        border: AppGlass.isLiquidGlass
+            ? Border.all(
+                color: Colors.white.withValues(alpha: 0.30),
+                width: 0.9,
+              )
+            : null,
+      ),
+      child: IconButton(
+        key: const Key('lyrics_settings_btn'),
+        padding: EdgeInsets.zero,
+        constraints: BoxConstraints.tightFor(width: size, height: size),
+        tooltip: '歌詞設定',
+        onPressed: () => unawaited(_showOffsetSheet(context)),
+        icon: Icon(Icons.tune_rounded, size: size * 0.53, color: Colors.white),
       ),
     );
   }
@@ -2884,6 +3103,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     YtmTrack track, {
     required bool frostedCircle,
     required Key buttonKey,
+    double circleSize = 34,
   }) {
     if (!track.isPlayable) {
       return const SizedBox.shrink();
@@ -2916,10 +3136,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ? 'ダウンロードをキャンセル'
         : 'オフライン保存（ダウンロード）';
 
+    final frostedIconSize = circleSize * 0.53;
     final Widget iconChild = isDownloading
         ? SizedBox(
-            width: frostedCircle ? 16 : 18,
-            height: frostedCircle ? 16 : 18,
+            width: frostedCircle ? frostedIconSize - 2 : 18,
+            height: frostedCircle ? frostedIconSize - 2 : 18,
             child: CircularProgressIndicator(
               strokeWidth: 2,
               color: Colors.white,
@@ -2928,7 +3149,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           )
         : Icon(
             isDownloaded ? Icons.download_done_rounded : Icons.download_rounded,
-            size: frostedCircle ? 18 : 22,
+            size: frostedCircle ? frostedIconSize : 22,
             color: isDownloaded
                 ? const Color(0xFF4ADE80)
                 : Colors.white.withValues(alpha: frostedCircle ? 1.0 : 0.88),
@@ -2938,8 +3159,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       return TactileScaleTap(
         pressedScale: 0.88,
         child: Container(
-          width: 34,
-          height: 34,
+          width: circleSize,
+          height: circleSize,
           decoration: BoxDecoration(
             color: isDownloaded
                 ? const Color(0xFF4ADE80).withValues(alpha: 0.20)
@@ -2957,7 +3178,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           child: IconButton(
             key: buttonKey,
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            constraints: BoxConstraints.tightFor(
+              width: circleSize,
+              height: circleSize,
+            ),
             tooltip: tooltip,
             onPressed: onPressed,
             icon: iconChild,
@@ -3184,6 +3408,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     dynamic controller,
     YtmTrack track, {
     bool frostedCircle = false,
+    double circleSize = 34,
   }) {
     final iconSwitcher = AnimatedSwitcher(
       duration: const Duration(milliseconds: 200),
@@ -3202,7 +3427,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ? Icons.favorite_rounded
             : Icons.favorite_border_rounded,
         key: ValueKey<bool>(playerState.isCurrentLiked),
-        size: frostedCircle ? 18 : 26,
+        size: frostedCircle ? circleSize * 0.53 : 26,
         color: playerState.isCurrentLiked
             ? const Color(0xFFFF4D6D)
             : Colors.white.withValues(alpha: frostedCircle ? 1.0 : 0.88),
@@ -3231,8 +3456,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       child: AnimatedContainer(
         duration: AppMotion.fast,
         curve: AppMotion.standard,
-        width: 34,
-        height: 34,
+        width: circleSize,
+        height: circleSize,
         decoration: BoxDecoration(
           color: playerState.isCurrentLiked
               ? const Color(0xFFFF2D55).withValues(alpha: 0.24)
@@ -3240,8 +3465,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           shape: BoxShape.circle,
         ),
         child: IconButton(
+          key: const Key('lyrics_like_btn'),
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+          constraints: BoxConstraints.tightFor(
+            width: circleSize,
+            height: circleSize,
+          ),
           tooltip: playerState.isCurrentLiked ? 'いいね解除' : 'いいね',
           onPressed: () => unawaited(controller.toggleLike(track)),
           icon: iconSwitcher,
@@ -3404,12 +3633,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     LyricsSettingsState settings, {
     required bool fadeToolbarWithControls,
     double controlsBottomInset = 24.0,
+    bool includeHeaderActions = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
     final unisonState = ref.watch(unisonCommunityProvider);
     final currentTrack = playerState.currentTrack;
+
+    // ツールバーは歌詞の状態（取得中・なし・あり）が切り替わっても同じ位置に残す
+    LyricsDocument? toolbarDoc;
+    int? toolbarUnisonLyricsId;
+    UnisonVoteUiState? toolbarVoteState;
 
     final Widget innerChild;
     if (playerState.isLoadingLyrics) {
@@ -3509,29 +3744,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ? unisonState.requestStateFor(currentTrack.videoId)
           : const UnisonRequestUiState();
 
-      final toolbar = _buildLyricsIconToolbar(
-        context,
-        doc,
-        settings,
-        playerState,
-        unisonLyricsId: unisonLyricsId,
-        voteState: voteState,
-      );
+      toolbarDoc = doc;
+      toolbarUnisonLyricsId = unisonLyricsId;
+      toolbarVoteState = voteState;
       innerChild = Column(
         key: ValueKey<String>('lyrics_doc_${doc.videoId}_${doc.source.name}'),
         children: [
-          if (fadeToolbarWithControls)
-            IgnorePointer(
-              ignoring: !_lyricsControlsVisible,
-              child: AnimatedOpacity(
-                opacity: _lyricsControlsVisible ? 1.0 : 0.0,
-                duration: AppMotion.medium,
-                curve: AppMotion.standard,
-                child: toolbar,
-              ),
-            )
-          else
-            toolbar,
           Expanded(
             child: NotificationListener<ScrollNotification>(
               onNotification: (notification) {
@@ -3603,152 +3821,240 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     }
 
-    return SmoothContentSwitcher(
+    final content = SmoothContentSwitcher(
       alignment: Alignment.topCenter,
       child: innerChild,
+    );
+    if (toolbarDoc == null && !includeHeaderActions) {
+      return content;
+    }
+
+    final toolbar = _buildLyricsIconToolbar(
+      context,
+      toolbarDoc,
+      settings,
+      playerState,
+      unisonLyricsId: toolbarUnisonLyricsId,
+      voteState: toolbarVoteState,
+      includeHeaderActions: includeHeaderActions,
+    );
+    return Column(
+      children: [
+        if (fadeToolbarWithControls)
+          IgnorePointer(
+            ignoring: !_lyricsControlsVisible,
+            child: AnimatedOpacity(
+              key: const Key('lyrics_toolbar_fade'),
+              opacity: _lyricsControlsVisible ? 1.0 : 0.0,
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
+              child: toolbar,
+            ),
+          )
+        else
+          toolbar,
+        Expanded(child: content),
+      ],
     );
   }
 
   Widget _buildLyricsIconToolbar(
     BuildContext context,
-    LyricsDocument doc,
+    LyricsDocument? doc,
     LyricsSettingsState settings,
     PlayerQueueState playerState, {
     int? unisonLyricsId,
     UnisonVoteUiState? voteState,
+    bool includeHeaderActions = false,
   }) {
     final settingsNotifier = ref.read(lyricsSettingsProvider.notifier);
     final controller = ref.read(playerControllerProvider.notifier);
+    final track = playerState.currentTrack;
+    final showHeaderActions = includeHeaderActions && track != null;
+    final hasVotes = doc != null && unisonLyricsId != null;
+    final iconCount =
+        (hasVotes ? 2 : 0) +
+        (doc != null ? 4 : 0) +
+        (showHeaderActions ? 3 : 0);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 2, 18, 2),
-      child: SizedBox(
-        height: 30,
-        child: Row(
-          children: [
-            Flexible(
-              child: Tooltip(
-                message: '${doc.source.displayName}・${doc.syncLevel.label}',
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final style = _LyricsToolbarStyle.resolve(
+          maxWidth: constraints.maxWidth,
+          iconCount: iconCount,
+          hasSourceChip: doc != null,
+        );
+
+        Widget toolIcon({
+          Key? buttonKey,
+          required IconData icon,
+          required String tooltip,
+          required bool active,
+          Color? activeColor,
+          required VoidCallback? onPressed,
+        }) {
+          return _PlayerToolbarIcon(
+            buttonKey: buttonKey,
+            icon: icon,
+            tooltip: tooltip,
+            active: active,
+            activeColor: activeColor,
+            onPressed: onPressed,
+            size: style.iconSize,
+            gap: style.gap,
+          );
+        }
+
+        final leading = doc == null
+            ? const SizedBox.shrink()
+            : Row(
+                key: ValueKey<String>(
+                  'lyrics_toolbar_leading_${doc.videoId}_${doc.source.name}_${unisonLyricsId ?? ''}',
+                ),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: _LyricsSourceChip(
+                      doc: doc,
+                      height: style.iconSize,
+                      iconOnly: !style.chipShowsText,
+                    ),
                   ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        doc.syncLevel == LyricsSyncLevel.syllable
-                            ? Icons.graphic_eq_rounded
-                            : Icons.subtitles_rounded,
-                        size: 13,
-                        color: Colors.white70,
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          doc.source.displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: Colors.white70,
-                          ),
-                        ),
-                      ),
-                    ],
+                  if (hasVotes) ...[
+                    toolIcon(
+                      buttonKey: const Key('lyrics_unison_upvote_btn'),
+                      icon: voteState?.userVote == 1
+                          ? Icons.thumb_up_rounded
+                          : Icons.thumb_up_outlined,
+                      tooltip: voteState?.userVote == 1
+                          ? '高評価を取り消す'
+                          : 'Unison 歌詞を高評価',
+                      active: voteState?.userVote == 1,
+                      activeColor: const Color(0xFF4ADE80),
+                      onPressed: voteState?.isSubmitting == true
+                          ? null
+                          : () {
+                              _revealLyricsControls();
+                              unawaited(
+                                _handleUnisonVote(
+                                  lyricsId: unisonLyricsId,
+                                  vote: 1,
+                                  attribution: doc.attribution,
+                                ),
+                              );
+                            },
+                    ),
+                    toolIcon(
+                      buttonKey: const Key('lyrics_unison_downvote_btn'),
+                      icon: voteState?.userVote == -1
+                          ? Icons.thumb_down_rounded
+                          : Icons.thumb_down_outlined,
+                      tooltip: voteState?.userVote == -1
+                          ? '低評価を取り消す'
+                          : 'Unison 歌詞を低評価',
+                      active: voteState?.userVote == -1,
+                      activeColor: const Color(0xFFF87171),
+                      onPressed: voteState?.isSubmitting == true
+                          ? null
+                          : () {
+                              _revealLyricsControls();
+                              unawaited(
+                                _handleUnisonVote(
+                                  lyricsId: unisonLyricsId,
+                                  vote: -1,
+                                  attribution: doc.attribution,
+                                ),
+                              );
+                            },
+                    ),
+                  ],
+                ],
+              );
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            style.horizontalPadding,
+            2,
+            style.horizontalPadding,
+            2,
+          ),
+          child: SizedBox(
+            key: const Key('lyrics_icon_toolbar'),
+            height: style.iconSize,
+            child: Row(
+              children: [
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.medium,
+                    switchInCurve: AppMotion.standard,
+                    switchOutCurve: AppMotion.standard,
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [...previous, ?current],
+                    ),
+                    child: leading,
                   ),
                 ),
-              ),
+                if (doc != null) ...[
+                  toolIcon(
+                    icon: Icons.translate_rounded,
+                    tooltip: '対訳',
+                    active: settings.showTranslation,
+                    onPressed: () {
+                      settingsNotifier.toggleTranslation();
+                      unawaited(controller.refreshCurrentLyricsEnhancement());
+                    },
+                  ),
+                  toolIcon(
+                    icon: Icons.abc_rounded,
+                    tooltip: '読み・ローマ字',
+                    active: settings.showTransliteration,
+                    onPressed: () {
+                      settingsNotifier.toggleTransliteration();
+                      unawaited(controller.refreshCurrentLyricsEnhancement());
+                    },
+                  ),
+                  toolIcon(
+                    icon: Icons.eco_rounded,
+                    tooltip: '省電力モード',
+                    active: settings.lowPowerMode,
+                    onPressed: settingsNotifier.toggleLowPowerMode,
+                  ),
+                  toolIcon(
+                    icon: Icons.refresh_rounded,
+                    tooltip: '再取得',
+                    active: false,
+                    onPressed: playerState.isLoadingLyrics
+                        ? null
+                        : () => unawaited(controller.retryCurrentLyrics()),
+                  ),
+                ],
+                // 旧ヘッダー右の 3 アイコン（ダウンロード・いいね・歌詞設定）
+                if (showHeaderActions) ...[
+                  SizedBox(width: style.gap),
+                  _buildPlayerDownloadButton(
+                    context,
+                    track,
+                    frostedCircle: true,
+                    circleSize: style.iconSize,
+                    buttonKey: const Key('lyrics_download_btn'),
+                  ),
+                  SizedBox(width: style.gap),
+                  _buildLikeButton(
+                    playerState,
+                    controller,
+                    track,
+                    frostedCircle: true,
+                    circleSize: style.iconSize,
+                  ),
+                  SizedBox(width: style.gap),
+                  _buildLyricsSettingsCircleButton(context, style.iconSize),
+                ],
+              ],
             ),
-            if (unisonLyricsId != null) ...[
-              _PlayerToolbarIcon(
-                buttonKey: const Key('lyrics_unison_upvote_btn'),
-                icon: voteState?.userVote == 1
-                    ? Icons.thumb_up_rounded
-                    : Icons.thumb_up_outlined,
-                tooltip: voteState?.userVote == 1
-                    ? '高評価を取り消す'
-                    : 'Unison 歌詞を高評価',
-                active: voteState?.userVote == 1,
-                activeColor: const Color(0xFF4ADE80),
-                onPressed: voteState?.isSubmitting == true
-                    ? null
-                    : () {
-                        _revealLyricsControls();
-                        unawaited(
-                          _handleUnisonVote(
-                            lyricsId: unisonLyricsId,
-                            vote: 1,
-                            attribution: doc.attribution,
-                          ),
-                        );
-                      },
-              ),
-              _PlayerToolbarIcon(
-                buttonKey: const Key('lyrics_unison_downvote_btn'),
-                icon: voteState?.userVote == -1
-                    ? Icons.thumb_down_rounded
-                    : Icons.thumb_down_outlined,
-                tooltip: voteState?.userVote == -1
-                    ? '低評価を取り消す'
-                    : 'Unison 歌詞を低評価',
-                active: voteState?.userVote == -1,
-                activeColor: const Color(0xFFF87171),
-                onPressed: voteState?.isSubmitting == true
-                    ? null
-                    : () {
-                        _revealLyricsControls();
-                        unawaited(
-                          _handleUnisonVote(
-                            lyricsId: unisonLyricsId,
-                            vote: -1,
-                            attribution: doc.attribution,
-                          ),
-                        );
-                      },
-              ),
-            ],
-            const Spacer(),
-            _PlayerToolbarIcon(
-              icon: Icons.translate_rounded,
-              tooltip: '対訳',
-              active: settings.showTranslation,
-              onPressed: () {
-                settingsNotifier.toggleTranslation();
-                unawaited(controller.refreshCurrentLyricsEnhancement());
-              },
-            ),
-            _PlayerToolbarIcon(
-              icon: Icons.abc_rounded,
-              tooltip: '読み・ローマ字',
-              active: settings.showTransliteration,
-              onPressed: () {
-                settingsNotifier.toggleTransliteration();
-                unawaited(controller.refreshCurrentLyricsEnhancement());
-              },
-            ),
-            _PlayerToolbarIcon(
-              icon: Icons.eco_rounded,
-              tooltip: '省電力モード',
-              active: settings.lowPowerMode,
-              onPressed: settingsNotifier.toggleLowPowerMode,
-            ),
-            _PlayerToolbarIcon(
-              icon: Icons.refresh_rounded,
-              tooltip: '再取得',
-              active: false,
-              onPressed: playerState.isLoadingLyrics
-                  ? null
-                  : () => unawaited(controller.retryCurrentLyrics()),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -3841,43 +4147,57 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(
               children: [
-                _buildAnimatedArtwork(
-                  keyPrefix: 'drawer_art',
-                  track: track,
-                  size: 40,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
-                  child: SmoothContentSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    beginOffset: const Offset(0.05, 0),
-                    alignment: Alignment.centerLeft,
-                    child: Column(
-                      key: ValueKey<String>(
-                        'drawer_meta_${track.videoId}:${track.title}',
-                      ),
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+                  child: HorizontalTrackSwipe(
+                    key: const Key('wide_queue_mini_bar_swipe'),
+                    offset: _wideQueueSwipe,
+                    onSwipe: _handleTrackSwipe,
+                    willChangeTrack: _willTrackSwipeChangeTrack,
+                    child: Row(
                       children: [
-                        Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
+                        _buildAnimatedArtwork(
+                          keyPrefix: 'drawer_art',
+                          track: track,
+                          size: 40,
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                        Text(
-                          track.artist.isEmpty ? 'YouTube Music' : track.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.white.withValues(alpha: 0.7),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: SmoothContentSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            beginOffset: const Offset(0.05, 0),
+                            alignment: Alignment.centerLeft,
+                            child: Column(
+                              key: ValueKey<String>(
+                                'drawer_meta_${track.videoId}:${track.title}',
+                              ),
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                Text(
+                                  track.artist.isEmpty
+                                      ? 'YouTube Music'
+                                      : track.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
@@ -4010,6 +4330,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                   ),
                                   child: Row(
                                     children: [
+                                      _BottomActionIcon(
+                                        buttonKey: const Key(
+                                          'drawer_tab_lyrics_btn',
+                                        ),
+                                        icon: Icons.lyrics_outlined,
+                                        tooltip: '歌詞',
+                                        active: false,
+                                        onPressed: _requestLyricsFromDrawer,
+                                      ),
+                                      const SizedBox(width: 8),
                                       _BottomActionIcon(
                                         buttonKey: const Key(
                                           'drawer_tab_queue_btn',
@@ -5094,6 +5424,138 @@ class _BottomActionIcon extends StatelessWidget {
   }
 }
 
+/// 歌詞ツールバーの寸法。横幅が足りないときは段階的に縮める。
+///
+/// 1. 出典チップを文字なしにする → 2. 間隔を 4→2px → 3. 余白 18→12px・アイコン 34→30px
+class _LyricsToolbarStyle {
+  const _LyricsToolbarStyle({
+    required this.horizontalPadding,
+    required this.iconSize,
+    required this.gap,
+    required this.chipShowsText,
+  });
+
+  final double horizontalPadding;
+  final double iconSize;
+  final double gap;
+  final bool chipShowsText;
+
+  /// 文字付き出典チップを出すのに最低限ほしい幅。
+  static const double _chipWithTextMinWidth = 72.0;
+
+  static const List<_LyricsToolbarStyle> _levels = [
+    _LyricsToolbarStyle(
+      horizontalPadding: 18,
+      iconSize: 34,
+      gap: 4,
+      chipShowsText: true,
+    ),
+    _LyricsToolbarStyle(
+      horizontalPadding: 18,
+      iconSize: 34,
+      gap: 4,
+      chipShowsText: false,
+    ),
+    _LyricsToolbarStyle(
+      horizontalPadding: 18,
+      iconSize: 34,
+      gap: 2,
+      chipShowsText: false,
+    ),
+    _LyricsToolbarStyle(
+      horizontalPadding: 12,
+      iconSize: 30,
+      gap: 2,
+      chipShowsText: false,
+    ),
+  ];
+
+  double requiredWidth({required int iconCount, required bool hasSourceChip}) {
+    final chip = !hasSourceChip
+        ? 0.0
+        : (chipShowsText ? _chipWithTextMinWidth : iconSize);
+    return horizontalPadding * 2 + chip + iconCount * (iconSize + gap);
+  }
+
+  static _LyricsToolbarStyle resolve({
+    required double maxWidth,
+    required int iconCount,
+    required bool hasSourceChip,
+  }) {
+    for (final level in _levels) {
+      if (level.requiredWidth(
+            iconCount: iconCount,
+            hasSourceChip: hasSourceChip,
+          ) <=
+          maxWidth) {
+        return level;
+      }
+    }
+    return _levels.last;
+  }
+}
+
+/// 歌詞の出典（プロバイダ名・同期レベル）チップ。狭いときはアイコンだけにする。
+class _LyricsSourceChip extends StatelessWidget {
+  const _LyricsSourceChip({
+    required this.doc,
+    required this.height,
+    required this.iconOnly,
+  });
+
+  final LyricsDocument doc;
+  final double height;
+  final bool iconOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = Icon(
+      doc.syncLevel == LyricsSyncLevel.syllable
+          ? Icons.graphic_eq_rounded
+          : Icons.subtitles_rounded,
+      size: height * 0.44,
+      color: Colors.white70,
+    );
+    return Tooltip(
+      message: '${doc.source.displayName}・${doc.syncLevel.label}',
+      child: AnimatedContainer(
+        key: const Key('lyrics_source_chip'),
+        duration: AppMotion.fast,
+        curve: AppMotion.standard,
+        height: height,
+        constraints: BoxConstraints(minWidth: height),
+        padding: EdgeInsets.symmetric(horizontal: iconOnly ? 0 : 10),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        alignment: Alignment.center,
+        child: iconOnly
+            ? icon
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  icon,
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      doc.source.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: height * 0.36,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
 class _PlayerToolbarIcon extends StatelessWidget {
   const _PlayerToolbarIcon({
     this.buttonKey,
@@ -5102,6 +5564,8 @@ class _PlayerToolbarIcon extends StatelessWidget {
     required this.active,
     this.activeColor,
     required this.onPressed,
+    this.size = 34,
+    this.gap = 4,
   });
 
   final Key? buttonKey;
@@ -5111,33 +5575,48 @@ class _PlayerToolbarIcon extends StatelessWidget {
   final Color? activeColor;
   final VoidCallback? onPressed;
 
+  /// 円の直径（ダウンロード・いいね・歌詞設定のフロスト円と揃える）。
+  final double size;
+
+  /// 左隣との間隔。
+  final double gap;
+
   @override
   Widget build(BuildContext context) {
     final tint = activeColor ?? Colors.white;
     return Padding(
-      padding: const EdgeInsets.only(left: 4),
+      padding: EdgeInsets.only(left: gap),
       child: TactileScaleTap(
         pressedScale: 0.90,
         child: AnimatedContainer(
           duration: AppMotion.fast,
           curve: AppMotion.standard,
-          width: 30,
-          height: 28,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             color: active
-                ? tint.withValues(alpha: activeColor != null ? 0.20 : 0.22)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
+                ? tint.withValues(alpha: activeColor != null ? 0.24 : 0.30)
+                : Colors.white.withValues(
+                    alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
+                  ),
+            shape: BoxShape.circle,
+            border: AppGlass.isLiquidGlass
+                ? Border.all(
+                    color: Colors.white.withValues(alpha: 0.30),
+                    width: 0.9,
+                  )
+                : null,
           ),
           child: IconButton(
             key: buttonKey,
             padding: EdgeInsets.zero,
+            constraints: BoxConstraints.tightFor(width: size, height: size),
             tooltip: tooltip,
             onPressed: onPressed,
             icon: Icon(
               icon,
-              size: 16,
-              color: active ? tint : Colors.white.withValues(alpha: 0.68),
+              size: size * 0.53,
+              color: active ? tint : Colors.white.withValues(alpha: 0.86),
             ),
           ),
         ),

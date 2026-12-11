@@ -92,6 +92,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
+    YtmTrack? track,
   }) async {
     resolveStreamCalls++;
     if (returnHlsWithFallback) {

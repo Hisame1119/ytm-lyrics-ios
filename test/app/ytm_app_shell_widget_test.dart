@@ -146,6 +146,7 @@ class _WidgetTestYtmClient implements YtmApiClient {
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
+    YtmTrack? track,
   }) async {
     return YtmStreamInfo(
       videoId: videoId,

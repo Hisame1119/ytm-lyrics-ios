@@ -286,6 +286,7 @@ class DownloadController extends Notifier<DownloadsState> {
       final stream = await _api.resolveAudioStream(
         id,
         cancelToken: cancelToken,
+        track: track,
       );
       if (cancelToken.isCancelled || !ref.mounted) return;
       if (stream == null) {

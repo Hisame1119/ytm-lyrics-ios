@@ -116,6 +116,7 @@ class _FakeYtmApiClient implements YtmApiClient {
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
+    YtmTrack? track,
   }) async {
     resolveStreamCallCount++;
     final count = (perTrackStreamCount[videoId] ?? 0) + 1;
@@ -734,6 +735,7 @@ class _HlsWithFallbackYtmApiClient extends _FakeYtmApiClient {
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
+    YtmTrack? track,
   }) async {
     return YtmStreamInfo(
       videoId: videoId,
@@ -757,6 +759,7 @@ class _HomeDurationFakeYtmApiClient extends _FakeYtmApiClient {
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
+    YtmTrack? track,
   }) async {
     return YtmStreamInfo(
       videoId: videoId,

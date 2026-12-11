@@ -40,9 +40,15 @@ abstract interface class YtmApiClient {
     CancelToken? cancelToken,
   });
 
+  /// 音声ストリームを解決する。
+  ///
+  /// [track] が渡され、匿名経路が UNPLAYABLE（Music Premium 限定曲など）の
+  /// 場合は、曲名・アーティスト・再生時間が一致する代替動画（MV 等）を
+  /// 検索して音源だけ差し替えるフォールバックが働く。
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
+    YtmTrack? track,
   });
 
   Future<YtmAccountInfo?> fetchAccountInfo({
@@ -86,12 +92,26 @@ class YtmInnerTubeClient implements YtmApiClient {
   static const String visionOsUserAgent =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
 
+  static const String webClientVersion = '2.20250101.01.00';
+
   final Dio _dio;
   final bool _isWeb;
   final bool _preferNativeHls;
   final YtmAuthCredentials? Function()? _credentialsProvider;
   String? _visitorData;
   String? _visitorAuthKey;
+
+  /// 再生リクエスト専用の匿名 visitorData。
+  ///
+  /// 認証済みセッションの visitorData を認証ヘッダーなしで再生リクエストに
+  /// 付けると特定の曲で弾かれるため、閲覧系の [_visitorData] と分離する。
+  String? _playerVisitorData;
+
+  /// 代替 videoId のセッション内キャッシュ（元の videoId → 代替 videoId）。
+  ///
+  /// Premium 限定曲などで匿名経路が UNPLAYABLE の場合に、検索で見つけた
+  /// 代替（MV 等）を次回から直行で使う。成功時のみ格納し、永続化しない。
+  final Map<String, String> _alternativeVideoIds = {};
 
   /// 音声ストリーム URL を Web 実行時のみ同一オリジン Range プロキシへ変換する。
   static String resolvePlaybackUrl(String rawUrl, {bool isWeb = kIsWeb}) {
@@ -295,14 +315,69 @@ class YtmInnerTubeClient implements YtmApiClient {
   Future<YtmStreamInfo?> resolveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
+    YtmTrack? track,
   }) async {
     if (videoId.trim().isEmpty) {
       return null;
     }
-    await _ensureVisitorData(cancelToken: cancelToken);
+    final metadata = _AlternativeMetadata.fromTrack(track);
+
+    // キャッシュ済みの代替があれば直行する。失敗したら破棄して通常経路へ
+    // 落とし、再検索で回復できるようにする。キャッシュ経路のエラー
+    // （キャンセル以外）は吸収し、最終的な失敗は従来契約に戻す。
+    final cachedAlternative = metadata == null
+        ? null
+        : _alternativeVideoIds[videoId];
+    if (cachedAlternative != null) {
+      final cached = await _resolveAnonymousStream(
+        cachedAlternative,
+        cancelToken: cancelToken,
+      );
+      if (cached.stream != null) {
+        return cached.stream;
+      }
+      _alternativeVideoIds.remove(videoId);
+    }
+
+    final result = await _resolveAnonymousStream(
+      videoId,
+      cancelToken: cancelToken,
+    );
+    if (result.stream != null) {
+      return result.stream;
+    }
+
+    // Premium 限定曲など UNPLAYABLE の場合のみ、代替動画を検索する。
+    // ネットワークエラーだけの失敗では検索しない。
+    if (result.unplayable && metadata != null) {
+      final alternative = await _resolveAlternativeStream(
+        videoId,
+        metadata,
+        cancelToken: cancelToken,
+      );
+      if (alternative != null) {
+        _alternativeVideoIds[videoId] = alternative.videoId;
+        return alternative;
+      }
+    }
+    if (result.iosError != null) {
+      throw result.iosError!;
+    }
+    return null;
+  }
+
+  /// 匿名経路（VISIONOS → IOS）でストリームを解決する。
+  ///
+  /// UNPLAYABLE の有無と IOS の例外は戻り値で受け渡す（インスタンス
+  /// フィールドだと再生とダウンロードの同時解決で競合するため）。
+  /// キャンセルは即座に再送出する。
+  Future<({YtmStreamInfo? stream, bool unplayable, DioException? iosError})>
+  _resolveAnonymousStream(String videoId, {CancelToken? cancelToken}) async {
+    await _ensurePlayerVisitorData(cancelToken: cancelToken);
 
     final visionOs = await _requestPlayerStream(
       videoId: videoId,
+      hostAlias: 'www',
       clientName: 'VISIONOS',
       clientVersion: visionOsClientVersion,
       clientId: '101',
@@ -313,37 +388,101 @@ class YtmInnerTubeClient implements YtmApiClient {
         'osName': 'visionOS',
         'osVersion': '1.3.21O771',
       },
+      visitorData: _playerVisitorData,
       swallowNonCancelErrors: true,
+      captureToPlayerVisitorData: true,
+      invalidatePlayerVisitorDataOnUnplayable: true,
       cancelToken: cancelToken,
     );
-    if (visionOs != null) {
-      if (_preferNativeHls && !visionOs.isHls && visionOs.hlsUrl != null) {
+    final visionOsStream = visionOs.stream;
+    if (visionOsStream != null) {
+      if (_preferNativeHls &&
+          !visionOsStream.isHls &&
+          visionOsStream.hlsUrl != null) {
         final hlsAudio = await _resolveNativeHlsAudioStream(
-          visionOs,
+          visionOsStream,
           cancelToken: cancelToken,
         );
         if (hlsAudio != null) {
-          return hlsAudio;
+          return (stream: hlsAudio, unplayable: false, iosError: null);
         }
       }
-      return visionOs;
+      return (stream: visionOsStream, unplayable: false, iosError: null);
     }
 
-    return _requestPlayerStream(
-      videoId: videoId,
-      clientName: 'IOS',
-      clientVersion: iosClientVersion,
-      clientId: '5',
-      userAgent: iosUserAgent,
-      extraClientContext: const {
-        'deviceMake': 'Apple',
-        'deviceModel': 'iPhone16,2',
-        'osName': 'iPhone',
-        'osVersion': '18.3.2.22D82',
-      },
-      swallowNonCancelErrors: false,
-      cancelToken: cancelToken,
+    ({YtmStreamInfo? stream, bool unplayable}) ios = (
+      stream: null,
+      unplayable: false,
     );
+    DioException? iosError;
+    try {
+      ios = await _requestPlayerStream(
+        videoId: videoId,
+        hostAlias: 'www',
+        clientName: 'IOS',
+        clientVersion: iosClientVersion,
+        clientId: '5',
+        userAgent: iosUserAgent,
+        extraClientContext: const {
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+        },
+        visitorData: _playerVisitorData,
+        swallowNonCancelErrors: false,
+        captureToPlayerVisitorData: true,
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      iosError = e;
+    }
+    return (
+      stream: ios.stream,
+      unplayable: visionOs.unplayable || ios.unplayable,
+      iosError: iosError,
+    );
+  }
+
+  /// UNPLAYABLE だった曲の代替動画（MV 等）を検索して解決する。
+  ///
+  /// 曲名・アーティスト・再生時間の三点一致を通った候補だけを試し、
+  /// 自信のある候補がなければ null を返す（誤った曲を再生しない）。
+  /// 検索・候補解決のエラー（キャンセル以外）は吸収する。候補の解決から
+  /// 再帰的に代替フォールバックは発火させない。
+  Future<YtmStreamInfo?> _resolveAlternativeStream(
+    String videoId,
+    _AlternativeMetadata metadata, {
+    CancelToken? cancelToken,
+  }) async {
+    final List<YtmTrack> results;
+    try {
+      results = await search(
+        '${metadata.title} ${metadata.artist}',
+        filter: YtmSearchFilter.videos,
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return null;
+    } catch (_) {
+      return null;
+    }
+
+    final candidates = results
+        .where((candidate) => metadata.matches(videoId, candidate))
+        .take(metadata.durationSeconds == null ? 1 : 3);
+    for (final candidate in candidates) {
+      final result = await _resolveAnonymousStream(
+        candidate.videoId,
+        cancelToken: cancelToken,
+      );
+      if (result.stream != null) {
+        return result.stream;
+      }
+    }
+    return null;
   }
 
   Future<YtmStreamInfo?> _resolveNativeHlsAudioStream(
@@ -397,17 +536,24 @@ class YtmInnerTubeClient implements YtmApiClient {
     }
   }
 
-  Future<YtmStreamInfo?> _requestPlayerStream({
+  Future<({YtmStreamInfo? stream, bool unplayable})> _requestPlayerStream({
     required String videoId,
+    required String hostAlias,
     required String clientName,
     required String clientVersion,
     required String clientId,
     required String userAgent,
     required Map<String, dynamic> extraClientContext,
+    required String? visitorData,
     required bool swallowNonCancelErrors,
+    bool captureToPlayerVisitorData = false,
+    bool invalidatePlayerVisitorDataOnUnplayable = false,
     CancelToken? cancelToken,
   }) async {
-    final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'player');
+    final url = _buildEndpointUrl(hostAlias: hostAlias, endpoint: 'player');
+    final origin = hostAlias == 'music'
+        ? 'https://music.youtube.com'
+        : 'https://www.youtube.com';
     final payload = <String, dynamic>{
       'context': {
         'client': {
@@ -416,7 +562,7 @@ class YtmInnerTubeClient implements YtmApiClient {
           ...extraClientContext,
           'hl': 'ja',
           'gl': 'JP',
-          'visitorData': ?_visitorData,
+          'visitorData': ?visitorData,
         },
       },
       'videoId': videoId,
@@ -428,13 +574,13 @@ class YtmInnerTubeClient implements YtmApiClient {
       'Content-Type': 'application/json',
       'X-YouTube-Client-Name': clientId,
       'X-YouTube-Client-Version': clientVersion,
-      'X-Goog-Visitor-Id': ?_visitorData,
+      'X-Goog-Visitor-Id': ?visitorData,
       if (_isWeb)
         'X-Ytm-Target-Ua': userAgent
       else ...{
         'User-Agent': userAgent,
-        'Origin': 'https://www.youtube.com',
-        'Referer': 'https://www.youtube.com/',
+        'Origin': origin,
+        'Referer': '$origin/',
       },
     };
 
@@ -447,35 +593,82 @@ class YtmInnerTubeClient implements YtmApiClient {
       );
 
       final data = response.data;
-      if (data == null) return null;
-      _captureVisitorData(data);
+      if (data == null) return (stream: null, unplayable: false);
+      final playability = data['playabilityStatus'];
+      final isUnplayable =
+          playability is Map && playability['status'] == 'UNPLAYABLE';
+      if (isUnplayable && invalidatePlayerVisitorDataOnUnplayable) {
+        _playerVisitorData = null;
+      } else if (captureToPlayerVisitorData) {
+        final vd = _extractVisitorData(data);
+        if (vd != null) {
+          _playerVisitorData = vd;
+        }
+      }
 
-      return YtmInnerTubeParser.parsePlayerStream(
-        data,
-        requestedVideoId: videoId,
-        headers: _isWeb ? const {} : {'User-Agent': userAgent},
+      return (
+        stream: YtmInnerTubeParser.parsePlayerStream(
+          data,
+          requestedVideoId: videoId,
+          headers: _isWeb ? const {} : {'User-Agent': userAgent},
+        ),
+        unplayable: isUnplayable,
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || !swallowNonCancelErrors) {
         rethrow;
       }
-      return null;
+      return (stream: null, unplayable: false);
     }
   }
 
-  Future<void> _ensureVisitorData({CancelToken? cancelToken}) async {
-    if (_visitorData != null && _visitorData!.isNotEmpty) {
+  /// 再生リクエスト用の匿名 visitorData を確保する。
+  ///
+  /// www ホスト宛てに認証ヘッダーなしで取得する。music ホスト経由だと
+  /// Web 版でプロキシがサーバー認証を注入し、匿名にならないため。
+  /// 取得に失敗しても再生解決自体は諦めず、visitorData なしで続行する。
+  Future<void> _ensurePlayerVisitorData({CancelToken? cancelToken}) async {
+    if (_playerVisitorData != null && _playerVisitorData!.isNotEmpty) {
       return;
     }
+    final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'browse');
+    final payload = <String, dynamic>{
+      'context': {
+        'client': {
+          'clientName': 'WEB',
+          'clientVersion': webClientVersion,
+          'hl': 'ja',
+          'gl': 'JP',
+        },
+      },
+      'browseId': 'FEwhat_to_watch',
+    };
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': '1',
+      'X-YouTube-Client-Version': webClientVersion,
+      if (_isWeb)
+        'X-Ytm-Target-Ua': webRemixUserAgent
+      else ...{
+        'User-Agent': webRemixUserAgent,
+        'Origin': 'https://www.youtube.com',
+        'Referer': 'https://www.youtube.com/',
+      },
+    };
     try {
-      await _postWebRemix(
-        'browse',
-        body: {'browseId': 'FEmusic_explore'},
+      final response = await _dio.post<Map<String, dynamic>>(
+        url,
+        data: payload,
+        options: Options(headers: headers),
         cancelToken: cancelToken,
       );
+      final data = response.data;
+      if (data != null) {
+        _playerVisitorData = _extractVisitorData(data) ?? _playerVisitorData;
+      }
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
-    }
+    } catch (_) {}
   }
 
   @override
@@ -605,12 +798,129 @@ class YtmInnerTubeClient implements YtmApiClient {
   }
 
   void _captureVisitorData(Map<String, dynamic> json) {
+    final vd = _extractVisitorData(json);
+    if (vd != null) {
+      _visitorData = vd;
+    }
+  }
+
+  String? _extractVisitorData(Map<String, dynamic> json) {
     final ctx = json['responseContext'];
     if (ctx is Map) {
       final vd = ctx['visitorData'];
       if (vd is String && vd.isNotEmpty) {
-        _visitorData = vd;
+        return vd;
       }
     }
+    return null;
+  }
+}
+
+/// 代替動画フォールバックの候補判定に使う元曲メタデータ。
+class _AlternativeMetadata {
+  _AlternativeMetadata._(this.title, this.artist, this.durationSeconds);
+
+  final String title;
+  final String artist;
+  final int? durationSeconds;
+
+  /// 曲名・アーティストが正規化後も空でない場合のみ有効。
+  /// 空文字の包含判定が空虚に真になる誤爆を避ける。
+  static _AlternativeMetadata? fromTrack(YtmTrack? track) {
+    if (track == null) {
+      return null;
+    }
+    final title = track.title.trim();
+    final artist = track.artist.trim();
+    if (_normalize(title).isEmpty || _normalize(artist).isEmpty) {
+      return null;
+    }
+    return _AlternativeMetadata._(title, artist, track.durationSeconds);
+  }
+
+  bool matches(String originalVideoId, YtmTrack candidate) {
+    final candidateId = candidate.videoId.trim();
+    if (candidateId.isEmpty || candidateId == originalVideoId) {
+      return false;
+    }
+    if (!_containsEitherWay(_normalize(title), _normalize(candidate.title))) {
+      return false;
+    }
+    if (!_containsEitherWay(
+      _normalize(_stripTopic(artist)),
+      _normalize(_stripTopic(candidate.artist)),
+    )) {
+      return false;
+    }
+    final duration = durationSeconds;
+    if (duration != null) {
+      final candidateDuration = candidate.durationSeconds;
+      if (candidateDuration == null ||
+          (candidateDuration - duration).abs() > 3) {
+        return false;
+      }
+    }
+    return !_hasExclusionWord(title, candidate.title);
+  }
+
+  /// 小文字化し、文字と数字以外を取り除く（MV の装飾や記号差を吸収する）。
+  static String _normalize(String value) {
+    return value.toLowerCase().replaceAll(
+      RegExp(r'[^\p{L}\p{N}]', unicode: true),
+      '',
+    );
+  }
+
+  static bool _containsEitherWay(String a, String b) {
+    return a.isNotEmpty && b.isNotEmpty && (a.contains(b) || b.contains(a));
+  }
+
+  /// Topic チャンネルの「- Topic」接尾辞を比較用に外す。
+  static String _stripTopic(String artist) {
+    return artist.replaceAll(
+      RegExp(r'\s*-\s*topic\s*$', caseSensitive: false),
+      '',
+    );
+  }
+
+  static const List<String> _exclusionWordsEn = [
+    'cover',
+    'live',
+    'remix',
+    'instrumental',
+    'karaoke',
+    'acoustic',
+  ];
+  static const List<String> _exclusionWordsJa = [
+    'カバー',
+    '歌ってみた',
+    'ライブ',
+    'リミックス',
+    'インスト',
+    'カラオケ',
+    '弾いてみた',
+    '叩いてみた',
+    '踊ってみた',
+    'アカペラ',
+    'オフボーカル',
+  ];
+
+  /// 元タイトルにない除外語を候補タイトルが含むか。
+  /// 英語は単語境界で判定し、"Alive" のような部分一致で誤爆しない。
+  static bool _hasExclusionWord(String originalTitle, String candidateTitle) {
+    final original = originalTitle.toLowerCase();
+    final candidate = candidateTitle.toLowerCase();
+    for (final word in _exclusionWordsEn) {
+      final pattern = RegExp('\\b$word\\b');
+      if (pattern.hasMatch(candidate) && !pattern.hasMatch(original)) {
+        return true;
+      }
+    }
+    for (final word in _exclusionWordsJa) {
+      if (candidate.contains(word) && !original.contains(word)) {
+        return true;
+      }
+    }
+    return false;
   }
 }

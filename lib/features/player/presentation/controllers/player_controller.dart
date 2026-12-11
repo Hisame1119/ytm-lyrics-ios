@@ -813,6 +813,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           final streamInfo = await _api.resolveAudioStream(
             track.videoId,
             cancelToken: cancelToken,
+            track: track,
           );
           if (!ref.mounted || generation != _playbackGeneration) return;
           if (streamInfo == null) {
@@ -1134,6 +1135,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final refreshed = await _api.resolveAudioStream(
         track.videoId,
         cancelToken: _activeCancelToken,
+        track: track,
       );
       if (!ref.mounted || generation != _playbackGeneration) return;
       if (refreshed == null) {

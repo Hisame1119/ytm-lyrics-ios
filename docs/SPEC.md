@@ -294,6 +294,7 @@ iOS デバイス（Impeller + Metal）上で **60fps（<16.6ms/frame）および
   - `youtubei/v1/next`: 再生キュー、自動再生（Radio）、関連タブ、歌詞タブ `browseId` 解決
   - `youtubei/v1/player`: 音声ストリームフォーマットおよび再生メタデータ取得
 - **アダプタ層による仕様変更耐性**: InnerTube の JSON 構造はネストが深く変更も入りやすいため、`YtmInnerTubeParser` 層にパース処理を閉じ込め、アプリ内部モデル（`YtmTrack`, `YtmShelf`, `YtmPlaylist` 等）へ変換してから UI に渡す。
+- **音声ストリーム解決**: `player` リクエストは認証ヘッダーを付けず、VISIONOS → IOS クライアントの順に匿名で解決する。再生専用の匿名 `visitorData`（www ホストから認証なしで取得）を閲覧系と分離し、UNPLAYABLE 応答時は破棄して次回再取得する。Music Premium 限定曲など匿名経路が UNPLAYABLE の場合は、曲名・アーティスト・再生時間（±3 秒）の一致と除外語チェックを通った代替動画（MV 等）を動画フィルタ検索で探し、表示メタデータと歌詞は元の曲のまま音源だけ差し替える。自信のある候補がなければ従来どおりエラーとし、誤った曲を再生しない。見つけた代替はセッション内キャッシュし、再生できなくなったら破棄して再検索する。Cookie 認証は WEB_REMIX 以外の player クライアントで拒否される（HTTP 400）ため、認証付き player 解決は行わない。
 
 ### 7.2 iOS `AVPlayer` コーデック制約への対応
 - **制約**: YouTube / YTM の `adaptiveFormats` には WebM / Opus（`itag 251` 等）が多数含まれるが、iOS 標準の `AVPlayer`（`just_audio` のバックエンド）は **WebM / Opus コンテナをネイティブ再生できない**。

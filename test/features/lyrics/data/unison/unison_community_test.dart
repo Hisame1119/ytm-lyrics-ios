@@ -16,7 +16,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/unison/unison_identity_store
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/unison_community_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/unison_attribution_footer.dart';
-import 'package:ytm_lyrics_ios/features/settings/presentation/screens/settings_screen.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 
 class _InMemoryIdentityStore implements UnisonIdentityStore {
   UnisonKeyIdentity? identity;
@@ -603,54 +603,55 @@ void main() {
       },
     );
 
-    testWidgets('SettingsScreen exports and imports BetterLyrics Unison ID', (
-      tester,
-    ) async {
-      SharedPreferences.setMockInitialValues({});
-      final store = _InMemoryIdentityStore();
-      final importedTarget = UnisonCrypto.generateKeyIdentity();
-      final importedJson = jsonEncode(importedTarget.toExportJson());
+    testWidgets(
+      'Unison settings page exports and imports BetterLyrics Unison ID',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final store = _InMemoryIdentityStore();
+        final importedTarget = UnisonCrypto.generateKeyIdentity();
+        final importedJson = jsonEncode(importedTarget.toExportJson());
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [unisonIdentityStoreProvider.overrideWithValue(store)],
-          child: MaterialApp(
-            theme: ThemeData.dark(),
-            home: const SettingsScreen(),
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [unisonIdentityStoreProvider.overrideWithValue(store)],
+            child: MaterialApp(
+              theme: ThemeData.dark(),
+              home: const Scaffold(body: UnisonSettingsPage()),
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('settings_unison_export_btn')),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('settings_unison_export_btn')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
 
-      // エクスポートで自動生成＆ダイアログ表示
-      await tester.tap(find.byKey(const Key('settings_unison_export_btn')));
-      await tester.pumpAndSettle();
-      expect(find.text('BetterLyrics / Unison ID エクスポート'), findsOneWidget);
-      expect(store.identity, isNotNull);
-      await tester.tap(find.text('閉じる'));
-      await tester.pumpAndSettle();
+        // エクスポートで自動生成＆ダイアログ表示
+        await tester.tap(find.byKey(const Key('settings_unison_export_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('BetterLyrics / Unison ID エクスポート'), findsOneWidget);
+        expect(store.identity, isNotNull);
+        await tester.tap(find.text('閉じる'));
+        await tester.pumpAndSettle();
 
-      // インポートで別 ID に差し替え
-      await tester.tap(find.byKey(const Key('settings_unison_import_btn')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('settings_unison_import_field')),
-        importedJson,
-      );
-      await tester.tap(
-        find.byKey(const Key('settings_unison_import_confirm_btn')),
-      );
-      await tester.pumpAndSettle();
+        // インポートで別 ID に差し替え
+        await tester.tap(find.byKey(const Key('settings_unison_import_btn')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('settings_unison_import_field')),
+          importedJson,
+        );
+        await tester.tap(
+          find.byKey(const Key('settings_unison_import_confirm_btn')),
+        );
+        await tester.pumpAndSettle();
 
-      expect(store.identity?.keyId, importedTarget.keyId);
-      expect(find.text(importedTarget.shortKeyId), findsOneWidget);
-    });
+        expect(store.identity?.keyId, importedTarget.keyId);
+        expect(find.text(importedTarget.shortKeyId), findsOneWidget);
+      },
+    );
   });
 }

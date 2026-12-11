@@ -6,7 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../features/auth/presentation/screens/ytm_webview_login_screen.dart';
 import '../features/lyrics/presentation/screens/lyrics_playground_screen.dart';
 import '../features/player/presentation/widgets/player_overlay_host.dart';
-import '../features/settings/presentation/screens/settings_screen.dart';
+import '../features/settings/presentation/sheet/account_sheet.dart';
+import '../features/settings/presentation/sheet/sheet_route.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
 import 'app_shell.dart';
 
@@ -33,7 +34,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           _KeyboardDismissNavigatorObserver(),
         ],
         builder: (context, state, child) {
-          return PlayerOverlayHost(location: state.uri.path, child: child);
+          // アカウントシートが開いている間、プレイヤーを含むアプリ全体を奥へ縮める
+          return SheetBackdropScaler(
+            child: PlayerOverlayHost(location: state.uri.path, child: child),
+          );
         },
         routes: [
           GoRoute(
@@ -67,11 +71,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               child: const _PlaygroundRouteScreen(),
             ),
           ),
+          // 旧設定画面へのリンク用。ホームへ置き換えてから設定シートを開く
           GoRoute(
             path: '/settings',
-            pageBuilder: (context, state) => CupertinoPage<void>(
+            pageBuilder: (context, state) => NoTransitionPage<void>(
               key: state.pageKey,
-              child: const SettingsScreen(),
+              child: const _SettingsSheetLauncher(),
             ),
           ),
         ],
@@ -109,6 +114,36 @@ Page<void> _buildMainTabsPage(int targetTabIndex) {
       );
     },
   );
+}
+
+/// `/settings` を開いたとき、最初のフレームの後にホームへ置き換えて設定シートを開く。
+/// `redirect` の中で状態を変えないため、ここで行う。
+class _SettingsSheetLauncher extends ConsumerStatefulWidget {
+  const _SettingsSheetLauncher();
+
+  @override
+  ConsumerState<_SettingsSheetLauncher> createState() =>
+      _SettingsSheetLauncherState();
+}
+
+class _SettingsSheetLauncherState
+    extends ConsumerState<_SettingsSheetLauncher> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rootContext = ref.read(rootNavigatorKeyProvider).currentContext;
+      GoRouter.of(context).go('/home');
+      if (rootContext != null && rootContext.mounted) {
+        showAccountSheet(rootContext, openSettings: true);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      const ColoredBox(color: Color(0xFF030306));
 }
 
 class _KeyboardDismissNavigatorObserver extends NavigatorObserver {

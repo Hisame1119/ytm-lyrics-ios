@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/ui_glass.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/web_server_auth_client.dart';
@@ -21,6 +22,7 @@ import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/mini_player.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
 import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
@@ -419,10 +421,13 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
 
   await tester.tap(find.byTooltip('設定・アカウント').last);
   await _pumpFrames(tester, count: 8);
-  expect(find.text('設定・アカウント'), findsOneWidget);
+  expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
   expect(find.byType(MiniPlayer), findsOneWidget);
 
-  // ミニプレイヤーをタップで再び全画面展開
+  // アカウントシートを閉じてから、ミニプレイヤーをタップで再び全画面展開
+  await tester.tap(find.byKey(const Key('account_sheet_close_btn')));
+  await _pumpFrames(tester, count: 8);
+  expect(find.byKey(const Key('account_sheet_page')), findsNothing);
   await tester.tap(find.byType(MiniPlayer));
   await _pumpFrames(tester, count: 10);
   expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
@@ -570,7 +575,12 @@ void main() {
       await tester.tap(find.byTooltip('設定・アカウント').last);
       await _pumpFrames(tester, count: 8);
 
-      expect(find.text('設定・アカウント'), findsOneWidget);
+      // アカウント → 設定 → 歌詞と対訳
+      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('account_settings_tile')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('settings_category_lyrics')));
+      await _pumpFrames(tester, count: 8);
       expect(find.text('自動翻訳を有効化'), findsNothing);
       expect(find.text('優先する歌詞対訳の言語'), findsOneWidget);
       expect(find.byKey(const Key('frame_timing_overlay_pill')), findsNothing);
@@ -580,11 +590,12 @@ void main() {
       await tester.tap(englishChip);
       await _pumpFrames(tester);
 
+      // 戻って 表示とパフォーマンス
+      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('settings_category_display')));
+      await _pumpFrames(tester, count: 8);
       final profilerTile = find.text('フレームタイミング計測（FPS / UI / GPU）');
-      await tester.drag(find.byType(ListView), const Offset(0, -350));
-      await _pumpFrames(tester);
-      await tester.ensureVisible(profilerTile);
-      await _pumpFrames(tester);
       await tester.tap(profilerTile);
       await _pumpFrames(tester);
       expect(
@@ -596,6 +607,11 @@ void main() {
       await _pumpFrames(tester);
       expect(find.byKey(const Key('frame_timing_overlay_pill')), findsNothing);
 
+      // 戻って ストレージ
+      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('settings_category_storage')));
+      await _pumpFrames(tester, count: 8);
       final clearBtn = find.widgetWithText(OutlinedButton, '消去');
       await tester.ensureVisible(clearBtn);
       await _pumpFrames(tester);
@@ -1329,7 +1345,7 @@ void main() {
 
       await tester.tap(find.byTooltip('設定・アカウント').last);
       await _pumpFrames(tester, count: 8);
-      expect(find.text('設定・アカウント'), findsOneWidget);
+      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
       expect(searchFieldFocus()?.hasFocus, isFalse);
       expect(tester.takeException(), isNull);
     },
@@ -1415,7 +1431,9 @@ void main() {
     expect(find.byKey(const Key('account_avatar_button')), findsOneWidget);
     await tester.tap(find.byKey(const Key('account_avatar_button')).first);
     await _pumpFrames(tester, count: 8);
-    expect(find.text('設定・アカウント'), findsOneWidget);
+    expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+    expect(find.text('Test Listener'), findsOneWidget);
+    expect(find.text('@testlistener'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1876,18 +1894,340 @@ void main() {
       // 設定画面でオフラインダウンロード件数を確認し、すべて削除できること
       await tester.tap(find.byKey(const Key('account_avatar_button')).first);
       await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('account_downloads_tile')));
+      await _pumpFrames(tester, count: 8);
       final clearBtn = find.byKey(const Key('settings_clear_downloads_btn'));
-      await tester.drag(find.byType(ListView).last, const Offset(0, -450));
-      await _pumpFrames(tester, count: 4);
-      await tester.ensureVisible(clearBtn);
-      await _pumpFrames(tester, count: 2);
       expect(find.textContaining('保存済み: 2 曲'), findsOneWidget);
       await tester.tap(clearBtn);
-      await _pumpFrames(tester, count: 6);
+      await _pumpFrames(tester, count: 8);
+      // 全削除は確認の重ねシートを経由する。キャンセルなら消えない
+      expect(find.byKey(const Key('confirm_sheet')), findsOneWidget);
+      await tester.tap(find.text('キャンセル'));
+      await _pumpFrames(tester, count: 8);
+      expect(await offlineStore.listRecords(), hasLength(2));
+      await tester.tap(clearBtn);
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('sheet_confirm_btn')));
+      await _pumpFrames(tester, count: 8);
       expect(await offlineStore.listRecords(), isEmpty);
       expect(tester.takeException(), isNull);
     },
   );
+
+  group('Account sheet phase 2', () {
+    void setViewport(
+      WidgetTester tester,
+      Size size, {
+      FakeViewPadding padding = FakeViewPadding.zero,
+    }) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = padding;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetPadding();
+        tester.view.resetViewInsets();
+      });
+    }
+
+    ValueNotifier<double> backdropOf(WidgetTester tester) {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(HomeScreen)),
+      );
+      return container.read(sheetBackdropProgressProvider);
+    }
+
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('account_avatar_button')).first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+    }
+
+    testWidgets(
+      'account sheet slides up below the status bar and scales the app behind',
+      (tester) async {
+        setViewport(
+          tester,
+          const Size(390, 844),
+          padding: const FakeViewPadding(top: 47, bottom: 34),
+        );
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+
+        await tester.tap(find.byKey(const Key('account_avatar_button')).first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        // 途中: シートは下から上がってくる途中で、後ろは縮み始めている
+        final midTop = tester
+            .getTopLeft(find.byKey(const Key('account_sheet_page')))
+            .dy;
+        expect(midTop, greaterThan(47 + 10 + 1));
+        expect(midTop, lessThan(844));
+        final midBackdrop = backdropOf(tester).value;
+        expect(midBackdrop, greaterThan(0.0));
+        expect(midBackdrop, lessThan(1.0));
+
+        await _pumpFrames(tester, count: 10);
+        // 開ききると、上端はステータスバーの下 + 10px
+        expect(
+          tester.getTopLeft(find.byKey(const Key('account_sheet_page'))).dy,
+          closeTo(47 + 10, 0.5),
+        );
+        expect(backdropOf(tester).value, closeTo(1.0, 0.001));
+
+        // × で閉じると、後ろの縮小も元に戻る
+        await tester.tap(find.byKey(const Key('account_sheet_close_btn')));
+        await _pumpFrames(tester, count: 10);
+        expect(find.byKey(const Key('account_sheet_page')), findsNothing);
+        expect(backdropOf(tester).value, 0.0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'settings pages slide in from the right inside the sheet; back pops one level',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openSheet(tester);
+
+        await tester.tap(find.byKey(const Key('account_settings_tile')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        // 右からスライドしてくる途中
+        final midLeft = tester
+            .getTopLeft(find.byKey(const Key('settings_top_page')))
+            .dx;
+        expect(midLeft, greaterThan(0));
+        expect(midLeft, lessThan(390));
+        await _pumpFrames(tester, count: 10);
+        expect(
+          tester.getTopLeft(find.byKey(const Key('settings_top_page'))).dx,
+          closeTo(0, 0.5),
+        );
+
+        // 各カテゴリが開き、全項目がどこかにある
+        for (final entry in const {
+          'settings_category_lyrics': 'settings_lyrics_page',
+          'settings_category_display': 'settings_display_page',
+          'settings_category_storage': 'settings_storage_page',
+          'settings_category_unison': 'settings_unison_page',
+          'settings_category_about': 'settings_about_page',
+        }.entries) {
+          await tester.tap(find.byKey(Key(entry.key)));
+          await _pumpFrames(tester, count: 10);
+          expect(find.byKey(Key(entry.value)), findsOneWidget);
+          await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+          await _pumpFrames(tester, count: 10);
+          expect(find.byKey(Key(entry.value)), findsNothing);
+        }
+
+        // Android の戻る操作: まず 1 段戻り、最初のページではシートを閉じる
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 10);
+        expect(find.byKey(const Key('settings_top_page')), findsNothing);
+        expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 10);
+        expect(find.byKey(const Key('account_sheet_page')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'dragging the sheet header down closes it; a short drag returns',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openSheet(tester);
+
+        final header = find.text('アカウント');
+        final startTop = tester
+            .getTopLeft(find.byKey(const Key('account_sheet_page')))
+            .dy;
+
+        // 指を離さずに下げると、シートが指についてくる
+        final gesture = await tester.startGesture(tester.getCenter(header));
+        await gesture.moveBy(const Offset(0, 20));
+        await gesture.moveBy(const Offset(0, 80));
+        await tester.pump();
+        expect(
+          tester.getTopLeft(find.byKey(const Key('account_sheet_page'))).dy,
+          greaterThan(startTop + 60),
+        );
+        // ゆっくり少しだけなら元に戻る
+        await gesture.up();
+        await _pumpFrames(tester, count: 10);
+        expect(
+          tester.getTopLeft(find.byKey(const Key('account_sheet_page'))).dy,
+          closeTo(startTop, 0.5),
+        );
+
+        // 大きく下げると閉じる
+        await tester.drag(header, const Offset(0, 600));
+        await _pumpFrames(tester, count: 12);
+        expect(find.byKey(const Key('account_sheet_page')), findsNothing);
+        expect(backdropOf(tester).value, 0.0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'cookie sign-in opens a stacked sheet that pushes the account sheet back '
+      'and stays above the keyboard',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openSheet(tester);
+
+        final accountTopBefore = tester
+            .getTopLeft(find.byKey(const Key('account_sheet_page')))
+            .dy;
+        final accountWidthBefore = tester
+            .getSize(find.byKey(const Key('account_sheet_page')))
+            .width;
+        await tester.tap(find.text('Cookie を貼り付け'));
+        await _pumpFrames(tester, count: 10);
+
+        final cookieSheet = find.byKey(const Key('cookie_sign_in_sheet'));
+        expect(cookieSheet, findsOneWidget);
+        // 重ねシートは 1 段目より 12px 下から始まり、1 段目の上端が覗く
+        expect(
+          tester.getTopLeft(cookieSheet).dy,
+          closeTo(accountTopBefore + 12, 0.5),
+        );
+        // 下のシートは少し縮んで奥へ下がる
+        final accountRectBehind = tester.getRect(
+          find.byKey(const Key('account_sheet_page')),
+        );
+        expect(accountRectBehind.width, lessThan(accountWidthBefore - 10));
+        // 下のシートの上端は、重ねシートの上端より上に覗いている
+        expect(accountRectBehind.top, lessThanOrEqualTo(accountTopBefore));
+        expect(
+          accountRectBehind.top,
+          lessThan(tester.getTopLeft(cookieSheet).dy - 10),
+        );
+
+        // キーボードが出ても入力欄は隠れない
+        tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+        await _pumpFrames(tester, count: 6);
+        final fieldRect = tester.getRect(
+          find.byKey(const Key('cookie_sign_in_field')),
+        );
+        expect(fieldRect.bottom, lessThanOrEqualTo(844 - 320));
+        tester.view.resetViewInsets();
+        await _pumpFrames(tester, count: 4);
+
+        // キャンセルで重ねシートだけ閉じ、アカウントシートは元の大きさに戻る
+        await tester.tap(find.text('キャンセル'));
+        await _pumpFrames(tester, count: 10);
+        expect(cookieSheet, findsNothing);
+        expect(
+          tester.getSize(find.byKey(const Key('account_sheet_page'))).width,
+          closeTo(accountWidthBefore, 0.5),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('logout asks for confirmation in a stacked sheet', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(390, 844));
+      final signedInStore = _MemoryAuthCredentialStore(
+        YtmAuthCredentials(
+          rawCookie: 'SAPISID=test_sid; SID=abc',
+          sapisid: 'test_sid',
+          accountName: 'Test Listener',
+          accountHandle: '@testlistener',
+          savedAt: DateTime.utc(2026, 1, 1),
+        ),
+      );
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), authStore: signedInStore),
+      );
+      await _pumpFrames(tester);
+      await openSheet(tester);
+
+      await tester.tap(find.byKey(const Key('account_sign_out_tile')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('confirm_sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('sheet_confirm_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('confirm_sheet')), findsNothing);
+      expect(find.byKey(const Key('account_sign_out_tile')), findsNothing);
+      expect(find.text('Google でログイン'), findsOneWidget);
+      expect(await signedInStore.load(), isNull);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('/settings link goes home and opens the sheet at 設定', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(HomeScreen)),
+      );
+      container.read(appRouterProvider).go('/settings');
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
+      // 1 段戻るとアカウント画面
+      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('sheet is centered with a 600dp max width on wide screens', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(1280, 800));
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      await openSheet(tester);
+      final rect = tester.getRect(find.byKey(const Key('account_sheet_page')));
+      expect(rect.width, closeTo(600, 0.5));
+      expect(rect.center.dx, closeTo(640, 0.5));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('sheet and stacked sheet render in phone landscape', (
+      tester,
+    ) async {
+      setViewport(
+        tester,
+        const Size(915, 412),
+        padding: const FakeViewPadding(left: 48, right: 48),
+      );
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      await openSheet(tester);
+      await tester.tap(find.byKey(const Key('account_settings_tile')));
+      await _pumpFrames(tester, count: 10);
+      await tester.tap(find.byKey(const Key('settings_category_unison')));
+      await _pumpFrames(tester, count: 10);
+      await tester.tap(find.byKey(const Key('settings_unison_import_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('unison_import_sheet')), findsOneWidget);
+      // 入力欄を選んでキーボードが出ると、入力中の行が見える位置までスクロールする
+      final field = find.byKey(const Key('settings_unison_import_field'));
+      await tester.tap(field);
+      await tester.pump();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+      await _pumpFrames(tester, count: 8);
+      final fieldRect = tester.getRect(field);
+      expect(fieldRect.top, lessThan(412 - 200 - 24));
+      expect(fieldRect.top, greaterThanOrEqualTo(0));
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   group('Player UI phase 1', () {
     void setViewport(WidgetTester tester, Size size) {

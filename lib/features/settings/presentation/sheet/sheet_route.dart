@@ -1,0 +1,774 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../app/ui_motion.dart';
+
+/// アカウントシートの開き具合（0〜1）。後ろのアプリ画面の縮小・暗転に使う。
+///
+/// アプリ全体を作り直さないよう `ref.watch` せず、[SheetBackdropScaler] が
+/// [ValueListenableBuilder] で局所的に購読する。
+final sheetBackdropProgressProvider = Provider<ValueNotifier<double>>((ref) {
+  final notifier = ValueNotifier<double>(0.0);
+  ref.onDispose(notifier.dispose);
+  return notifier;
+});
+
+/// シートの背景色（キュー全画面シートと同系の濃色）。
+const Color kSheetBackgroundColor = Color(0xFF111119);
+
+/// シートの角丸。
+const double kSheetTopRadius = 26.0;
+
+/// シートの最大幅（横画面・タブレットでは中央寄せ）。
+const double kSheetMaxWidth = 600.0;
+
+/// 下から出るシート（iOS ミュージックのアカウント画面風）。
+///
+/// - [depth] 1 はアカウントシート。後ろのアプリ画面を縮小・暗転させる。
+/// - [depth] 2 以上は重ねシート。1 段下のシートを少し縮めて奥へ下げる。
+class StackedSheetRoute<T> extends PageRoute<T> {
+  StackedSheetRoute({
+    required this.builder,
+    required this.depth,
+    this.backdrop,
+    super.settings,
+  });
+
+  final WidgetBuilder builder;
+  final int depth;
+
+  /// [depth] 1 のときだけ渡す。後ろのアプリ画面の縮小量に流す。
+  final ValueNotifier<double>? backdrop;
+
+  /// 指でドラッグ中（または指を離した直後の戻り／閉じ）は、
+  /// カーブを掛けずに指の位置そのままで動かす。
+  final ValueNotifier<bool> _followsFinger = ValueNotifier<bool>(false);
+
+  CurvedAnimation? _curved;
+
+  @override
+  bool get opaque => false;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 380);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
+
+  /// 下のページ（タブ画面）を横へずらすような遷移を起こさない。重ねシート同士だけ連動する。
+  @override
+  bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) =>
+      previousRoute is StackedSheetRoute;
+
+  @override
+  bool canTransitionTo(TransitionRoute<dynamic> nextRoute) =>
+      nextRoute is StackedSheetRoute || nextRoute is PageRoute;
+
+  /// 表示上の開き具合（0〜1）。ドラッグ中はカーブなし。
+  double get displayProgress {
+    final parent = animation;
+    if (parent == null) return 0.0;
+    if (_followsFinger.value) return parent.value;
+    return (_curved ??= CurvedAnimation(
+      parent: parent,
+      curve: AppMotion.standard,
+      reverseCurve: Curves.easeInCubic,
+    )).value;
+  }
+
+  void _syncBackdrop() {
+    backdrop?.value = displayProgress.clamp(0.0, 1.0);
+  }
+
+  @override
+  TickerFuture didPush() {
+    animation?.addListener(_syncBackdrop);
+    return super.didPush();
+  }
+
+  @override
+  void dispose() {
+    animation?.removeListener(_syncBackdrop);
+    backdrop?.value = 0.0;
+    _curved?.dispose();
+    _followsFinger.dispose();
+    super.dispose();
+  }
+
+  // --- 下スワイプで閉じる ---------------------------------------------------
+
+  void _handleDragStart() {
+    if (!isCurrent || controller == null) return;
+    _followsFinger.value = true;
+    navigator?.didStartUserGesture();
+  }
+
+  void _handleDragUpdate(double deltaDy, double sheetHeight) {
+    final c = controller;
+    if (c == null || !_followsFinger.value) return;
+    c.value = (c.value - deltaDy / math.max(sheetHeight, 1.0)).clamp(0.0, 1.0);
+    _syncBackdrop();
+  }
+
+  void _handleDragEnd(double velocityDy) {
+    final c = controller;
+    if (c == null || !_followsFinger.value) return;
+    final shouldClose =
+        velocityDy > 700 || (velocityDy > -300 && c.value < 0.6);
+    if (shouldClose) {
+      // 指の位置から直線的に閉じる（カーブで跳ねないよう _followsFinger は戻さない）
+      navigator?.pop();
+    } else {
+      unawaited(
+        c
+            .animateTo(
+              1.0,
+              duration: const Duration(milliseconds: 260),
+              curve: AppMotion.standard,
+            )
+            .whenComplete(() {
+              _followsFinger.value = false;
+            }),
+      );
+    }
+    navigator?.didStopUserGesture();
+  }
+
+  /// このシートを閉じる（一番上にあるときだけ）。
+  void close() {
+    if (isCurrent) navigator?.pop();
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    return _SheetScope(
+      route: this,
+      child: _SheetFrame(
+        route: this,
+        child: Builder(builder: builder),
+      ),
+    );
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        animation,
+        secondaryAnimation,
+        _followsFinger,
+      ]),
+      child: child,
+      builder: (context, child) {
+        final t = disableAnimations ? animation.value : displayProgress;
+        // 上に重ねシートが来たら、このシートは少し縮んで奥へ下がる
+        final s = Curves.easeOutCubic.transform(
+          secondaryAnimation.value.clamp(0.0, 1.0),
+        );
+        return FractionalTranslation(
+          translation: Offset(0, 1.0 - t),
+          child: Transform.scale(
+            scale: 1.0 - 0.06 * s,
+            alignment: Alignment.topCenter,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                child!,
+                IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.32 * s),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// [context] を含むシートのルート。
+  static StackedSheetRoute<dynamic>? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<_SheetScope>()?.route;
+  }
+}
+
+class _SheetScope extends InheritedWidget {
+  const _SheetScope({required this.route, required super.child});
+
+  final StackedSheetRoute<dynamic> route;
+
+  @override
+  bool updateShouldNotify(_SheetScope oldWidget) => route != oldWidget.route;
+}
+
+/// シート本体の枠（上の隙間・角丸・背景・最大幅・独自の ScaffoldMessenger）。
+class _SheetFrame extends StatelessWidget {
+  const _SheetFrame({required this.route, required this.child});
+
+  final StackedSheetRoute<dynamic> route;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    // 重ねるほど少しずつ下げ、下のシートの上端が覗くようにする
+    final topGap = media.padding.top + 10.0 + 12.0 * (route.depth - 1);
+    return Stack(
+      children: [
+        // 上の隙間（後ろが見えている部分）をタップしたら閉じる
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: topGap,
+          child: GestureDetector(
+            key: Key('sheet_top_gap_${route.depth}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: route.close,
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: topGap,
+          bottom: 0,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: kSheetMaxWidth),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  return _SheetHeightScope(
+                    height: constraints.maxHeight,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(kSheetTopRadius),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            blurRadius: 28,
+                            offset: const Offset(0, -4),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(kSheetTopRadius),
+                        ),
+                        child: MediaQuery.removePadding(
+                          context: context,
+                          removeTop: true,
+                          child: ScaffoldMessenger(
+                            child: Scaffold(
+                              backgroundColor: kSheetBackgroundColor,
+                              resizeToAvoidBottomInset: false,
+                              body: child,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SheetHeightScope extends InheritedWidget {
+  const _SheetHeightScope({required this.height, required super.child});
+
+  final double height;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SheetHeightScope>()?.height ??
+      MediaQuery.sizeOf(context).height;
+
+  @override
+  bool updateShouldNotify(_SheetHeightScope oldWidget) =>
+      height != oldWidget.height;
+}
+
+/// この領域の縦ドラッグでシートを下へ閉じられるようにする（ヘッダー用）。
+class SheetDragRegion extends StatelessWidget {
+  const SheetDragRegion({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final route = StackedSheetRoute.maybeOf(context);
+    if (route == null) return child;
+    final height = _SheetHeightScope.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragStart: (_) => route._handleDragStart(),
+      onVerticalDragUpdate: (d) => route._handleDragUpdate(d.delta.dy, height),
+      onVerticalDragEnd: (d) => route._handleDragEnd(d.primaryVelocity ?? 0.0),
+      onVerticalDragCancel: () => route._handleDragEnd(0.0),
+      child: child,
+    );
+  }
+}
+
+/// シート最上部の掴み（グラバー）。
+class SheetGrabber extends StatelessWidget {
+  const SheetGrabber({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 2),
+      child: Center(
+        child: Container(
+          width: 36,
+          height: 4,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.24),
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 後ろのアプリ画面を、アカウントシートの開き具合に合わせて縮小・角丸・暗転させる。
+///
+/// シートの開閉でツリー構造が変わらないよう、常に同じウィジェット構成を返す。
+class SheetBackdropScaler extends ConsumerWidget {
+  const SheetBackdropScaler({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final progress = ref.read(sheetBackdropProgressProvider);
+    return ColoredBox(
+      color: Colors.black,
+      child: ValueListenableBuilder<double>(
+        valueListenable: progress,
+        child: child,
+        builder: (context, p, child) {
+          return Transform.scale(
+            scale: 1.0 - 0.08 * p,
+            alignment: Alignment.center,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14.0 * p),
+              clipBehavior: p > 0.001 ? Clip.antiAlias : Clip.none,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  child!,
+                  IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: 0.36 * p),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 重ねシートを開く（シートの中から呼ぶ）。
+Future<T?> showStackedSheet<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+}) {
+  final parent = StackedSheetRoute.maybeOf(context);
+  return Navigator.of(context, rootNavigator: true).push<T>(
+    StackedSheetRoute<T>(builder: builder, depth: (parent?.depth ?? 0) + 1),
+  );
+}
+
+/// 重ねシート用のシンプルなページ（タイトル・閉じる・本文・下部ボタン）。
+///
+/// 本文はスクロールでき、キーボードの分だけ持ち上がる。
+class StackedSheetPage extends StatelessWidget {
+  const StackedSheetPage({
+    super.key,
+    required this.title,
+    required this.children,
+    this.actions = const [],
+  });
+
+  final String title;
+  final List<Widget> children;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return Column(
+      children: [
+        SheetDragRegion(
+          child: Column(
+            children: [
+              const SheetGrabber(),
+              SheetHeaderBar(
+                title: title,
+                leading: SheetCircleButton(
+                  icon: Icons.close_rounded,
+                  tooltip: '閉じる',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: AnimatedPadding(
+            duration: AppMotion.fast,
+            curve: AppMotion.standard,
+            padding: EdgeInsets.only(bottom: insets),
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                8,
+                18,
+                (insets > 0 ? 16 : bottomPad) + 16,
+              ),
+              children: [
+                ...children,
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: actions,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// シート内ヘッダー（左に閉じる／戻る、中央にタイトル）。
+class SheetHeaderBar extends StatelessWidget {
+  const SheetHeaderBar({super.key, required this.title, this.leading});
+
+  final String title;
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 52,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 64),
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          if (leading != null)
+            Positioned(
+              left: 12,
+              top: 0,
+              bottom: 0,
+              child: Center(child: leading),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// ヘッダー左の丸いボタン（× や ‹）。
+class SheetCircleButton extends StatelessWidget {
+  const SheetCircleButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.buttonKey,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final Key? buttonKey;
+
+  @override
+  Widget build(BuildContext context) {
+    return TactileScaleTap(
+      pressedScale: 0.90,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.12),
+          shape: BoxShape.circle,
+        ),
+        child: IconButton(
+          key: buttonKey,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(icon, size: 19, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+/// iOS 風のグループ（角丸カード＋区切り線）。
+class SettingsGroup extends StatelessWidget {
+  const SettingsGroup({
+    super.key,
+    required this.children,
+    this.header,
+    this.footer,
+  });
+
+  final List<Widget> children;
+  final String? header;
+  final String? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        rows.add(
+          Divider(
+            height: 1,
+            thickness: 0.6,
+            indent: 16,
+            color: Colors.white.withValues(alpha: 0.08),
+          ),
+        );
+      }
+      rows.add(children[i]);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (header != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Text(
+                header!,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+          Material(
+            color: const Color(0xFF1C1C26),
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: Column(children: rows),
+          ),
+          if (footer != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Text(
+                footer!,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.4,
+                  color: Colors.white.withValues(alpha: 0.50),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// グループ内の 1 行。
+class SettingsTile extends StatelessWidget {
+  const SettingsTile({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.leadingIcon,
+    this.trailingText,
+    this.trailing,
+    this.onTap,
+    this.showChevron = false,
+    this.destructive = false,
+    this.accent = false,
+  });
+
+  final String title;
+  final String? subtitle;
+  final IconData? leadingIcon;
+  final String? trailingText;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool showChevron;
+
+  /// 赤字（ログアウトなど）。
+  final bool destructive;
+
+  /// アクセント色の文字（外部リンクなど）。
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final titleColor = destructive
+        ? const Color(0xFFFF5A6E)
+        : accent
+        ? const Color(0xFFFF4D6D)
+        : Colors.white;
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 50),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              if (leadingIcon != null) ...[
+                Icon(leadingIcon, size: 20, color: Colors.white70),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: titleColor,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.35,
+                          color: Colors.white.withValues(alpha: 0.58),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailingText != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(
+                    trailingText!,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.white.withValues(alpha: 0.55),
+                    ),
+                  ),
+                ),
+              ?trailing,
+              if (showChevron)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 22,
+                    color: Colors.white.withValues(alpha: 0.38),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// スイッチ付きの行。
+class SettingsSwitchTile extends StatelessWidget {
+  const SettingsSwitchTile({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.subtitle,
+  });
+
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle!,
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.white.withValues(alpha: 0.58),
+              ),
+            ),
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+}

@@ -1,0 +1,1158 @@
+import 'dart:async';
+
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../../app/app_layout.dart';
+import '../../../../app/ui_motion.dart';
+import '../../../auth/domain/auth_models.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../lyrics/presentation/providers/unison_community_provider.dart';
+import '../../../player/presentation/providers/player_providers.dart';
+import '../../../translation/domain/translation_models.dart';
+import '../../../update/data/update_checker.dart';
+import '../../../update/presentation/providers/update_providers.dart';
+import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+import 'sheet_route.dart';
+
+/// アカウントシートを下から開く（アカウント → 設定 → カテゴリ）。
+///
+/// [openSettings] が true なら、設定トップを開いた状態で始める（`/settings` からの導線）。
+Future<void> showAccountSheet(
+  BuildContext context, {
+  bool openSettings = false,
+}) {
+  final backdrop = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(sheetBackdropProgressProvider);
+  return Navigator.of(context, rootNavigator: true).push<void>(
+    StackedSheetRoute<void>(
+      depth: 1,
+      backdrop: backdrop,
+      settings: const RouteSettings(name: 'account_sheet'),
+      builder: (_) => AccountSheet(openSettings: openSettings),
+    ),
+  );
+}
+
+/// アカウントシートの中身。シート内の画面送りはネストした Navigator で右へスライドする。
+class AccountSheet extends StatefulWidget {
+  const AccountSheet({super.key, this.openSettings = false});
+
+  final bool openSettings;
+
+  @override
+  State<AccountSheet> createState() => _AccountSheetState();
+}
+
+class _AccountSheetState extends State<AccountSheet> {
+  final GlobalKey<NavigatorState> _nestedKey = GlobalKey<NavigatorState>(
+    debugLabel: 'account_sheet_nav',
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    // Android の戻る操作: 中のページが 2 段目以降なら 1 段戻り、最初のページならシートを閉じる
+    return NavigatorPopHandler(
+      onPopWithResult: (_) => _nestedKey.currentState?.maybePop(),
+      child: Navigator(
+        key: _nestedKey,
+        onGenerateInitialRoutes: (navigator, initialRoute) => [
+          _sheetPageRoute((_) => const AccountPage()),
+          if (widget.openSettings)
+            _sheetPageRoute((_) => const SettingsTopPage()),
+        ],
+      ),
+    );
+  }
+}
+
+Route<void> _sheetPageRoute(WidgetBuilder builder) =>
+    CupertinoPageRoute<void>(builder: builder);
+
+void _pushSheetPage(BuildContext context, WidgetBuilder builder) {
+  unawaited(Navigator.of(context).push(_sheetPageRoute(builder)));
+}
+
+/// シート内の 1 画面（グラバー・ヘッダー・スクロール本文）。
+class _SheetPage extends StatelessWidget {
+  const _SheetPage({
+    required this.pageKey,
+    required this.title,
+    required this.children,
+    this.isRoot = false,
+  });
+
+  final Key pageKey;
+  final String title;
+  final List<Widget> children;
+  final bool isRoot;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return ColoredBox(
+      key: pageKey,
+      color: kSheetBackgroundColor,
+      child: Column(
+        children: [
+          SheetDragRegion(
+            child: Column(
+              children: [
+                const SheetGrabber(),
+                SheetHeaderBar(
+                  title: title,
+                  leading: isRoot
+                      ? SheetCircleButton(
+                          buttonKey: const Key('account_sheet_close_btn'),
+                          icon: Icons.close_rounded,
+                          tooltip: '閉じる',
+                          onPressed: () =>
+                              StackedSheetRoute.maybeOf(context)?.close(),
+                        )
+                      : SheetCircleButton(
+                          buttonKey: const Key('sheet_page_back_btn'),
+                          icon: Icons.arrow_back_ios_new_rounded,
+                          tooltip: '戻る',
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad + 24),
+              children: children,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// アカウント（1 枚目）
+// ---------------------------------------------------------------------------
+
+class AccountPage extends ConsumerWidget {
+  const AccountPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authControllerProvider);
+    final downloads = ref.watch(downloadControllerProvider);
+
+    return _SheetPage(
+      pageKey: const Key('account_sheet_page'),
+      title: 'アカウント',
+      isRoot: true,
+      children: [
+        const _AccountCard(),
+        SettingsGroup(
+          children: [
+            SettingsTile(
+              key: const Key('account_downloads_tile'),
+              leadingIcon: Icons.download_for_offline_outlined,
+              title: 'ダウンロード',
+              trailingText:
+                  '${downloads.count} 曲・${downloads.formattedTotalSize}',
+              showChevron: true,
+              onTap: () =>
+                  _pushSheetPage(context, (_) => const DownloadsSettingsPage()),
+            ),
+            SettingsTile(
+              key: const Key('account_changelog_tile'),
+              leadingIcon: Icons.history_rounded,
+              title: '更新履歴',
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 18,
+                color: Colors.white.withValues(alpha: 0.45),
+              ),
+              onTap: () => unawaited(_openExternal(changelogUrl)),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          children: [
+            SettingsTile(
+              key: const Key('account_settings_tile'),
+              leadingIcon: Icons.settings_outlined,
+              title: '設定',
+              showChevron: true,
+              onTap: () =>
+                  _pushSheetPage(context, (_) => const SettingsTopPage()),
+            ),
+          ],
+        ),
+        if (authState.isSignedIn)
+          SettingsGroup(
+            children: [
+              SettingsTile(
+                key: const Key('account_sign_out_tile'),
+                title: 'ログアウト',
+                destructive: true,
+                onTap: () => unawaited(_confirmSignOut(context, ref)),
+              ),
+            ],
+          ),
+        const Center(child: _VersionLine()),
+      ],
+    );
+  }
+
+  Future<void> _confirmSignOut(BuildContext context, WidgetRef ref) async {
+    final ok = await _confirm(
+      context,
+      title: 'ログアウト',
+      message: 'YouTube Music アカウントとの連携を解除します。ダウンロード済みの曲と設定は残ります。',
+      confirmLabel: 'ログアウト',
+      destructive: true,
+    );
+    if (ok) {
+      await ref.read(authControllerProvider.notifier).signOut();
+    }
+  }
+}
+
+class _AccountCard extends ConsumerWidget {
+  const _AccountCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authControllerProvider);
+    final creds = authState.credentials;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Material(
+        color: const Color(0xFF1C1C26),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: AnimatedSize(
+            duration: AppMotion.medium,
+            curve: AppMotion.standard,
+            alignment: Alignment.topCenter,
+            child: SmoothContentSwitcher(
+              alignment: Alignment.topCenter,
+              child: KeyedSubtree(
+                key: ValueKey<bool>(authState.isSignedIn),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (authState.isSignedIn)
+                      Row(
+                        children: [
+                          YtmArtwork(
+                            artworkUrl: creds?.avatarUrl,
+                            size: 52,
+                            borderRadius: BorderRadius.circular(26),
+                            fallbackIcon: Icons.person_rounded,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  creds?.accountName?.isNotEmpty == true
+                                      ? creds!.accountName!
+                                      : 'YouTube Music 連携済み',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                if (creds?.accountHandle?.isNotEmpty == true)
+                                  Text(
+                                    creds!.accountHandle!,
+                                    style: const TextStyle(
+                                      color: Colors.white60,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                if (creds?.isServerManaged == true)
+                                  Container(
+                                    margin: const EdgeInsets.only(top: 4),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF4ADE80)
+                                          .withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Text(
+                                      'PC サーバ連携中',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF4ADE80),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      const Text(
+                        'ログインするとライブラリ・いいね済み楽曲・高評価操作を YouTube Music と同期できます。',
+                        style: TextStyle(fontSize: 12.5, color: Colors.white70),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: () => context.push('/auth/login'),
+                            icon: const Icon(Icons.login_rounded, size: 18),
+                            label: const Text('Google でログイン'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () =>
+                                unawaited(_showCookieSheet(context, ref)),
+                            icon: const Icon(Icons.key_rounded, size: 18),
+                            label: const Text('Cookie を貼り付け'),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (authState.errorMessage != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        authState.errorMessage!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFFF87171),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showCookieSheet(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final rawCookie = await showStackedSheet<String>(
+      context,
+      builder: (_) => const _CookieSignInSheet(),
+    );
+    if (rawCookie == null || rawCookie.isEmpty || !context.mounted) return;
+
+    if (YtmAuthCredentials.parseFromCookieHeader(rawCookie) == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('SAPISID / __Secure-3PAPISID が見つかりません')),
+      );
+      return;
+    }
+    final ok = await ref
+        .read(authControllerProvider.notifier)
+        .signInWithCookieHeader(rawCookie);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'YouTube Music アカウントと連携しました'
+              : (ref.read(authControllerProvider).errorMessage ??
+                    'サインインに失敗しました'),
+        ),
+      ),
+    );
+  }
+}
+
+class _CookieSignInSheet extends StatefulWidget {
+  const _CookieSignInSheet();
+
+  @override
+  State<_CookieSignInSheet> createState() => _CookieSignInSheetState();
+}
+
+class _CookieSignInSheetState extends State<_CookieSignInSheet> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StackedSheetPage(
+      key: const Key('cookie_sign_in_sheet'),
+      title: 'Cookie ヘッダでサインイン',
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('cookie_sign_in_confirm_btn'),
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('サインイン'),
+        ),
+      ],
+      children: [
+        const Text(
+          'YouTube Music のリクエストに含まれる Cookie 文字列（SAPISID または __Secure-3PAPISID を含む値）を貼り付けてください。端末内のみに保存されます。',
+          style: TextStyle(fontSize: 12.5, color: Colors.white70),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('cookie_sign_in_field'),
+          controller: _controller,
+          // 秘密情報なので伏せ字にする（伏せ字の入力欄は 1 行のみ）
+          obscureText: true,
+          decoration: const InputDecoration(
+            hintText: 'SAPISID=...; SID=...;',
+            border: OutlineInputBorder(),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 設定トップ
+// ---------------------------------------------------------------------------
+
+class SettingsTopPage extends StatelessWidget {
+  const SettingsTopPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    SettingsTile category({
+      required String keyName,
+      required IconData icon,
+      required String title,
+      required WidgetBuilder page,
+    }) {
+      return SettingsTile(
+        key: Key(keyName),
+        leadingIcon: icon,
+        title: title,
+        showChevron: true,
+        onTap: () => _pushSheetPage(context, page),
+      );
+    }
+
+    return _SheetPage(
+      pageKey: const Key('settings_top_page'),
+      title: '設定',
+      children: [
+        SettingsGroup(
+          children: [
+            category(
+              keyName: 'settings_category_lyrics',
+              icon: Icons.lyrics_outlined,
+              title: '歌詞と対訳',
+              page: (_) => const LyricsSettingsPage(),
+            ),
+            category(
+              keyName: 'settings_category_display',
+              icon: Icons.tune_rounded,
+              title: '表示とパフォーマンス',
+              page: (_) => const DisplaySettingsPage(),
+            ),
+            category(
+              keyName: 'settings_category_storage',
+              icon: Icons.sd_storage_outlined,
+              title: 'ストレージ',
+              page: (_) => const StorageSettingsPage(),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          children: [
+            category(
+              keyName: 'settings_category_unison',
+              icon: Icons.key_outlined,
+              title: 'Unison / BetterLyrics',
+              page: (_) => const UnisonSettingsPage(),
+            ),
+            category(
+              keyName: 'settings_category_about',
+              icon: Icons.info_outline_rounded,
+              title: 'Kotone について',
+              page: (_) => const AboutSettingsPage(),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 歌詞と対訳
+// ---------------------------------------------------------------------------
+
+class LyricsSettingsPage extends ConsumerWidget {
+  const LyricsSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(lyricsSettingsProvider);
+    final notifier = ref.read(lyricsSettingsProvider.notifier);
+    void refreshLyrics() => unawaited(
+      ref
+          .read(playerControllerProvider.notifier)
+          .refreshCurrentLyricsEnhancement(),
+    );
+
+    return _SheetPage(
+      pageKey: const Key('settings_lyrics_page'),
+      title: '歌詞と対訳',
+      children: [
+        SettingsGroup(
+          header: '優先する歌詞対訳の言語',
+          footer: '自動翻訳は使わず、歌詞に付属する対訳を採用します（複数言語がある場合は選択言語を優先）。',
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final lang in TranslationTargetLanguage.values)
+                    ChoiceChip(
+                      label: Text(lang.label),
+                      selected: settings.targetLanguage == lang,
+                      onSelected: (selected) async {
+                        if (!selected) return;
+                        await notifier.setTargetLanguage(lang);
+                        refreshLyrics();
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          children: [
+            SettingsSwitchTile(
+              title: '自動ローマ字・音訳を有効化',
+              subtitle: '日本語かな変換と外国語発音ガイドを補完します',
+              value: settings.autoTransliterate,
+              onChanged: (_) {
+                notifier.toggleAutoTransliterate();
+                refreshLyrics();
+              },
+            ),
+            SettingsSwitchTile(
+              title: '対訳を表示',
+              subtitle: '歌詞データに付属する対訳を表示します',
+              value: settings.showTranslation,
+              onChanged: (_) => notifier.toggleTranslation(),
+            ),
+            SettingsSwitchTile(
+              title: '読み仮名・ローマ字を表示',
+              value: settings.showTransliteration,
+              onChanged: (_) => notifier.toggleTransliteration(),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 表示とパフォーマンス
+// ---------------------------------------------------------------------------
+
+class DisplaySettingsPage extends ConsumerWidget {
+  const DisplaySettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(lyricsSettingsProvider);
+    final notifier = ref.read(lyricsSettingsProvider.notifier);
+    // 折りたたみの開閉で端末初期値が変わったら説明文も追従させる
+    MediaQuery.sizeOf(context);
+    final deviceDefault = AppLayout.deviceDefaultLandscape();
+    return _SheetPage(
+      pageKey: const Key('settings_display_page'),
+      title: '表示とパフォーマンス',
+      children: [
+        SettingsGroup(
+          children: [
+            SettingsSwitchTile(
+              title: '省電力モード',
+              subtitle: '背景ぼかし・グロー演出を軽量化します',
+              value: settings.lowPowerMode,
+              onChanged: (_) => notifier.toggleLowPowerMode(),
+            ),
+            SettingsSwitchTile(
+              key: const Key('settings_landscape_layout_switch'),
+              title: '横画面レイアウト',
+              subtitle:
+                  '横向きのときにワイドレイアウトを使います'
+                  '（この端末の初期値: ${deviceDefault ? 'オン' : 'オフ'}）',
+              value: AppLayout.effectiveLandscape(
+                settings,
+                deviceDefaultLandscape: deviceDefault,
+              ),
+              onChanged: notifier.setLandscapeLayout,
+            ),
+            SettingsSwitchTile(
+              title: 'フレームタイミング計測（FPS / UI / GPU）',
+              subtitle: '画面上部に直近 30 フレームの描画負荷を表示します',
+              value: settings.showPerformanceOverlay,
+              onChanged: (_) => notifier.togglePerformanceOverlay(),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ストレージ・ダウンロード
+// ---------------------------------------------------------------------------
+
+class StorageSettingsPage extends ConsumerStatefulWidget {
+  const StorageSettingsPage({super.key});
+
+  @override
+  ConsumerState<StorageSettingsPage> createState() =>
+      _StorageSettingsPageState();
+}
+
+class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
+  int _cachedCount = 0;
+  bool _clearingCache = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshCacheCount());
+  }
+
+  Future<void> _refreshCacheCount() async {
+    final count = await ref.read(lyricsCacheStoreProvider).count();
+    if (mounted) setState(() => _cachedCount = count);
+  }
+
+  Future<void> _clearCaches() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      await ref.read(lyricsRepositoryProvider).clearAllCaches();
+      await ref.read(lyricsTranslationServiceProvider).clearCache();
+      await _refreshCacheCount();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('歌詞・翻訳キャッシュを消去しました')));
+      }
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _SheetPage(
+      pageKey: const Key('settings_storage_page'),
+      title: 'ストレージ',
+      children: [
+        SettingsGroup(
+          header: '端末内歌詞キャッシュ',
+          children: [
+            SettingsTile(
+              title: '保存済み: $_cachedCount 曲',
+              subtitle: '最大 60 曲を保持します（古いものから入れ替え）',
+              trailing: OutlinedButton(
+                key: const Key('settings_clear_cache_btn'),
+                onPressed: _clearingCache ? null : _clearCaches,
+                child: _clearingCache
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('消去'),
+              ),
+            ),
+          ],
+        ),
+        const _DownloadsGroup(),
+      ],
+    );
+  }
+}
+
+/// アカウントから開くダウンロード詳細。ストレージのダウンロード欄と同じ部品を使う。
+class DownloadsSettingsPage extends StatelessWidget {
+  const DownloadsSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const _SheetPage(
+      pageKey: Key('settings_downloads_page'),
+      title: 'ダウンロード',
+      children: [_DownloadsGroup()],
+    );
+  }
+}
+
+class _DownloadsGroup extends ConsumerStatefulWidget {
+  const _DownloadsGroup();
+
+  @override
+  ConsumerState<_DownloadsGroup> createState() => _DownloadsGroupState();
+}
+
+class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
+  bool _clearing = false;
+
+  Future<void> _clearDownloads() async {
+    if (_clearing) return;
+    final ok = await _confirm(
+      context,
+      title: 'ダウンロードをすべて削除',
+      message: 'オフライン保存した曲をすべて端末から削除します。この操作は取り消せません。',
+      confirmLabel: 'すべて削除',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _clearing = true);
+    try {
+      await ref.read(downloadControllerProvider.notifier).clearAllDownloads();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('オフラインダウンロードをすべて削除しました')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('オフラインダウンロードの削除に失敗しました: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final downloads = ref.watch(downloadControllerProvider);
+    return SettingsGroup(
+      header: 'オフラインダウンロード',
+      footer: 'ダウンロードした曲は、通信がなくても再生できます。',
+      children: [
+        SettingsTile(
+          title: '保存済み: ${downloads.count} 曲（${downloads.formattedTotalSize}）',
+          trailing: OutlinedButton(
+            key: const Key('settings_clear_downloads_btn'),
+            onPressed: (_clearing || downloads.count == 0)
+                ? null
+                : _clearDownloads,
+            child: _clearing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('すべて削除'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Unison / BetterLyrics
+// ---------------------------------------------------------------------------
+
+class UnisonSettingsPage extends ConsumerWidget {
+  const UnisonSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final unisonState = ref.watch(unisonCommunityProvider);
+    return _SheetPage(
+      pageKey: const Key('settings_unison_page'),
+      title: 'Unison / BetterLyrics',
+      children: [
+        SettingsGroup(
+          footer: 'Unison 歌詞への投票・歌詞リクエスト・問題報告に使う匿名 ECDSA P-256 鍵ペアです。BetterLyrics ブラウザ拡張と JSON 形式で相互に引き継げます。',
+          children: [
+            SettingsTile(
+              title: '現在の Key ID',
+              trailing: unisonState.keyId == null
+                  ? null
+                  : _UnisonKeyBadge(registered: unisonState.isKeyRegistered),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  unisonState.shortKeyId ?? '未生成（初回投票・リクエスト・エクスポート時に自動作成）',
+                  key: const Key('settings_unison_key_id_text'),
+                  style: TextStyle(
+                    fontFamily: unisonState.shortKeyId != null
+                        ? 'monospace'
+                        : null,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          children: [
+            SettingsTile(
+              key: const Key('settings_unison_export_btn'),
+              leadingIcon: Icons.upload_file_rounded,
+              title: 'ID をエクスポート',
+              showChevron: true,
+              onTap: unisonState.isLoadingIdentity
+                  ? null
+                  : () => unawaited(_exportIdentity(context, ref)),
+            ),
+            SettingsTile(
+              key: const Key('settings_unison_import_btn'),
+              leadingIcon: Icons.download_rounded,
+              title: 'ID をインポート',
+              showChevron: true,
+              onTap: unisonState.isLoadingIdentity
+                  ? null
+                  : () => unawaited(_importIdentity(context, ref)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _exportIdentity(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final exportedJson = await ref
+          .read(unisonCommunityProvider.notifier)
+          .exportIdentityJson();
+      if (!context.mounted) return;
+      final copied = await showStackedSheet<bool>(
+        context,
+        builder: (sheetContext) => StackedSheetPage(
+          key: const Key('unison_export_sheet'),
+          title: 'BetterLyrics / Unison ID エクスポート',
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(sheetContext).pop(false),
+              child: const Text('閉じる'),
+            ),
+            FilledButton.icon(
+              key: const Key('settings_unison_copy_json_btn'),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: exportedJson));
+                if (sheetContext.mounted) {
+                  Navigator.of(sheetContext).pop(true);
+                }
+              },
+              icon: const Icon(Icons.copy_rounded, size: 16),
+              label: const Text('コピー'),
+            ),
+          ],
+          children: [
+            const Text(
+              'BetterLyrics ブラウザ拡張と互換性のある JSON です。秘密鍵が含まれるため、第三者には共有しないでください。',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFFFBBF24)),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              constraints: const BoxConstraints(maxHeight: 220),
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  exportedJson,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                    color: Colors.white70,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (copied == true) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Unison ID（JSON）をクリップボードにコピーしました')),
+        );
+      }
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unison ID のエクスポートに失敗しました: $e')),
+      );
+    }
+  }
+
+  Future<void> _importIdentity(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final rawJson = await showStackedSheet<String>(
+      context,
+      builder: (_) => const _UnisonImportSheet(),
+    );
+    if (rawJson == null || rawJson.isEmpty) return;
+    try {
+      final newKeyId = await ref
+          .read(unisonCommunityProvider.notifier)
+          .importIdentityJson(rawJson);
+      final shortId = newKeyId.length > 16
+          ? '${newKeyId.substring(0, 8)}…${newKeyId.substring(newKeyId.length - 8)}'
+          : newKeyId;
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unison ID（$shortId）をインポートしました')),
+      );
+    } on FormatException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unison ID のインポートに失敗しました: $e')),
+      );
+    }
+  }
+}
+
+class _UnisonKeyBadge extends StatelessWidget {
+  const _UnisonKeyBadge({required this.registered});
+
+  final bool registered;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = registered
+        ? const Color(0xFF4ADE80)
+        : const Color(0xFF93C5FD);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        registered ? 'Unison 登録済み' : 'ローカル作成済み',
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _UnisonImportSheet extends StatefulWidget {
+  const _UnisonImportSheet();
+
+  @override
+  State<_UnisonImportSheet> createState() => _UnisonImportSheetState();
+}
+
+class _UnisonImportSheetState extends State<_UnisonImportSheet> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StackedSheetPage(
+      key: const Key('unison_import_sheet'),
+      title: 'BetterLyrics / Unison ID インポート',
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('settings_unison_import_confirm_btn'),
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('インポート'),
+        ),
+      ],
+      children: [
+        const Text(
+          'BetterLyrics 拡張機能または別端末からエクスポートした Identity JSON（version: 1）を貼り付けてください。現在の端末 ID は上書きされます。',
+          style: TextStyle(fontSize: 12.5, color: Colors.white70),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('settings_unison_import_field'),
+          controller: _controller,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            hintText: '{"version": 1, "keyId": "...", ...}',
+            border: OutlineInputBorder(),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Kotone について
+// ---------------------------------------------------------------------------
+
+class AboutSettingsPage extends StatelessWidget {
+  const AboutSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return _SheetPage(
+      pageKey: const Key('settings_about_page'),
+      title: 'Kotone について',
+      children: [
+        const SettingsGroup(
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _VersionLine(),
+              ),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          header: 'ライセンス・帰属表示',
+          footer: '最優先歌詞プロバイダとして利用する Unison には Unison Community License が適用されます（個人利用・非営利・OSS 限定）。歌詞表示画面の末尾に Unison および投稿キュレーターのクレジットを表示しています。',
+          children: [
+            const SettingsTile(
+              title: 'Kotone は MIT License の下で開発されているオープンソース・クライアントです。',
+            ),
+            SettingsTile(
+              title: 'Unison を開く',
+              accent: true,
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 18,
+                color: Colors.white.withValues(alpha: 0.45),
+              ),
+              onTap: () =>
+                  unawaited(_openExternal('https://unison.betterlyrics.org/')),
+            ),
+            SettingsTile(
+              title: '更新履歴',
+              accent: true,
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 18,
+                color: Colors.white.withValues(alpha: 0.45),
+              ),
+              onTap: () => unawaited(_openExternal(changelogUrl)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 共通
+// ---------------------------------------------------------------------------
+
+/// バージョン表示行。取得できない場合は何も出さない。
+class _VersionLine extends ConsumerWidget {
+  const _VersionLine();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(packageInfoProvider).value;
+    if (info == null) return const SizedBox.shrink();
+    return Text(
+      'Kotone バージョン ${info.version} (beta)',
+      key: const Key('settings_version_line'),
+      style: const TextStyle(fontSize: 12.5, color: Colors.white60),
+    );
+  }
+}
+
+Future<void> _openExternal(String url) async {
+  final uri = Uri.tryParse(url);
+  if (uri != null) {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+}
+
+/// 確認用の重ねシート。確定なら true。
+Future<bool> _confirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  bool destructive = false,
+}) async {
+  final result = await showStackedSheet<bool>(
+    context,
+    builder: (sheetContext) => StackedSheetPage(
+      key: const Key('confirm_sheet'),
+      title: title,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(sheetContext).pop(false),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('sheet_confirm_btn'),
+          style: destructive
+              ? FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFE11D48),
+                  foregroundColor: Colors.white,
+                )
+              : null,
+          onPressed: () => Navigator.of(sheetContext).pop(true),
+          child: Text(confirmLabel),
+        ),
+      ],
+      children: [
+        Text(
+          message,
+          style: const TextStyle(fontSize: 13.5, color: Colors.white70),
+        ),
+      ],
+    ),
+  );
+  return result ?? false;
+}

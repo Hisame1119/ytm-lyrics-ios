@@ -31,6 +31,8 @@ class LyricsSettingsState {
     this.targetLanguage = TranslationTargetLanguage.ja,
     this.autoTransliterate = true,
     this.showPerformanceOverlay = false,
+    this.landscapeLayout,
+    this.prefsLoaded = false,
   });
 
   final bool showTranslation;
@@ -42,6 +44,14 @@ class LyricsSettingsState {
   final bool autoTransliterate;
   final bool showPerformanceOverlay;
 
+  /// 横画面レイアウトの保存値。`null` は端末の初期値に従う。
+  final bool? landscapeLayout;
+
+  /// 保存値の読み込みが済んだかどうか。向きの固定はこれが true になってから行う。
+  final bool prefsLoaded;
+
+  static const Object _unset = Object();
+
   LyricsSettingsState copyWith({
     bool? showTranslation,
     bool? showTransliteration,
@@ -51,6 +61,8 @@ class LyricsSettingsState {
     TranslationTargetLanguage? targetLanguage,
     bool? autoTransliterate,
     bool? showPerformanceOverlay,
+    Object? landscapeLayout = _unset,
+    bool? prefsLoaded,
   }) {
     return LyricsSettingsState(
       showTranslation: showTranslation ?? this.showTranslation,
@@ -62,6 +74,10 @@ class LyricsSettingsState {
       autoTransliterate: autoTransliterate ?? this.autoTransliterate,
       showPerformanceOverlay:
           showPerformanceOverlay ?? this.showPerformanceOverlay,
+      landscapeLayout: identical(landscapeLayout, _unset)
+          ? this.landscapeLayout
+          : landscapeLayout as bool?,
+      prefsLoaded: prefsLoaded ?? this.prefsLoaded,
     );
   }
 
@@ -77,7 +93,9 @@ class LyricsSettingsState {
           activeTrackKey == other.activeTrackKey &&
           targetLanguage == other.targetLanguage &&
           autoTransliterate == other.autoTransliterate &&
-          showPerformanceOverlay == other.showPerformanceOverlay;
+          showPerformanceOverlay == other.showPerformanceOverlay &&
+          landscapeLayout == other.landscapeLayout &&
+          prefsLoaded == other.prefsLoaded;
 
   @override
   int get hashCode => Object.hash(
@@ -89,6 +107,8 @@ class LyricsSettingsState {
     targetLanguage,
     autoTransliterate,
     showPerformanceOverlay,
+    landscapeLayout,
+    prefsLoaded,
   );
 }
 
@@ -99,6 +119,7 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   static const String _targetLangKey = 'lyrics_pref_target_lang_v1';
   static const String _autoTranslitKey = 'lyrics_pref_auto_translit_v1';
   static const String _perfOverlayKey = 'lyrics_pref_perf_overlay_v1';
+  static const String _landscapeLayoutKey = 'lyrics_pref_landscape_layout_v1';
 
   @override
   LyricsSettingsState build() {
@@ -125,8 +146,16 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
             prefs.getBool(_autoTranslitKey) ?? state.autoTransliterate,
         showPerformanceOverlay:
             prefs.getBool(_perfOverlayKey) ?? state.showPerformanceOverlay,
+        // 読み込み前に切り替えられていたら、その値を優先する
+        landscapeLayout:
+            state.landscapeLayout ?? prefs.getBool(_landscapeLayoutKey),
+        prefsLoaded: true,
       );
-    } catch (_) {}
+    } catch (_) {
+      if (ref.mounted) {
+        state = state.copyWith(prefsLoaded: true);
+      }
+    }
   }
 
   Future<void> _saveBool(String key, bool value) async {
@@ -173,6 +202,12 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     final next = !state.showPerformanceOverlay;
     state = state.copyWith(showPerformanceOverlay: next);
     unawaited(_saveBool(_perfOverlayKey, next));
+  }
+
+  void setLandscapeLayout(bool value) {
+    if (state.landscapeLayout == value) return;
+    state = state.copyWith(landscapeLayout: value);
+    unawaited(_saveBool(_landscapeLayoutKey, value));
   }
 
   Future<void> loadOffsetForTrack(String trackKey) async {

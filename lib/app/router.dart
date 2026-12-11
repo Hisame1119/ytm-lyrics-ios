@@ -4,10 +4,13 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/auth/presentation/screens/ytm_webview_login_screen.dart';
+import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/lyrics/presentation/screens/lyrics_playground_screen.dart';
 import '../features/player/presentation/widgets/player_overlay_host.dart';
-import '../features/settings/presentation/screens/settings_screen.dart';
+import '../features/settings/presentation/sheet/account_sheet.dart';
+import '../features/settings/presentation/sheet/sheet_route.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'app_layout.dart';
 import 'app_shell.dart';
 
 /// ルートナビゲータのキー。アップデートポップアップなど、
@@ -33,7 +36,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           _KeyboardDismissNavigatorObserver(),
         ],
         builder: (context, state, child) {
-          return PlayerOverlayHost(location: state.uri.path, child: child);
+          // アカウントシートが開いている間、プレイヤーを含むアプリ全体を奥へ縮める。
+          // 横画面レイアウトがオフで向きを固定できない横長画面では、
+          // ナビ・ミニプレイヤー・全画面プレイヤーを含む全体を中央寄せする
+          return _CenteredPortraitHost(
+            child: SheetBackdropScaler(
+              child: PlayerOverlayHost(location: state.uri.path, child: child),
+            ),
+          );
         },
         routes: [
           GoRoute(
@@ -67,11 +77,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               child: const _PlaygroundRouteScreen(),
             ),
           ),
+          // 旧設定画面へのリンク用。ホームへ置き換えてから設定シートを開く
           GoRoute(
             path: '/settings',
-            pageBuilder: (context, state) => CupertinoPage<void>(
+            pageBuilder: (context, state) => NoTransitionPage<void>(
               key: state.pageKey,
-              child: const SettingsScreen(),
+              child: const _SettingsSheetLauncher(),
             ),
           ),
         ],
@@ -111,6 +122,36 @@ Page<void> _buildMainTabsPage(int targetTabIndex) {
   );
 }
 
+/// `/settings` を開いたとき、最初のフレームの後にホームへ置き換えて設定シートを開く。
+/// `redirect` の中で状態を変えないため、ここで行う。
+class _SettingsSheetLauncher extends ConsumerStatefulWidget {
+  const _SettingsSheetLauncher();
+
+  @override
+  ConsumerState<_SettingsSheetLauncher> createState() =>
+      _SettingsSheetLauncherState();
+}
+
+class _SettingsSheetLauncherState
+    extends ConsumerState<_SettingsSheetLauncher> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rootContext = ref.read(rootNavigatorKeyProvider).currentContext;
+      GoRouter.of(context).go('/home');
+      if (rootContext != null && rootContext.mounted) {
+        showAccountSheet(rootContext, openSettings: true);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      const ColoredBox(color: Color(0xFF030306));
+}
+
 class _KeyboardDismissNavigatorObserver extends NavigatorObserver {
   void _unfocus() {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -143,6 +184,62 @@ class _PlaygroundRouteScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('歌詞プレイグラウンド')),
       body: const LyricsPlaygroundScreen(),
+    );
+  }
+}
+
+/// 横画面レイアウトがオフで、向きを固定できない環境（Web・デスクトップの窓・
+/// iPad の分割表示）で横長になったとき、縦レイアウトを最大幅 600dp で
+/// 中央に置く。左右の余白は背景色で埋める。
+class _CenteredPortraitHost extends ConsumerStatefulWidget {
+  const _CenteredPortraitHost({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_CenteredPortraitHost> createState() =>
+      _CenteredPortraitHostState();
+}
+
+class _CenteredPortraitHostState extends ConsumerState<_CenteredPortraitHost> {
+  bool _wasCentered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(lyricsSettingsProvider);
+    final windowSize = MediaQuery.sizeOf(context);
+    final shouldCenter = AppLayout.shouldCenterPortrait(
+      windowSize: windowSize,
+      settings: settings,
+      canLockOrientation: AppLayout.canLockOrientation(windowSize: windowSize),
+    );
+    final targetWidth = shouldCenter
+        ? AppLayout.centeredPortraitMaxWidth
+        : windowSize.width;
+    // 中央寄せの出入りだけアニメーションし、窓のリサイズには即追従する
+    final animate = shouldCenter || _wasCentered;
+    if (_wasCentered != shouldCenter) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _wasCentered = shouldCenter;
+      });
+    }
+    return ColoredBox(
+      color: const Color(0xFF030306),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: targetWidth),
+        duration: animate ? const Duration(milliseconds: 240) : Duration.zero,
+        curve: Curves.easeOutCubic,
+        builder: (context, maxWidth, child) {
+          return Center(
+            child: ConstrainedBox(
+              key: const Key('centered_portrait_container'),
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: child,
+            ),
+          );
+        },
+        child: widget.child,
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/update/presentation/widgets/update_check_host.dart';
 import 'frame_timing_overlay.dart';
+import 'orientation_policy_host.dart';
 import 'router.dart';
 
 ThemeData buildYtmDarkTheme() {
@@ -38,8 +39,10 @@ class YtmLyricsApp extends ConsumerWidget {
       darkTheme: buildYtmDarkTheme(),
       routerConfig: router,
       builder: (context, child) {
-        return UpdateCheckHost(
-          child: Stack(children: [?child, const FrameTimingOverlay()]),
+        return OrientationPolicyHost(
+          child: UpdateCheckHost(
+            child: Stack(children: [?child, const FrameTimingOverlay()]),
+          ),
         );
       },
     );

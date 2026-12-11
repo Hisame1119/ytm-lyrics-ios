@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../settings/presentation/sheet/account_sheet.dart';
 import 'ytm_artwork.dart';
 
 /// アカウントアイコン（設定・アカウント画面導線・ホーム／検索／ライブラリ共通）。
@@ -28,7 +30,7 @@ class AccountSettingsButton extends ConsumerWidget {
     return IconButton(
       key: const Key('account_avatar_button'),
       tooltip: '設定・アカウント',
-      onPressed: () => context.push('/settings'),
+      onPressed: () => unawaited(showAccountSheet(context)),
       icon: Stack(
         clipBehavior: Clip.none,
         children: [

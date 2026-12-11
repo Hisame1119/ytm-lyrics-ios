@@ -138,5 +138,61 @@ void main() {
       final result = await checker.check(currentBuildNumber: 38);
       expect(result, isNull);
     });
+
+    test('記録の型が壊れていたら削除して通常判定に戻る', () async {
+      SharedPreferences.setMockInitialValues({dismissedBuildKey: 'broken'});
+      final result = await checkerReturning(latest39)
+          .check(currentBuildNumber: 38);
+      expect(result?.buildNumber, 39);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(dismissedBuildKey), isNull);
+    });
+  });
+
+  group('consumeUpdateReport', () {
+    UpdateChecker checker() =>
+        UpdateChecker(dio: Dio(), fetcher: () async => null);
+
+    test('初回インストールでは出さず、現在ビルドを記録する', () async {
+      SharedPreferences.setMockInitialValues({});
+      final result = await checker().consumeUpdateReport(
+        currentBuildNumber: 39,
+      );
+      expect(result, isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(lastSeenBuildKey), 39);
+    });
+
+    test('更新後の初回だけ true で、次回は false', () async {
+      SharedPreferences.setMockInitialValues({lastSeenBuildKey: 38});
+      expect(
+        await checker().consumeUpdateReport(currentBuildNumber: 39),
+        isTrue,
+      );
+      expect(
+        await checker().consumeUpdateReport(currentBuildNumber: 39),
+        isFalse,
+      );
+    });
+
+    test('ダウングレードでは出さず、現在値へ同期する', () async {
+      SharedPreferences.setMockInitialValues({lastSeenBuildKey: 40});
+      expect(
+        await checker().consumeUpdateReport(currentBuildNumber: 39),
+        isFalse,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(lastSeenBuildKey), 39);
+    });
+
+    test('記録の型が壊れていたら初回扱いで現在値を記録する', () async {
+      SharedPreferences.setMockInitialValues({lastSeenBuildKey: 'broken'});
+      expect(
+        await checker().consumeUpdateReport(currentBuildNumber: 39),
+        isFalse,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(lastSeenBuildKey), 39);
+    });
   });
 }

@@ -9,8 +9,14 @@ const String latestVersionUrl = 'https://kotone.hisameria.com/version.json';
 /// ダウンロードボタンで開く配布ページ。
 const String downloadPageUrl = 'https://kotone.hisameria.com/';
 
-/// 閉じたビルド番号を記憶する SharedPreferences キー。
+/// 更新内容の一覧ページ。
+const String changelogUrl = 'https://kotone.hisameria.com/changelog';
+
+/// 「二度と表示しない」を選んだビルド番号を記憶する SharedPreferences キー。
 const String dismissedBuildKey = 'update_dismissed_build';
+
+/// 前回起動時のビルド番号を記憶する SharedPreferences キー。
+const String lastSeenBuildKey = 'update_last_seen_build';
 
 /// `/version.json` の取得処理。テストでは差し替える。
 typedef LatestVersionFetcher = Future<LatestVersion?> Function();
@@ -47,8 +53,18 @@ class UpdateChecker {
       return null;
     }
     if (latest == null) return null;
-    final prefs = await SharedPreferences.getInstance();
-    final dismissed = prefs.getInt(dismissedBuildKey);
+    int? dismissed;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      try {
+        dismissed = prefs.getInt(dismissedBuildKey);
+      } catch (_) {
+        // 型破損した記録は削除して自己修復する。
+        await prefs.remove(dismissedBuildKey);
+      }
+    } catch (_) {
+      return null;
+    }
     final notify = shouldNotifyUpdate(
       currentBuildNumber: currentBuildNumber,
       latestBuildNumber: latest.buildNumber,
@@ -57,9 +73,34 @@ class UpdateChecker {
     return notify ? latest : null;
   }
 
-  /// ポップアップを閉じたビルド番号を記憶する（閉じ方は問わない）。
+  /// 「このバージョンでは二度と表示しない」を選んだビルド番号を記憶する。
   Future<void> recordDismissed(int buildNumber) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(dismissedBuildKey, buildNumber);
+  }
+
+  /// 更新報告ポップアップを出すべきか判定し、現在ビルドを記録する。
+  ///
+  /// ローカル比較のみで完結し、ネットワーク成否に依存しない。
+  /// 前回記録があり現在が大きい場合のみ true。記録は表示前に済ませるため、
+  /// 表示中に終了しても再表示しない。初回インストール（記録なし）と
+  /// ダウングレード時は false で、現在値へ同期するだけ。
+  Future<bool> consumeUpdateReport({required int currentBuildNumber}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      int? lastSeen;
+      try {
+        lastSeen = prefs.getInt(lastSeenBuildKey);
+      } catch (_) {
+        // 型破損した記録は削除して自己修復する（初回扱いになる）。
+        await prefs.remove(lastSeenBuildKey);
+      }
+      if (lastSeen != currentBuildNumber) {
+        await prefs.setInt(lastSeenBuildKey, currentBuildNumber);
+      }
+      return lastSeen != null && currentBuildNumber > lastSeen;
+    } catch (_) {
+      return false;
+    }
   }
 }

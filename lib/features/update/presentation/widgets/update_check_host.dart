@@ -10,7 +10,8 @@ import '../providers/update_providers.dart';
 
 /// 起動時に1回だけ最新版を確認し、新しければポップアップを出すホスト。
 ///
-/// Web 版は再デプロイで常に最新になるため対象外。取得失敗時は沈黙する。
+/// 更新後の初回起動では更新報告を先に表示する。Web 版は再デプロイで
+/// 常に最新になるため対象外。取得失敗時は沈黙する。
 class UpdateCheckHost extends ConsumerStatefulWidget {
   const UpdateCheckHost({required this.child, super.key});
 
@@ -41,21 +42,50 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
       final currentBuild = int.tryParse(info.buildNumber);
       if (currentBuild == null) return;
       final checker = ref.read(updateCheckerProvider);
+
+      // 更新報告はローカル判定のみで、オフラインでも表示する。
+      final showReport = await checker.consumeUpdateReport(
+        currentBuildNumber: currentBuild,
+      );
+      if (showReport) {
+        final context = _navigatorContext();
+        if (context != null && context.mounted) {
+          final viewChangelog = await showDialog<bool>(
+            context: context,
+            builder: (context) => _UpdatedDialog(version: info.version),
+          );
+          if (viewChangelog == true) {
+            // ブラウザ起動に失敗しても新版通知の確認は続ける。
+            try {
+              await launchUrl(
+                Uri.parse(changelogUrl),
+                mode: LaunchMode.externalApplication,
+              );
+            } catch (_) {}
+          }
+        }
+      }
+
       final latest = await checker.check(currentBuildNumber: currentBuild);
       if (latest == null) return;
-      final navigatorContext = ref
-          .read(rootNavigatorKeyProvider)
-          .currentContext;
-      if (navigatorContext == null || !navigatorContext.mounted) return;
+      final context = _navigatorContext();
+      if (context == null || !context.mounted) return;
+      // 背景タップ・戻るボタンでは pop 結果が null になるため、
+      // チェック状態はダイアログ外で保持する。
+      var dontShowAgain = false;
       final download = await showDialog<bool>(
-        context: navigatorContext,
-        builder: (context) => _UpdateDialog(latest: latest),
+        context: context,
+        builder: (context) => _UpdateDialog(
+          latest: latest,
+          onDontShowAgainChanged: (value) => dontShowAgain = value,
+        ),
       );
-      // 閉じ方を問わず、このビルドでは再表示しない。
-      // 記憶に失敗してもダウンロード遷移は止めない。
-      try {
-        await checker.recordDismissed(latest.buildNumber);
-      } catch (_) {}
+      if (dontShowAgain) {
+        // 記憶に失敗してもダウンロード遷移は止めない。
+        try {
+          await checker.recordDismissed(latest.buildNumber);
+        } catch (_) {}
+      }
       if (download == true) {
         await launchUrl(
           Uri.parse(downloadPageUrl),
@@ -67,26 +97,72 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
     }
   }
 
+  BuildContext? _navigatorContext() {
+    final context = ref.read(rootNavigatorKeyProvider).currentContext;
+    if (context == null || !context.mounted) return null;
+    return context;
+  }
+
   @override
   Widget build(BuildContext context) => widget.child;
 }
 
-class _UpdateDialog extends StatelessWidget {
-  const _UpdateDialog({required this.latest});
+class _UpdatedDialog extends StatelessWidget {
+  const _UpdatedDialog({required this.version});
 
-  final LatestVersion latest;
+  final String version;
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: const Color(0xFF17171F),
-      title: const Text('新しいベータ版があります'),
+      title: const Text('アップデートしました'),
+      content: Text(
+        'バージョン $version (beta) にアップデートしました。',
+        style: const TextStyle(fontSize: 13, color: Colors.white70),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('閉じる'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('更新内容を見る'),
+        ),
+      ],
+    );
+  }
+}
+
+class _UpdateDialog extends StatefulWidget {
+  const _UpdateDialog({
+    required this.latest,
+    required this.onDontShowAgainChanged,
+  });
+
+  final LatestVersion latest;
+  final ValueChanged<bool> onDontShowAgainChanged;
+
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  bool _dontShowAgain = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final latest = widget.latest;
+    return AlertDialog(
+      backgroundColor: const Color(0xFF17171F),
+      title: const Text('新しいバージョンがあります'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'バージョン ${latest.version}（ベータ版）が公開されています。',
+            'バージョン ${latest.version} (beta) が公開されています。',
             style: const TextStyle(fontSize: 13, color: Colors.white70),
           ),
           if (latest.commitTitle.isNotEmpty) ...[
@@ -96,6 +172,30 @@ class _UpdateDialog extends StatelessWidget {
               style: const TextStyle(fontSize: 12, color: Colors.white54),
             ),
           ],
+          const SizedBox(height: 12),
+          InkWell(
+            onTap: () => _setDontShowAgain(!_dontShowAgain),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Checkbox(
+                    value: _dontShowAgain,
+                    onChanged: (value) => _setDontShowAgain(value ?? false),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Flexible(
+                  child: Text(
+                    'このバージョンでは二度と表示しない',
+                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
       actions: [
@@ -109,5 +209,10 @@ class _UpdateDialog extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  void _setDontShowAgain(bool value) {
+    setState(() => _dontShowAgain = value);
+    widget.onDontShowAgainChanged(value);
   }
 }

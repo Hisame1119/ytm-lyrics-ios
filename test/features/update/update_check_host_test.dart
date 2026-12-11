@@ -52,31 +52,63 @@ void main() {
   testWidgets('新しいビルドがあるとポップアップが出る', (tester) async {
     await tester.pumpWidget(_harness(fetcher: () async => _latest39));
     await tester.pumpAndSettle();
-    expect(find.text('新しいベータ版があります'), findsOneWidget);
-    expect(find.textContaining('0.1.39'), findsOneWidget);
+    expect(find.text('新しいバージョンがあります'), findsOneWidget);
+    expect(find.textContaining('0.1.39 (beta)'), findsOneWidget);
+    expect(find.text('このバージョンでは二度と表示しない'), findsOneWidget);
     expect(find.text('あとで'), findsOneWidget);
     expect(find.text('ダウンロード'), findsOneWidget);
   });
 
-  testWidgets('バリアタップで閉じてもビルド番号が記憶される', (tester) async {
+  testWidgets('未チェックで閉じると記録されず、次回も表示される', (tester) async {
     await tester.pumpWidget(_harness(fetcher: () async => _latest39));
     await tester.pumpAndSettle();
-    expect(find.text('新しいベータ版があります'), findsOneWidget);
+    await tester.tap(find.text('あとで'));
+    await tester.pumpAndSettle();
+    expect(find.text('新しいバージョンがあります'), findsNothing);
 
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(dismissedBuildKey), isNull);
+
+    // 次回起動相当: ガードを戻して再マウントする。
+    UpdateCheckHost.resetCheckedForTest();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_harness(fetcher: () async => _latest39));
+    await tester.pumpAndSettle();
+    expect(find.text('新しいバージョンがあります'), findsOneWidget);
+  });
+
+  testWidgets('チェックして背景タップで閉じると記録される', (tester) async {
+    await tester.pumpWidget(_harness(fetcher: () async => _latest39));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
-    expect(find.text('新しいベータ版があります'), findsNothing);
+    expect(find.text('新しいバージョンがあります'), findsNothing);
 
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt(dismissedBuildKey), 39);
   });
 
-  testWidgets('取得失敗ではポップアップが出ない', (tester) async {
+  testWidgets('チェックして戻るボタンで閉じても記録される', (tester) async {
+    await tester.pumpWidget(_harness(fetcher: () async => _latest39));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('このバージョンでは二度と表示しない'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('新しいバージョンがあります'), findsNothing);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(dismissedBuildKey), 39);
+  });
+
+  testWidgets('取得失敗では通知ポップアップが出ない', (tester) async {
     await tester.pumpWidget(
       _harness(fetcher: () async => throw Exception('offline')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('新しいベータ版があります'), findsNothing);
+    expect(find.text('新しいバージョンがあります'), findsNothing);
     expect(find.text('home'), findsOneWidget);
   });
 
@@ -91,6 +123,41 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('新しいベータ版があります'), findsNothing);
+    expect(find.text('新しいバージョンがあります'), findsNothing);
+  });
+
+  testWidgets('更新後の初回起動で報告が出て、通知より先に表示される', (tester) async {
+    SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
+    await tester.pumpWidget(_harness(fetcher: () async => _latest39));
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsOneWidget);
+    expect(find.text('バージョン 0.1.38 (beta) にアップデートしました。'), findsOneWidget);
+    expect(find.text('更新内容を見る'), findsOneWidget);
+    expect(find.text('新しいバージョンがあります'), findsNothing);
+
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('新しいバージョンがあります'), findsOneWidget);
+  });
+
+  testWidgets('オフラインでも更新報告だけは表示される', (tester) async {
+    SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
+    await tester.pumpWidget(
+      _harness(fetcher: () async => throw Exception('offline')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('新しいバージョンがあります'), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+  });
+
+  testWidgets('初回インストールでは更新報告が出ない', (tester) async {
+    await tester.pumpWidget(_harness(fetcher: () async => null));
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(lastSeenBuildKey), 38);
   });
 }

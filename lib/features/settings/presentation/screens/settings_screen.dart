@@ -725,7 +725,7 @@ class _VersionLine extends ConsumerWidget {
     final info = ref.watch(packageInfoProvider).value;
     if (info == null) return const SizedBox.shrink();
     return Text(
-      'Kotone バージョン ${info.version}（ベータ版）',
+      'Kotone バージョン ${info.version} (beta)',
       style: const TextStyle(fontSize: 12.5, color: Colors.white70),
     );
   }

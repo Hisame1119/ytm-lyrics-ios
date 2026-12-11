@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_layout.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -199,6 +200,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   late final Ticker _syncTicker;
   late final AnimationController _drawerController;
   late final AnimationController _lyricsModeController;
+  late final AnimationController _layoutFadeController;
   late PageController _drawerPageController;
   late final PlayerOverlayController _overlayController;
   PageController? _artworkPageController;
@@ -216,6 +218,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Timer? _drawerRequestTimer;
   double _drawerDragStartStage = _drawerPeek;
   bool _isWideViewport = false;
+
+  /// フェードスルー中も描画し続ける現在のレイアウト区分と、切替先。
+  AppLayoutClass? _displayedLayout;
+  AppLayoutClass? _pendingLayout;
+
+  /// フェードアウト中、旧レイアウトを旧サイズのまま描くための寸法。
+  Size? _displayedViewportSize;
   bool? _artworkPageIsWide;
   bool _isSyncingArtworkPage = false;
   bool _isSyncingDrawerPage = false;
@@ -247,6 +256,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       duration: const Duration(milliseconds: 340),
       value: _overlayController.showLyrics ? 1.0 : 0.0,
     )..addStatusListener(_onLyricsModeStatusChanged);
+    _layoutFadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      value: 1.0,
+    );
     _drawerPageController = PageController(initialPage: 0);
     _syncTicker = createTicker((_) {
       if (!mounted || _draggingSliderMs != null) return;
@@ -274,12 +288,64 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _syncTicker.dispose();
     _drawerController.dispose();
     _lyricsModeController.dispose();
+    _layoutFadeController.dispose();
     _drawerPageController.dispose();
     _artworkPageController?.dispose();
     _compactHeaderSwipe.dispose();
     _mobileQueueSwipe.dispose();
     _wideQueueSwipe.dispose();
     super.dispose();
+  }
+
+  /// portrait ⇔ wide の切替をフェードスルーで行う。
+  ///
+  /// 今のレイアウトを 120ms でフェードアウトし、差し替えて 180ms で
+  /// フェードインする。新旧を同時に描かないため、アートワークの
+  /// PageController が 2 つの一覧に同時につながることはない。
+  /// キュー／関連シートはフェードアウトの間に閉じ、歌詞のオン・オフと
+  /// 再生状態はそのまま引き継ぐ。
+  Future<void> _runLayoutTransition(AppLayoutClass target) async {
+    if (!mounted || _pendingLayout != target || _displayedLayout == target) {
+      return;
+    }
+    _cancelPendingDrawerRequest();
+    unawaited(_snapDrawerTo(_drawerPeek));
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (disableAnimations) {
+      _layoutFadeController.value = 1.0;
+      setState(() {
+        _displayedLayout = target;
+        _pendingLayout = null;
+        _isWideViewport = target.isWide;
+      });
+      return;
+    }
+    await _layoutFadeController.animateTo(
+      0.0,
+      duration: const Duration(milliseconds: 120),
+      curve: AppMotion.exit,
+    );
+    if (!mounted) return;
+    if (_pendingLayout != target) {
+      // 切替先が戻った場合は今のレイアウトのままフェードインし直す
+      await _layoutFadeController.animateTo(
+        1.0,
+        duration: const Duration(milliseconds: 180),
+        curve: AppMotion.standard,
+      );
+      return;
+    }
+    setState(() {
+      _displayedLayout = target;
+      _pendingLayout = null;
+      _isWideViewport = target.isWide;
+    });
+    await _layoutFadeController.animateTo(
+      1.0,
+      duration: const Duration(milliseconds: 180),
+      curve: AppMotion.standard,
+    );
   }
 
   void _handleTrackSwipe(TrackSwipeDirection direction) {
@@ -1226,153 +1292,207 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 constraints.maxWidth,
                 constraints.maxHeight,
               );
-              final isWide = viewportSize.width >= 840;
+              final windowSize = MediaQuery.sizeOf(context);
+              final targetLayout = AppLayoutClass.resolve(
+                viewportSize,
+                settings,
+                AppLayout.canLockOrientation(windowSize: windowSize),
+              );
+              _displayedLayout ??= targetLayout;
+              if (targetLayout == _displayedLayout) {
+                _pendingLayout = null;
+              } else if (_pendingLayout != targetLayout) {
+                _pendingLayout = targetLayout;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) unawaited(_runLayoutTransition(targetLayout));
+                });
+              }
+              final isWide = _displayedLayout!.isWide;
               _isWideViewport = isWide;
+              if (_pendingLayout == null) {
+                _displayedViewportSize = viewportSize;
+              }
+              // 切替中は旧レイアウトを旧サイズで描き、新しい画面にクリップする
+              // （新サイズで旧レイアウトを描くと部品がはみ出すため）
+              final effectiveViewportSize =
+                  _displayedViewportSize ?? viewportSize;
+              final hinge = AppLayout.verticalHinge(
+                MediaQuery.displayFeaturesOf(context),
+                viewportSize,
+              );
               final drawerTravel = math.max(
-                viewportSize.height - safePadding.top - 64.0,
+                effectiveViewportSize.height - safePadding.top - 64.0,
                 240.0,
               );
 
               return SizedBox.expand(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Positioned.fill(
-                      child: AnimatedBuilder(
-                        animation: _drawerController,
-                        builder: (context, _) {
-                          final drawerFull = _drawerController.value >= 0.95;
-                          return Opacity(
-                            opacity: overlayFade,
-                            child: ColoredBox(
-                              color: const Color(0xFF07070B),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  Positioned.fill(
-                                    child: AmbientBackgroundWidget(
-                                      palette: _fallbackPalette,
-                                      artworkProvider:
-                                          resolveArtworkImageProvider(
-                                            ref.watch(
-                                                  downloadControllerProvider
-                                                      .select(
-                                                        (s) => s
-                                                            .offlineArtworkUrlFor(
-                                                              track.videoId,
-                                                            ),
-                                                      ),
-                                                ) ??
-                                                track.artworkUrl,
+                child: AnimatedBuilder(
+                  animation: _layoutFadeController,
+                  builder: (context, background) {
+                    final layoutFade = _layoutFadeController.value.clamp(
+                      0.0,
+                      1.0,
+                    );
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        background!,
+                        Positioned.fill(
+                          child: ClipRect(
+                            child: OverflowBox(
+                              alignment: Alignment.topCenter,
+                              minWidth: effectiveViewportSize.width,
+                              maxWidth: effectiveViewportSize.width,
+                              minHeight: effectiveViewportSize.height,
+                              maxHeight: effectiveViewportSize.height,
+                              child: SizedBox.fromSize(
+                                size: effectiveViewportSize,
+                                child: isWide
+                                    ? AnimatedBuilder(
+                                        animation: _drawerController,
+                                        builder: (context, safeChild) {
+                                          final drawerProgress =
+                                              _drawerController.value.clamp(
+                                                0.0,
+                                                1.0,
+                                              );
+                                          final chromeOpacity =
+                                              overlayFade *
+                                              layoutFade *
+                                              (1.0 - (drawerProgress / 0.30))
+                                                  .clamp(0.0, 1.0);
+                                          return ExcludeSemantics(
+                                            excluding:
+                                                drawerProgress >= 0.99 ||
+                                                overlayFade <= 0.05,
+                                            child: IgnorePointer(
+                                              ignoring:
+                                                  drawerProgress > 0.05 ||
+                                                  overlayFade <= 0.05,
+                                              child: Opacity(
+                                                opacity: chromeOpacity,
+                                                child: Transform.scale(
+                                                  scale:
+                                                      1.0 -
+                                                      (0.04 * drawerProgress),
+                                                  alignment: Alignment.center,
+                                                  child: safeChild,
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        child: SafeArea(
+                                          bottom: false,
+                                          child: _buildWidePlayerBody(
+                                            context,
+                                            viewportSize: effectiveViewportSize,
+                                            safePadding: safePadding,
+                                            drawerTravel: drawerTravel,
+                                            playerState: playerState,
+                                            settings: settings,
+                                            overlay: overlay,
+                                            track: track,
+                                            showLyrics: showLyrics,
+                                            hinge: hinge,
                                           ),
-                                      lowPowerMode: settings.lowPowerMode,
-                                      paused:
-                                          widget.hideActiveArtwork ||
-                                          drawerFull ||
-                                          overlayFade <= 0.01,
-                                    ),
-                                  ),
-                                  Positioned.fill(
-                                    child: AnimatedContainer(
-                                      duration: AppMotion.page,
-                                      curve: AppMotion.standard,
-                                      color: Colors.black.withValues(
-                                        alpha: showLyrics ? 0.30 : 0.22,
+                                        ),
+                                      )
+                                    : ExcludeSemantics(
+                                        excluding: overlayFade <= 0.05,
+                                        child: IgnorePointer(
+                                          ignoring: overlayFade <= 0.05,
+                                          child: Opacity(
+                                            opacity: overlayFade * layoutFade,
+                                            child: _buildMobilePlayerBody(
+                                              context,
+                                              viewportSize:
+                                                  effectiveViewportSize,
+                                              safePadding: safePadding,
+                                              drawerTravel: drawerTravel,
+                                              playerState: playerState,
+                                              settings: settings,
+                                              overlay: overlay,
+                                              track: track,
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ),
-                                ],
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    Positioned.fill(
-                      child: isWide
-                          ? AnimatedBuilder(
-                              animation: _drawerController,
-                              builder: (context, safeChild) {
-                                final drawerProgress = _drawerController.value
-                                    .clamp(0.0, 1.0);
-                                final chromeOpacity =
-                                    overlayFade *
-                                    (1.0 - (drawerProgress / 0.30)).clamp(
-                                      0.0,
-                                      1.0,
-                                    );
-                                return ExcludeSemantics(
-                                  excluding:
-                                      drawerProgress >= 0.99 ||
-                                      overlayFade <= 0.05,
-                                  child: IgnorePointer(
-                                    ignoring:
-                                        drawerProgress > 0.05 ||
-                                        overlayFade <= 0.05,
-                                    child: Opacity(
-                                      opacity: chromeOpacity,
-                                      child: Transform.scale(
-                                        scale: 1.0 - (0.04 * drawerProgress),
-                                        alignment: Alignment.center,
-                                        child: safeChild,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
-                              child: SafeArea(
-                                bottom: false,
-                                child: _buildWidePlayerBody(
-                                  context,
-                                  viewportSize: viewportSize,
-                                  safePadding: safePadding,
-                                  drawerTravel: drawerTravel,
-                                  playerState: playerState,
-                                  settings: settings,
-                                  overlay: overlay,
-                                  track: track,
-                                  showLyrics: showLyrics,
-                                ),
-                              ),
-                            )
-                          : ExcludeSemantics(
-                              excluding: overlayFade <= 0.05,
-                              child: IgnorePointer(
-                                ignoring: overlayFade <= 0.05,
-                                child: Opacity(
-                                  opacity: overlayFade,
-                                  child: _buildMobilePlayerBody(
-                                    context,
-                                    viewportSize: viewportSize,
-                                    safePadding: safePadding,
-                                    drawerTravel: drawerTravel,
-                                    playerState: playerState,
-                                    settings: settings,
-                                    overlay: overlay,
-                                    track: track,
-                                  ),
-                                ),
-                              ),
-                            ),
-                    ),
-                    if (isWide)
-                      Positioned.fill(
-                        child: Opacity(
-                          opacity: overlayFade,
-                          child: _buildQueueRelatedOverlay(
-                            context,
-                            viewportSize: viewportSize,
-                            safePadding: safePadding,
-                            drawerTravel: drawerTravel,
-                            isWide: true,
-                            overlay: overlay,
-                            playerState: playerState,
-                            settings: settings,
-                            track: track,
                           ),
                         ),
-                      ),
-                  ],
+                        if (isWide)
+                          Positioned.fill(
+                            child: Opacity(
+                              opacity: overlayFade * layoutFade,
+                              child: _buildQueueRelatedOverlay(
+                                context,
+                                viewportSize: effectiveViewportSize,
+                                safePadding: safePadding,
+                                drawerTravel: drawerTravel,
+                                isWide: true,
+                                overlay: overlay,
+                                playerState: playerState,
+                                settings: settings,
+                                track: track,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                  child: Positioned.fill(
+                    child: AnimatedBuilder(
+                      animation: _drawerController,
+                      builder: (context, _) {
+                        final drawerFull = _drawerController.value >= 0.95;
+                        return Opacity(
+                          opacity: overlayFade,
+                          child: ColoredBox(
+                            color: const Color(0xFF07070B),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Positioned.fill(
+                                  child: AmbientBackgroundWidget(
+                                    palette: _fallbackPalette,
+                                    artworkProvider:
+                                        resolveArtworkImageProvider(
+                                          ref.watch(
+                                                downloadControllerProvider
+                                                    .select(
+                                                      (s) => s
+                                                          .offlineArtworkUrlFor(
+                                                            track.videoId,
+                                                          ),
+                                                    ),
+                                              ) ??
+                                              track.artworkUrl,
+                                        ),
+                                    lowPowerMode: settings.lowPowerMode,
+                                    paused:
+                                        widget.hideActiveArtwork ||
+                                        drawerFull ||
+                                        overlayFade <= 0.01,
+                                  ),
+                                ),
+                                Positioned.fill(
+                                  child: AnimatedContainer(
+                                    duration: AppMotion.page,
+                                    curve: AppMotion.standard,
+                                    color: Colors.black.withValues(
+                                      alpha: showLyrics ? 0.30 : 0.22,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 ),
               );
             },
@@ -1392,40 +1512,178 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required PlayerOverlayController overlay,
     required YtmTrack track,
     required bool showLyrics,
+    Rect? hinge,
   }) {
-    final noLyricsArtSize = PlayerArtworkLayout.computeExpandedArtworkSize(
-      viewportSize,
-      isWide: true,
+    final hasErrorBanner = playerState.errorMessage != null;
+    final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
+    // アートワーク寸法はオーバーレイの飛行先と同じ共通計算を使う
+    final noLyricsMetrics = PlayerArtworkLayout.wideMetrics(
+      viewportSize: viewportSize,
+      safePadding: safePadding,
       showLyrics: false,
+      hasErrorBanner: hasErrorBanner,
+      showWebVolumeBar: showWebVolumeBar,
+      hinge: hinge,
     );
-    final lyricsArtSize = PlayerArtworkLayout.computeExpandedArtworkSize(
-      viewportSize,
-      isWide: true,
+    final lyricsMetrics = PlayerArtworkLayout.wideMetrics(
+      viewportSize: viewportSize,
+      safePadding: safePadding,
       showLyrics: true,
+      hasErrorBanner: hasErrorBanner,
+      showWebVolumeBar: showWebVolumeBar,
+      hinge: hinge,
     );
 
     return AnimatedBuilder(
       animation: Listenable.merge([_lyricsModeController, _drawerController]),
       builder: (context, _) {
         final t = _lyricsModeController.value.clamp(0.0, 1.0);
-        final artSize = lerpDouble(noLyricsArtSize, lyricsArtSize, t)!;
+        final artSize = lerpDouble(
+          noLyricsMetrics.artSize,
+          lyricsMetrics.artSize,
+          t,
+        )!;
+        final compact = noLyricsMetrics.compact;
+        final topGap = lerpDouble(
+          noLyricsMetrics.topGap,
+          lyricsMetrics.topGap,
+          t,
+        )!;
+        final titleGap = lerpDouble(
+          noLyricsMetrics.titleGap,
+          lyricsMetrics.titleGap,
+          t,
+        )!;
+        final actionGap = lerpDouble(
+          noLyricsMetrics.actionGap,
+          lyricsMetrics.actionGap,
+          t,
+        )!;
+        final scrubGap = lerpDouble(
+          noLyricsMetrics.scrubGap,
+          lyricsMetrics.scrubGap,
+          t,
+        )!;
+        final volumeGap = lerpDouble(
+          noLyricsMetrics.volumeGap,
+          lyricsMetrics.volumeGap,
+          t,
+        )!;
+        final bottomGap = lerpDouble(
+          noLyricsMetrics.bottomGap,
+          lyricsMetrics.bottomGap,
+          t,
+        )!;
+        final needsScroll =
+            noLyricsMetrics.needsScroll || lyricsMetrics.needsScroll;
         final controlsMaxWidth = lerpDouble(440.0, 400.0, t)!;
         final controlsHPad = lerpDouble(24.0, 20.0, t)!;
 
         return LayoutBuilder(
           builder: (context, wideConstraints) {
             final totalWidth = wideConstraints.maxWidth;
-            final availableFlex = math.max(0.0, totalWidth - 1.0);
-            final leftTargetWidth = availableFlex * 5 / 11;
-            final rightTargetWidth = availableFlex * 6 / 11;
-            final leftWidth = lerpDouble(totalWidth, leftTargetWidth, t)!;
-            final rightSlotTotal = math.max(0.0, totalWidth - leftWidth);
-            final dividerWidth = t > 0.0 ? math.min(1.0, rightSlotTotal) : 0.0;
-            final lyricsSlotWidth = math.max(
-              0.0,
-              rightSlotTotal - dividerWidth,
-            );
+            final double leftWidth;
+            final double rightTargetWidth;
+            final double dividerWidth;
+            final double lyricsSlotWidth;
+            if (hinge != null) {
+              // Surface Duo: 左ペインはヒンジ左端まで、右ペインはヒンジ右端から。
+              // 歌詞オフ時は左画面の中央にプレイヤーを置き、右画面は背景だけにする
+              leftWidth = math.max(0.0, hinge.left - safePadding.left);
+              rightTargetWidth = math.max(
+                0.0,
+                totalWidth - (hinge.right - safePadding.left),
+              );
+              dividerWidth = t > 0.0 ? hinge.width : 0.0;
+              lyricsSlotWidth = rightTargetWidth * t;
+            } else {
+              final availableFlex = math.max(0.0, totalWidth - 1.0);
+              final leftTargetWidth = availableFlex * 5 / 11;
+              rightTargetWidth = availableFlex * 6 / 11;
+              leftWidth = lerpDouble(totalWidth, leftTargetWidth, t)!;
+              final rightSlotTotal = math.max(0.0, totalWidth - leftWidth);
+              dividerWidth = t > 0.0 ? math.min(1.0, rightSlotTotal) : 0.0;
+              lyricsSlotWidth = math.max(0.0, rightSlotTotal - dividerWidth);
+            }
             final lyricsOpacity = ((t - 0.15) / 0.85).clamp(0.0, 1.0);
+
+            final leftPaneColumn = Column(
+              children: [
+                _buildTopHeaderBar(
+                  context,
+                  playerState,
+                  overlay,
+                  track,
+                  showCompactMeta: false,
+                ),
+                SizedBox(height: topGap),
+                _buildSwipeableArtworkCarousel(
+                  playerState: playerState,
+                  artSize: artSize,
+                  borderRadius: 18,
+                  isWide: true,
+                ),
+                _buildAnimatedErrorBanner(
+                  playerState,
+                  maxWidth: controlsMaxWidth,
+                ),
+                const Spacer(),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: controlsMaxWidth),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: controlsHPad),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildTrackTitleRow(
+                          context,
+                          playerState,
+                          track,
+                          centered: true,
+                          compactHeight: compact,
+                        ),
+                        SizedBox(height: titleGap),
+                        _buildBottomActionBar(overlay),
+                        SizedBox(height: actionGap),
+                        _buildScrubBar(context, playerState),
+                        SizedBox(height: scrubGap),
+                        _buildTransportControls(
+                          context,
+                          playerState,
+                          compact: compact,
+                        ),
+                        if (showWebVolumeBar) ...[
+                          SizedBox(height: volumeGap),
+                          _buildWebVolumeBar(
+                            context,
+                            playerState,
+                            keyPrefix: 'player',
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                SizedBox(height: safePadding.bottom + bottomGap),
+              ],
+            );
+
+            // 下限 96dp のアートワークでも収まらないときだけ左ペインをスクロール可能にする
+            final leftPane = needsScroll
+                ? SingleChildScrollView(
+                    key: const Key('wide_player_left_pane_scroll'),
+                    child: SizedBox(
+                      height: math.max(
+                        wideConstraints.maxHeight,
+                        math.max(
+                          noLyricsMetrics.totalHeight,
+                          lyricsMetrics.totalHeight,
+                        ),
+                      ),
+                      child: leftPaneColumn,
+                    ),
+                  )
+                : leftPaneColumn;
 
             return Row(
               children: [
@@ -1455,84 +1713,26 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       drawerTravel: drawerTravel,
                       isWide: true,
                     ),
-                    child: Column(
-                      children: [
-                        _buildTopHeaderBar(
-                          context,
-                          playerState,
-                          overlay,
-                          track,
-                          showCompactMeta: false,
-                        ),
-                        SizedBox(height: lerpDouble(16.0, 20.0, t)!),
-                        _buildSwipeableArtworkCarousel(
-                          playerState: playerState,
-                          artSize: artSize,
-                          borderRadius: 18,
-                          isWide: true,
-                        ),
-                        _buildAnimatedErrorBanner(
-                          playerState,
-                          maxWidth: controlsMaxWidth,
-                        ),
-                        const Spacer(),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: controlsMaxWidth,
-                          ),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: controlsHPad,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _buildTrackTitleRow(
-                                  context,
-                                  playerState,
-                                  track,
-                                  centered: true,
-                                ),
-                                SizedBox(height: lerpDouble(10.0, 6.0, t)!),
-                                _buildBottomActionBar(overlay),
-                                SizedBox(height: lerpDouble(10.0, 6.0, t)!),
-                                _buildScrubBar(context, playerState),
-                                SizedBox(height: lerpDouble(6.0, 0.0, t)!),
-                                _buildTransportControls(context, playerState),
-                                if (FullScreenPlayerScreen
-                                    .showWebVolumeBar) ...[
-                                  SizedBox(height: lerpDouble(10.0, 6.0, t)!),
-                                  _buildWebVolumeBar(
-                                    context,
-                                    playerState,
-                                    keyPrefix: 'player',
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                        SizedBox(
-                          height:
-                              safePadding.bottom + lerpDouble(10.0, 8.0, t)!,
-                        ),
-                      ],
-                    ),
+                    child: leftPane,
                   ),
                 ),
                 if (t > 0.0) ...[
                   if (dividerWidth > 0)
-                    Opacity(
-                      opacity: t,
-                      child: Container(
-                        width: dividerWidth,
-                        margin: EdgeInsets.only(
-                          top: 16,
-                          bottom: safePadding.bottom + 16,
+                    if (hinge != null)
+                      // ヒンジの幅の分は何も置かず背景だけにする
+                      SizedBox(width: dividerWidth)
+                    else
+                      Opacity(
+                        opacity: t,
+                        child: Container(
+                          width: dividerWidth,
+                          margin: EdgeInsets.only(
+                            top: 16,
+                            bottom: safePadding.bottom + 16,
+                          ),
+                          color: Colors.white.withValues(alpha: 0.12),
                         ),
-                        color: Colors.white.withValues(alpha: 0.12),
                       ),
-                    ),
                   SizedBox(
                     width: lyricsSlotWidth,
                     height: wideConstraints.maxHeight,
@@ -3348,6 +3548,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     PlayerQueueState playerState,
     YtmTrack track, {
     required bool centered,
+    bool compactHeight = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final subtitle = [
@@ -3372,7 +3573,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               children: [
                 Text(
                   track.title,
-                  maxLines: 2,
+                  maxLines: compactHeight ? 1 : 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: centered ? TextAlign.center : TextAlign.start,
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(

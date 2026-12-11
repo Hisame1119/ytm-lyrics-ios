@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_layout.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -662,8 +663,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         ),
         LayoutBuilder(
           builder: (context, constraints) {
-            final crossAxisCount = constraints.maxWidth >= 640 ? 4 : 2;
-            const spacing = 10.0;
+            final crossAxisCount = AppLayout.gridColumns(constraints.maxWidth);
+            const spacing = 12.0;
             const cardHeight = 66.0;
             final rows =
                 (visibleCategories.length + crossAxisCount - 1) ~/

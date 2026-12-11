@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_layout.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -732,7 +733,7 @@ class _LibraryArtworkGrid extends StatelessWidget {
     return LayoutBuilder(
       key: const Key('library_grid_view'),
       builder: (context, constraints) {
-        final crossAxisCount = constraints.maxWidth >= 640 ? 4 : 2;
+        final crossAxisCount = AppLayout.gridColumns(constraints.maxWidth);
         const spacing = 12.0;
         final tileWidth =
             (constraints.maxWidth - 32 - spacing * (crossAxisCount - 1)) /

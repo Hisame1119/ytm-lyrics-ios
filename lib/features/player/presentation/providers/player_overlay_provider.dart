@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_layout.dart';
+import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+
 /// プレイヤー遷移時にミニ・展開・歌詞表示で一致させるアートワーク配置定数・座標計算。
 class PlayerArtworkLayout {
   const PlayerArtworkLayout._();
@@ -86,10 +89,132 @@ class PlayerArtworkLayout {
     return (extra * 0.18).clamp(8.0, 24.0);
   }
 
+  /// ワイド左ペインの寸法一式。画面とオーバーレイの飛行先で同じ値を使う。
+  static WidePlayerMetrics wideMetrics({
+    required Size viewportSize,
+    required EdgeInsets safePadding,
+    required bool showLyrics,
+    bool hasErrorBanner = false,
+    bool showWebVolumeBar = false,
+    Rect? hinge,
+  }) {
+    final paneHeight = math.max(0.0, viewportSize.height - safePadding.top);
+    final totalWidth = math.max(
+      0.0,
+      viewportSize.width - safePadding.horizontal,
+    );
+    // 左ペイン幅: ヒンジがあれば左画面まで、歌詞ありは 5/11、なしは全幅
+    final double leftPaneWidth;
+    if (hinge != null) {
+      leftPaneWidth = math.max(0.0, hinge.left - safePadding.left);
+    } else if (showLyrics) {
+      leftPaneWidth = math.max(0.0, totalWidth - 1.0) * 5 / 11;
+    } else {
+      leftPaneWidth = totalWidth;
+    }
+
+    // 高さが低い（スマホ横画面）ときは余白・再生ボタンを詰める
+    final compact = paneHeight < 560;
+    final double topGap;
+    final double titleHeight;
+    final double titleGap;
+    final double actionGap;
+    final double scrubGap;
+    final double transportHeight;
+    final double volumeGap;
+    final double bottomGap;
+    if (compact) {
+      topGap = 4.0;
+      titleHeight = 54.0; // 曲名 1 行＋アーティスト
+      titleGap = 2.0;
+      actionGap = 2.0;
+      scrubGap = 0.0;
+      transportHeight = 58.0;
+      volumeGap = 4.0;
+      bottomGap = 4.0;
+    } else if (showLyrics) {
+      topGap = 20.0;
+      titleHeight = 80.0; // 曲名 2 行＋アーティスト
+      titleGap = 6.0;
+      actionGap = 6.0;
+      scrubGap = 0.0;
+      transportHeight = 72.0;
+      volumeGap = 6.0;
+      bottomGap = 8.0;
+    } else {
+      topGap = 16.0;
+      titleHeight = 80.0;
+      titleGap = 10.0;
+      actionGap = 10.0;
+      scrubGap = 6.0;
+      transportHeight = 72.0;
+      volumeGap = 10.0;
+      bottomGap = 10.0;
+    }
+    const actionBarHeight = 36.0;
+    const scrubBarHeight = 44.0;
+    const errorBannerHeight = 56.0;
+    const webVolumeBarHeight = 28.0;
+
+    final nonArtworkHeight =
+        artworkHeaderHeight +
+        topGap +
+        (hasErrorBanner ? errorBannerHeight : 0.0) +
+        titleHeight +
+        titleGap +
+        actionBarHeight +
+        actionGap +
+        scrubBarHeight +
+        scrubGap +
+        transportHeight +
+        (showWebVolumeBar ? volumeGap + webVolumeBarHeight : 0.0) +
+        safePadding.bottom +
+        bottomGap;
+
+    // 今までの大きさ（上限つき）を、高さに収まる大きさで頭打ちにする
+    final double currentSize;
+    if (showLyrics) {
+      currentSize = math
+          .min(leftPaneWidth - 56, viewportSize.height * 0.36)
+          .clamp(150.0, 280.0);
+    } else if (hinge != null) {
+      currentSize = math
+          .min(leftPaneWidth - 64, viewportSize.height * 0.36)
+          .clamp(170.0, 290.0);
+    } else {
+      currentSize = math
+          .min(viewportSize.width - 64, viewportSize.height * 0.36)
+          .clamp(170.0, 290.0);
+    }
+    final availableForArtwork = paneHeight - nonArtworkHeight;
+    final artSize = math
+        .min(currentSize, availableForArtwork)
+        .clamp(96.0, 356.0);
+
+    return WidePlayerMetrics(
+      artSize: artSize,
+      compact: compact,
+      topGap: topGap,
+      titleGap: titleGap,
+      actionGap: actionGap,
+      scrubGap: scrubGap,
+      volumeGap: volumeGap,
+      bottomGap: bottomGap,
+      leftPaneWidth: leftPaneWidth,
+      paneHeight: paneHeight,
+      nonArtworkHeight: nonArtworkHeight,
+      needsScroll: availableForArtwork < 96.0,
+    );
+  }
+
   static double computeExpandedArtworkSize(
     Size viewportSize, {
     required bool isWide,
     required bool showLyrics,
+    EdgeInsets safePadding = EdgeInsets.zero,
+    bool hasErrorBanner = false,
+    bool showWebVolumeBar = false,
+    Rect? hinge,
   }) {
     if (!isWide) {
       if (showLyrics) {
@@ -101,22 +226,35 @@ class PlayerArtworkLayout {
           .min(viewportSize.width - 48, viewportSize.height * heightRatio)
           .clamp(minClamp, 356.0);
     }
-    if (showLyrics) {
-      return math
-          .min((viewportSize.width * 5 / 11) - 56, viewportSize.height * 0.36)
-          .clamp(150.0, 280.0);
-    }
-    return math
-        .min(viewportSize.width - 64, viewportSize.height * 0.36)
-        .clamp(170.0, 290.0);
+    return wideMetrics(
+      viewportSize: viewportSize,
+      safePadding: safePadding,
+      showLyrics: showLyrics,
+      hasErrorBanner: hasErrorBanner,
+      showWebVolumeBar: showWebVolumeBar,
+      hinge: hinge,
+    ).artSize;
   }
 
   static Rect computeExpandedArtworkRect({
     required Size viewportSize,
     required EdgeInsets safePadding,
     required bool showLyrics,
+    AppLayoutClass? layoutClass,
+    LyricsSettingsState? settings,
+    bool canLockOrientation = true,
+    bool hasErrorBanner = false,
+    bool showWebVolumeBar = false,
+    Rect? hinge,
   }) {
-    final isWide = viewportSize.width >= 840;
+    final resolvedLayout =
+        layoutClass ??
+        (settings != null
+            ? AppLayoutClass.resolve(viewportSize, settings, canLockOrientation)
+            : (viewportSize.width >= 840
+                  ? AppLayoutClass.wide
+                  : AppLayoutClass.portrait));
+    final isWide = resolvedLayout.isWide;
     if (!isWide) {
       if (showLyrics) {
         return Rect.fromLTWH(
@@ -144,29 +282,20 @@ class PlayerArtworkLayout {
       );
     }
 
-    if (showLyrics) {
-      final leftColW = viewportSize.width * 5 / 11;
-      final artSize = computeExpandedArtworkSize(
-        viewportSize,
-        isWide: true,
-        showLyrics: true,
-      );
-      return Rect.fromLTWH(
-        (leftColW - artSize) / 2,
-        safePadding.top + artworkHeaderHeight + 20.0,
-        artSize,
-        artSize,
-      );
-    }
-
-    final artSize = computeExpandedArtworkSize(
-      viewportSize,
-      isWide: true,
-      showLyrics: false,
+    final metrics = wideMetrics(
+      viewportSize: viewportSize,
+      safePadding: safePadding,
+      showLyrics: showLyrics,
+      hasErrorBanner: hasErrorBanner,
+      showWebVolumeBar: showWebVolumeBar,
+      hinge: hinge,
     );
+    final artSize = metrics.artSize;
+    // 左ペインの中央。ヒンジがあるときは左画面の中央になる
+    final left = safePadding.left + (metrics.leftPaneWidth - artSize) / 2;
     return Rect.fromLTWH(
-      (viewportSize.width - artSize) / 2,
-      safePadding.top + artworkHeaderHeight + 16.0,
+      left,
+      safePadding.top + artworkHeaderHeight + metrics.topGap,
       artSize,
       artSize,
     );
@@ -189,6 +318,42 @@ class PlayerArtworkLayout {
       miniArtworkSize,
     );
   }
+}
+
+/// ワイド左ペインの寸法。アートワーク以外の部品の高さ合計を含み、
+/// 高さに収まらない場合は [needsScroll] が true になる（アートワーク下限 96dp）。
+class WidePlayerMetrics {
+  const WidePlayerMetrics({
+    required this.artSize,
+    required this.compact,
+    required this.topGap,
+    required this.titleGap,
+    required this.actionGap,
+    required this.scrubGap,
+    required this.volumeGap,
+    required this.bottomGap,
+    required this.leftPaneWidth,
+    required this.paneHeight,
+    required this.nonArtworkHeight,
+    required this.needsScroll,
+  });
+
+  final double artSize;
+
+  /// 高さが低いときの詰めた配置かどうか。
+  final bool compact;
+  final double topGap;
+  final double titleGap;
+  final double actionGap;
+  final double scrubGap;
+  final double volumeGap;
+  final double bottomGap;
+  final double leftPaneWidth;
+  final double paneHeight;
+  final double nonArtworkHeight;
+  final bool needsScroll;
+
+  double get totalHeight => nonArtworkHeight + artSize;
 }
 
 /// ミニプレイヤーと全画面プレイヤー間のインタラクティブ開閉・歌詞表示状態を管理するコントローラ。

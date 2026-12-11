@@ -3,8 +3,10 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_layout.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
@@ -85,6 +87,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
       },
     );
     final overlay = ref.watch(playerOverlayControllerProvider);
+    final settings = ref.watch(lyricsSettingsProvider);
+    final hasErrorBanner = ref.watch(
+      playerControllerProvider.select((s) => s.errorMessage != null),
+    );
     final currentTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
     );
@@ -141,11 +147,24 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               safePadding: safePadding,
               isMainTabRoute: isMainTabRoute,
             );
+            final windowSize = MediaQuery.sizeOf(context);
+            final layoutClass = AppLayoutClass.resolve(
+              viewportSize,
+              settings,
+              AppLayout.canLockOrientation(windowSize: windowSize),
+            );
             final expandedArtRect =
                 PlayerArtworkLayout.computeExpandedArtworkRect(
                   viewportSize: viewportSize,
                   safePadding: safePadding,
                   showLyrics: overlay.showLyrics,
+                  layoutClass: layoutClass,
+                  hasErrorBanner: hasErrorBanner,
+                  showWebVolumeBar: FullScreenPlayerScreen.showWebVolumeBar,
+                  hinge: AppLayout.verticalHinge(
+                    MediaQuery.displayFeaturesOf(context),
+                    viewportSize,
+                  ),
                 );
 
             final sourceRect = _toHostRect(overlay.flightSourceRect);
@@ -153,7 +172,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
             final startRadius = sourceRect != null
                 ? overlay.flightSourceRadius
                 : 10.0;
-            final endRadius = (!overlay.showLyrics || viewportSize.width >= 840)
+            final endRadius = (!overlay.showLyrics || layoutClass.isWide)
                 ? 16.0
                 : 9.0;
 

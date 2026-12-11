@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../app/app_layout.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -590,6 +591,9 @@ class DisplaySettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(lyricsSettingsProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
+    // 折りたたみの開閉で端末初期値が変わったら説明文も追従させる
+    MediaQuery.sizeOf(context);
+    final deviceDefault = AppLayout.deviceDefaultLandscape();
     return _SheetPage(
       pageKey: const Key('settings_display_page'),
       title: '表示とパフォーマンス',
@@ -601,6 +605,18 @@ class DisplaySettingsPage extends ConsumerWidget {
               subtitle: '背景ぼかし・グロー演出を軽量化します',
               value: settings.lowPowerMode,
               onChanged: (_) => notifier.toggleLowPowerMode(),
+            ),
+            SettingsSwitchTile(
+              key: const Key('settings_landscape_layout_switch'),
+              title: '横画面レイアウト',
+              subtitle:
+                  '横向きのときにワイドレイアウトを使います'
+                  '（この端末の初期値: ${deviceDefault ? 'オン' : 'オフ'}）',
+              value: AppLayout.effectiveLandscape(
+                settings,
+                deviceDefaultLandscape: deviceDefault,
+              ),
+              onChanged: notifier.setLandscapeLayout,
             ),
             SettingsSwitchTile(
               title: 'フレームタイミング計測（FPS / UI / GPU）',

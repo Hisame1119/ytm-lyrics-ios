@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_layout.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -605,15 +606,6 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
       for (final item in items)
         if (item.isPlayable) item,
     ];
-    final pages = <List<YtmTrack>>[
-      for (var i = 0; i < items.length; i += 9)
-        items.sublist(i, math.min(i + 9, items.length)),
-    ];
-    final maxItemsInPage = pages.fold<int>(
-      0,
-      (prev, page) => math.max(prev, page.length),
-    );
-    final rows = ((maxItemsInPage + 2) ~/ 3).clamp(1, 3);
 
     return Column(
       key: const Key('home_speed_dial_section'),
@@ -660,12 +652,31 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
           builder: (context, constraints) {
             const horizontalPad = 16.0;
             const spacing = 10.0;
-            final gridWidth = math.min(
-              math.max(0.0, constraints.maxWidth - horizontalPad * 2),
-              460.0,
+            // 列数は最低 3 列を保ち、幅が広いときだけ増やす（行数は 3 のまま）
+            final columns = AppLayout.quickPickColumns(constraints.maxWidth);
+            final itemsPerPage = columns * 3;
+            final pages = <List<YtmTrack>>[
+              for (var i = 0; i < items.length; i += itemsPerPage)
+                items.sublist(i, math.min(i + itemsPerPage, items.length)),
+            ];
+            final maxItemsInPage = pages.fold<int>(
+              0,
+              (prev, page) => math.max(prev, page.length),
             );
-            final tileSide = math.max(64.0, (gridWidth - spacing * 2) / 3);
+            final rows = ((maxItemsInPage + columns - 1) ~/ columns).clamp(
+              1,
+              3,
+            );
+            final gridWidth = math.max(
+              0.0,
+              constraints.maxWidth - horizontalPad * 2,
+            );
+            final tileSide = math.max(
+              64.0,
+              (gridWidth - spacing * (columns - 1)) / columns,
+            );
             final gridHeight = rows * tileSide + (rows - 1) * spacing;
+            final currentPage = _currentPage.clamp(0, pages.length - 1);
 
             return Align(
               alignment: Alignment.centerLeft,
@@ -692,8 +703,8 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                               physics: const NeverScrollableScrollPhysics(),
                               padding: EdgeInsets.zero,
                               gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 3,
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: columns,
                                     crossAxisSpacing: spacing,
                                     mainAxisSpacing: spacing,
                                     childAspectRatio: 1.0,
@@ -723,10 +734,10 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                             AnimatedContainer(
                               duration: AppMotion.fast,
                               margin: const EdgeInsets.symmetric(horizontal: 3),
-                              width: i == _currentPage ? 16 : 6,
+                              width: i == currentPage ? 16 : 6,
                               height: 6,
                               decoration: BoxDecoration(
-                                color: i == _currentPage
+                                color: i == currentPage
                                     ? Colors.white
                                     : Colors.white.withValues(alpha: 0.28),
                                 borderRadius: BorderRadius.circular(999),

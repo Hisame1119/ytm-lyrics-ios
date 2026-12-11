@@ -1,10 +1,15 @@
 import 'package:dio/dio.dart';
+
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/app_layout.dart';
 import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/ui_glass.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
@@ -19,6 +24,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/mini_player.dart';
@@ -2582,6 +2588,566 @@ void main() {
       expect(find.byType(LyricsView), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  });
+  group('Landscape layout phase 3', () {
+    void setViewport(
+      WidgetTester tester,
+      Size size, {
+      FakeViewPadding padding = FakeViewPadding.zero,
+    }) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = padding;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetPadding();
+        tester.view.resetDisplayFeatures();
+        AppLayout.debugOverrideCanLockOrientation = null;
+        AppLayout.debugOverrideDisplayShortSide = null;
+        FullScreenPlayerScreen.debugOverrideWebVolumeBar = null;
+      });
+    }
+
+    Future<void> pumpApp(
+      WidgetTester tester, {
+      bool? landscapeLayout,
+      MockAudioBackend? backend,
+    }) async {
+      SharedPreferences.setMockInitialValues({
+        'lyrics_pref_landscape_layout_v1': ?landscapeLayout,
+      });
+      await tester.pumpWidget(_buildTestApp(backend ?? MockAudioBackend()));
+      await _pumpFrames(tester);
+    }
+
+    Future<void> openPlayer(WidgetTester tester) async {
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+    }
+
+    void expectWithin(WidgetTester tester, Finder finder, Size size) {
+      final rect = tester.getRect(finder);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(size.width + 0.5));
+      expect(rect.bottom, lessThanOrEqualTo(size.height + 0.5));
+    }
+
+    int gridColumnsOf(WidgetTester tester, Finder grid) {
+      final delegate =
+          tester.widget<GridView>(grid).gridDelegate
+              as SliverGridDelegateWithFixedCrossAxisCount;
+      return delegate.crossAxisCount;
+    }
+
+    test('AppLayoutClass.resolve follows the plan rules in order', () {
+      const on = LyricsSettingsState(landscapeLayout: true);
+      const off = LyricsSettingsState(landscapeLayout: false);
+      const unset = LyricsSettingsState();
+      // 救済: 横長・高さ560未満・固定不可なら設定オフでも wide
+      expect(
+        AppLayoutClass.resolve(const Size(900, 450), off, false),
+        AppLayoutClass.wide,
+      );
+      // 固定できる環境では救済しない
+      expect(
+        AppLayoutClass.resolve(const Size(900, 450), off, true),
+        AppLayoutClass.portrait,
+      );
+      // オフなら portrait（高さ560以上）
+      expect(
+        AppLayoutClass.resolve(const Size(1280, 800), off, false),
+        AppLayoutClass.portrait,
+      );
+      // オン: 幅840以上は wide、スマホ横向きも wide
+      expect(
+        AppLayoutClass.resolve(const Size(1280, 800), on, true),
+        AppLayoutClass.wide,
+      );
+      expect(
+        AppLayoutClass.resolve(const Size(915, 412), on, true),
+        AppLayoutClass.wide,
+      );
+      expect(
+        AppLayoutClass.resolve(const Size(800, 340), on, true),
+        AppLayoutClass.wide,
+      );
+      // オンでも縦持ちスマホ・狭い窓は portrait
+      expect(
+        AppLayoutClass.resolve(const Size(412, 915), on, true),
+        AppLayoutClass.portrait,
+      );
+      expect(
+        AppLayoutClass.resolve(const Size(700, 900), on, false),
+        AppLayoutClass.portrait,
+      );
+      // 未設定は端末初期値に従う
+      expect(
+        AppLayoutClass.resolve(
+          const Size(1280, 800),
+          unset,
+          false,
+          deviceDefaultLandscape: true,
+        ),
+        AppLayoutClass.wide,
+      );
+      expect(
+        AppLayoutClass.resolve(
+          const Size(915, 412),
+          unset,
+          true,
+          deviceDefaultLandscape: false,
+        ),
+        AppLayoutClass.portrait,
+      );
+    });
+
+    test('column formulas match the plan at tablet and phone widths', () {
+      expect(AppLayout.quickPickColumns(1280), 7);
+      expect(AppLayout.gridColumns(1280), 6);
+      expect(AppLayout.quickPickColumns(412), 3);
+      expect(AppLayout.quickPickColumns(360), 3);
+      expect(AppLayout.gridColumns(412), 2);
+      expect(AppLayout.gridColumns(360), 2);
+      expect(AppLayout.quickPickColumns(915), 5);
+      expect(AppLayout.gridColumns(915), 4);
+    });
+
+    test('wide artwork metrics fit height and keep tablet size', () {
+      final tablet = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(1280, 800),
+        safePadding: EdgeInsets.zero,
+        showLyrics: false,
+      );
+      // タブレットでは今までと同じ大きさ・スクロールなし
+      expect(tablet.artSize, closeTo(288, 0.5));
+      expect(tablet.needsScroll, isFalse);
+      final tabletLyrics = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(1280, 800),
+        safePadding: EdgeInsets.zero,
+        showLyrics: true,
+      );
+      expect(tabletLyrics.artSize, closeTo(280, 0.5));
+
+      final phone = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(915, 412),
+        safePadding: EdgeInsets.zero,
+        showLyrics: false,
+      );
+      expect(phone.compact, isTrue);
+      expect(phone.needsScroll, isFalse);
+      expect(phone.totalHeight, lessThanOrEqualTo(412));
+
+      // エラーバナー・Web音量バー分だけアートワークが小さくなる
+      final withError = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(915, 412),
+        safePadding: EdgeInsets.zero,
+        showLyrics: false,
+        hasErrorBanner: true,
+      );
+      expect(withError.artSize, lessThan(phone.artSize));
+      expect(withError.totalHeight, lessThanOrEqualTo(412));
+      final withVolume = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(915, 412),
+        safePadding: EdgeInsets.zero,
+        showLyrics: true,
+        showWebVolumeBar: true,
+      );
+      expect(withVolume.totalHeight, lessThanOrEqualTo(412));
+
+      // 800x340 は下限96dpでも収まらずスクロールになる境界
+      final short = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(800, 340),
+        safePadding: EdgeInsets.zero,
+        showLyrics: false,
+      );
+      expect(short.artSize, 96);
+      expect(short.needsScroll, isTrue);
+    });
+
+    testWidgets('phone landscape 915x412 (on) fits player, lyrics and queue', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(915, 412));
+      await pumpApp(tester, landscapeLayout: true);
+      await openPlayer(tester);
+      expectWithin(
+        tester,
+        find.byKey(const Key('player_capsule_scrub_bar')),
+        const Size(915, 412),
+      );
+      expectWithin(
+        tester,
+        find.byKey(const Key('player_lyrics_toggle_btn')),
+        const Size(915, 412),
+      );
+      expect(tester.takeException(), isNull);
+
+      // 歌詞は右ペイン、操作部は左ペインに収まる
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(
+        tester.getRect(find.byType(LyricsView)).left,
+        greaterThan(915 * 5 / 11 - 1),
+      );
+      expectWithin(
+        tester,
+        find.byKey(const Key('player_capsule_scrub_bar')),
+        const Size(915, 412),
+      );
+      expect(tester.takeException(), isNull);
+
+      // キューシートのヘッダーと最初の行が画面内に入る
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+      expectWithin(
+        tester,
+        find.byKey(const Key('drawer_tab_queue_btn')),
+        const Size(915, 412),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'phone landscape 915x412 (on) with side safe areas and web volume bar',
+      (tester) async {
+        setViewport(
+          tester,
+          const Size(915, 412),
+          padding: const FakeViewPadding(left: 48, right: 48),
+        );
+        FullScreenPlayerScreen.debugOverrideWebVolumeBar = true;
+        await pumpApp(tester, landscapeLayout: true);
+        await openPlayer(tester);
+        expect(find.byKey(const Key('player_web_volume_bar')), findsOneWidget);
+        expectWithin(
+          tester,
+          find.byKey(const Key('player_web_volume_bar')),
+          const Size(915, 412),
+        );
+        expectWithin(
+          tester,
+          find.byKey(const Key('player_capsule_scrub_bar')),
+          const Size(915, 412),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('800x340 (on) scrolls the wide left pane without overflow', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(800, 340));
+      await pumpApp(tester, landscapeLayout: true);
+      await openPlayer(tester);
+      expect(
+        find.byKey(const Key('wide_player_left_pane_scroll')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final size in const [Size(412, 915), Size(360, 780)]) {
+      testWidgets('portrait ${size.width.toInt()}x${size.height.toInt()} '
+          'keeps 3/2 columns and fits the player', (tester) async {
+        setViewport(tester, size);
+        await pumpApp(tester);
+        expect(
+          gridColumnsOf(
+            tester,
+            find
+                .descendant(
+                  of: find.byKey(const Key('home_speed_dial_section')),
+                  matching: find.byType(GridView),
+                )
+                .first,
+          ),
+          3,
+        );
+        await openPlayer(tester);
+        expectWithin(
+          tester,
+          find.byKey(const Key('player_capsule_scrub_bar')),
+          size,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('1280x800 (on) widens home/search grids and player', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(1280, 800));
+      await pumpApp(tester, landscapeLayout: true);
+      expect(
+        gridColumnsOf(
+          tester,
+          find
+              .descendant(
+                of: find.byKey(const Key('home_speed_dial_section')),
+                matching: find.byType(GridView),
+              )
+              .first,
+        ),
+        7,
+      );
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 8);
+      expect(
+        gridColumnsOf(
+          tester,
+          find
+              .descendant(
+                of: find.byKey(const Key('search_category_grid')),
+                matching: find.byType(GridView),
+              )
+              .first,
+        ),
+        6,
+      );
+      await tester.tap(find.byKey(const Key('nav_tab_home')));
+      await _pumpFrames(tester, count: 8);
+      await openPlayer(tester);
+      final artRect = tester.getRect(
+        find.byKey(const Key('player_artwork_pageview')),
+      );
+      expect(artRect.height, closeTo(288, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      '1280x800 (off, cannot lock) centers the portrait layout at 600dp',
+      (tester) async {
+        setViewport(tester, const Size(1280, 800));
+        AppLayout.debugOverrideCanLockOrientation = false;
+        await pumpApp(tester, landscapeLayout: false);
+        final container = tester.getRect(
+          find.byKey(const Key('centered_portrait_container')),
+        );
+        expect(container.width, closeTo(600, 0.5));
+        expect(container.center.dx, closeTo(640, 0.5));
+        expect(
+          gridColumnsOf(
+            tester,
+            find
+                .descendant(
+                  of: find.byKey(const Key('home_speed_dial_section')),
+                  matching: find.byType(GridView),
+                )
+                .first,
+          ),
+          3,
+        );
+        await openPlayer(tester);
+        // 縦レイアウトのまま中央に置かれる（ハンドルは画面中央）
+        expect(
+          tester
+              .getRect(find.byKey(const Key('player_header_drag_handle')))
+              .center
+              .dx,
+          closeTo(640, 1),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('900x450 (off, cannot lock) is rescued to wide', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(900, 450));
+      AppLayout.debugOverrideCanLockOrientation = false;
+      await pumpApp(tester, landscapeLayout: false);
+      expect(
+        tester
+            .getRect(find.byKey(const Key('centered_portrait_container')))
+            .width,
+        closeTo(900, 0.5),
+      );
+      await openPlayer(tester);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 10);
+      // wide なので歌詞は右ペインに出る
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(
+        tester.getRect(find.byType(LyricsView)).left,
+        greaterThan(900 * 5 / 11 - 1),
+      );
+      expectWithin(
+        tester,
+        find.byKey(const Key('player_capsule_scrub_bar')),
+        const Size(900, 450),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('portrait/wide switch fade-through closes queue, '
+        'keeps lyrics and playback', (tester) async {
+      setViewport(tester, const Size(412, 915));
+      await pumpApp(tester, landscapeLayout: true);
+      await openPlayer(tester);
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+
+      // 横画面へ回転: フェードスルーで wide になり、キューは閉じる
+      tester.view.physicalSize = const Size(915, 412);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      expect(
+        container.read(playerControllerProvider).currentTrack?.title,
+        'Midnight Velocity',
+      );
+      expect(tester.takeException(), isNull);
+
+      // 歌詞を開いて縦に戻しても、歌詞表示は引き継がれる
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(LyricsView), findsOneWidget);
+      tester.view.physicalSize = const Size(412, 915);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('vertical hinge keeps player on the left screen, '
+        'lyrics on the right', (tester) async {
+      setViewport(tester, const Size(1350, 900));
+      tester.view.displayFeatures = const [
+        DisplayFeature(
+          bounds: Rect.fromLTWH(660, 0, 30, 900),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ];
+      await pumpApp(tester, landscapeLayout: true);
+      await openPlayer(tester);
+      // 歌詞オフ: 左画面（0〜660）の中央
+      final artRect = tester.getRect(
+        find.byKey(const Key('player_artwork_pageview')),
+      );
+      expect(artRect.center.dx, closeTo(330, 2));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsOneWidget);
+      // 歌詞はヒンジ右端（690）から始まる右画面に出る
+      expect(
+        tester.getRect(find.byType(LyricsView)).left,
+        greaterThanOrEqualTo(690 - 1),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('account sheet at 915x412 stays within 600dp', (tester) async {
+      setViewport(tester, const Size(915, 412));
+      await pumpApp(tester, landscapeLayout: true);
+      await tester.tap(find.byKey(const Key('account_avatar_button')).first);
+      await _pumpFrames(tester, count: 10);
+      final rect = tester.getRect(find.byKey(const Key('account_sheet_page')));
+      expect(rect.width, lessThanOrEqualTo(600.5));
+      expect(rect.center.dx, closeTo(915 / 2, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'settings switch shows device default and persists the choice',
+      (tester) async {
+        setViewport(tester, const Size(412, 915));
+        AppLayout.debugOverrideDisplayShortSide = 412;
+        await pumpApp(tester);
+        await tester.tap(find.byKey(const Key('account_avatar_button')).first);
+        await _pumpFrames(tester, count: 10);
+        await tester.tap(find.byKey(const Key('account_settings_tile')));
+        await _pumpFrames(tester, count: 10);
+        await tester.tap(find.byKey(const Key('settings_category_display')));
+        await _pumpFrames(tester, count: 10);
+        expect(find.text('横画面レイアウト'), findsOneWidget);
+        expect(find.textContaining('この端末の初期値: オフ'), findsOneWidget);
+        final tile = find.byKey(const Key('settings_landscape_layout_switch'));
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.descendant(
+                  of: tile,
+                  matching: find.byType(SwitchListTile),
+                ),
+              )
+              .value,
+          isFalse,
+        );
+        await tester.tap(tile);
+        await _pumpFrames(tester, count: 4);
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.descendant(
+                  of: tile,
+                  matching: find.byType(SwitchListTile),
+                ),
+              )
+              .value,
+          isTrue,
+        );
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getBool('lyrics_pref_landscape_layout_v1'), isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'setPreferredOrientations fires on load, toggle and display crossing',
+      (tester) async {
+        setViewport(tester, const Size(412, 915));
+        AppLayout.debugOverrideDisplayShortSide = 412;
+        final calls = <List<String>>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'SystemChrome.setPreferredOrientations') {
+                calls.add(
+                  (call.arguments as List).map((e) => e.toString()).toList(),
+                );
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+
+        // 読み込み完了: 保存値オフ → 縦向きのみ
+        await pumpApp(tester, landscapeLayout: false);
+        expect(calls, isNotEmpty);
+        expect(calls.last, ['DeviceOrientation.portraitUp']);
+
+        // 設定切り替え: オン → 全方向
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(HomeScreen)),
+        );
+        container
+            .read(lyricsSettingsProvider.notifier)
+            .setLandscapeLayout(true);
+        await _pumpFrames(tester, count: 4);
+        expect(calls.last, contains('DeviceOrientation.landscapeLeft'));
+        expect(calls.last, contains('DeviceOrientation.portraitUp'));
+        final afterToggle = calls.length;
+
+        // ディスプレイ短辺が600dpをまたぐ: 再度呼ばれる
+        AppLayout.debugOverrideDisplayShortSide = 800;
+        tester.view.physicalSize = const Size(1280, 800);
+        await _pumpFrames(tester, count: 4);
+        expect(calls.length, greaterThan(afterToggle));
+        expect(calls.last, contains('DeviceOrientation.landscapeLeft'));
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 
